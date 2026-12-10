@@ -1,0 +1,20 @@
+{
+  "agent_sha256": "c139e418660bb19ad63204e6907e19ba06860a5efa8118cb830a024ba3773841",
+  "files": {
+    "INDEX.md": "ef6bb948c5221df3c30f7a3a752639576ff5694b5fe1596b27280425ffe7e35b",
+    "PHILOSOPHY.md": "20f13fef68d0000aeed9e91767d96d55dfb25569d7ce3d8dd93e79b66b80512a",
+    "core/contracts.md": "e41bf099462ba1b2612bb1a9cc497d23995c14be210622d5462fdb26f9048b3e",
+    "core/design.md": "534023ce4298fe8aca59aaff561b4329eb5ff628cbdeb8db4b81f4444c4b254a",
+    "core/efficiency.md": "039fc8b0caa0fd9c5c1491027257034c46cc289a43c83747e525b49c94a072b8",
+    "core/evolution.md": "4742e9d93a9a2c622fefe7dcd6e3fe0f1d2eefe70d4a1b5a1e1d0a154a463e91",
+    "core/security.md": "3e31bf509abca483db45bb72350578494c0f594c4baceee31584645c22b16d9b",
+    "core/verification.md": "e2e952d50e340552ef7f078d35642567b9e223afedc35e480dbd5dba827e1578",
+    "knowledge.py": "a42889182d0af2a76deedec6aedfe356765c64f679b6f64703438a9061288d8d",
+    "optional/languages/rust.md": "98ef53099dcb2d8392aca9c9dde03d015d44e09320f2538395d3e54a8d02db23"
+  },
+  "optional": [
+    "optional/languages/rust.md"
+  ],
+  "revision": "ea546d60881a59f50bf22b863d4c0ccad16a2fd24adef5d13bf0c4d4fab6c841",
+  "schema": 1
+}
