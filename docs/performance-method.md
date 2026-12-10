@@ -1,0 +1,35 @@
+# Continuous performance baseline and checks
+
+**Objective:** compare a native OpenCodex frontend with the official desktop app under the same Windows conditions. Measure the frontend alone and the whole app process tree. This is a measurement protocol, not a numerical target or a completed benchmark.
+
+## Measurements
+
+| Measure | Frontend scope | Complete scope |
+| --- | --- | --- |
+| RAM | Frontend private bytes and working set; record peak during each scenario | Sum private bytes and working sets of the UI process and descendants, with child breakdown |
+| CPU | Process CPU time delta divided by wall time and logical processors; idle and active | Sum the same deltas across the process tree, including App Server |
+| Disk | OpenCodex binary/assets, its own local metadata and cache, write growth | Plus shared Codex home as a **separate** reported scope, never counted as OpenCodex-owned storage |
+| Disk I/O | Read/write byte deltas and operations during scenario | Sum across UI and child process tree |
+| Latency | Launch-to-first-window, input-to-UI-response, navigation, scroll frame time, theme switch | Submit-to-first-server-event, first-visible-update, approval round trip, stream completion |
+
+Use Windows process counters and timestamps recorded by a small benchmark harness once the Rust toolchain exists. For the official app, distinguish the main UI process, helper/renderer processes, bundled Codex processes, and unrelated app processes. Working-set sums can double-count shared physical pages, so private bytes are the primary per-process allocation comparison; report both with definitions. For disk I/O use interval deltas, not lifetime totals. For latency report median and p95 from repeated runs, with failures and outliers retained. Keep the same hardware, power mode, DPI, network condition, Codex account/model where possible, content fixture, and cold/warm state. Record tool and app versions.
+
+## Scenario set
+
+1. **Cold and warm launch:** first usable window and first navigable chat list.
+2. **Idle:** no active turn, stable window for a fixed period; measure CPU, RAM, wakeups if available, and writes.
+3. **Navigation:** switch among short and long chats, search, open a project, and return.
+4. **Long history:** scroll a fixed large transcript and expand a large tool result; record frames and memory growth.
+5. **Streaming:** send a controlled prompt or replay a deterministic event fixture; separate server/network latency from frontend render latency.
+6. **Approval:** show, choose, and resolve each supported approval type without losing input focus.
+7. **Long session:** repeat navigation and turns; check retained memory and local-data growth after closing views.
+
+Run the relevant scenarios at each UI or protocol milestone and after any change touching rendering, caching, event handling, or storage. Keep trend data in a compact machine-readable results file when implementation begins; compare against both the previous OpenCodex build and the official-app baseline. Investigate regressions before adding visual effects or more caching. A new feature is not accepted because it passes functional tests while exceeding an agreed resource budget.
+
+## Environment observations, not benchmark results
+
+On 2026-12-09 the installed Microsoft Store package reported version `26.1201.5006.0`; the shell CLI reported `codex-cli 0.172.0`. A one-time filesystem scan found approximately **1,622.5 MB** in the installed package (2,919 files), **850.9 MB** in its app-local package directory (11,068 files), and **6,694.5 MB** in the shared `.codex` home (8,652 files). These are uncontrolled installed-state observations; the shared home includes persistent Codex data and is not a fair measure of UI footprint. The running app also contained this active chat and multiple helper processes, so its instantaneous CPU/RAM figures are not an idle baseline. Controlled workloads and repeated samples are still required before setting budgets.
+
+## First gallery checkpoint
+
+On 2026-12-09, the GPUI 0.3.0 gallery built in Rust **release** mode on this Windows machine (Intel Core i5-11260H, 6 cores/12 logical processors, 15.7 GiB RAM). Its executable was **15,332,352 bytes (14.62 MiB)**, including the two bundled OFL font files. A single foreground, no-interaction sample after launch measured the **frontend process only** for 12.11 seconds: working set **99.4 MiB**, private bytes **84.3 MiB**, CPU delta below the process counter's displayed resolution (**0% of one logical core**), and zero reported read/write transfer deltas. This is a first diagnostic checkpoint, not a stable idle distribution or an official-app comparison. It excludes App Server, startup latency, UI interactions, and shared Codex data; future checkpoints will use repeated controlled samples and full process-tree accounting.

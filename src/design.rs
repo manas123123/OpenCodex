@@ -1,0 +1,53 @@
+//! Semantic visual tokens for the gallery. Values remain provisional until visual approval.
+
+#[derive(Clone, Copy)]
+pub(crate) struct Colors {
+    pub window: u32,
+    pub chrome: u32,
+    pub content: u32,
+    pub raised: u32,
+    pub text: u32,
+    pub secondary_text: u32,
+    pub border: u32,
+    pub action: u32,
+    pub action_hover: u32,
+    pub action_text: u32,
+    pub hover: u32,
+    pub selected: u32,
+    pub focus: u32,
+    pub code: u32,
+}
+
+pub(crate) const LIGHT: Colors = Colors {
+    window: 0xF7F7F6,
+    chrome: 0xEFEFF0,
+    content: 0xFAFAFA,
+    raised: 0xFFFFFF,
+    text: 0x242426,
+    secondary_text: 0x5F5F64,
+    border: 0xDDDDDF,
+    action: 0x303033,
+    action_hover: 0x48484C,
+    action_text: 0xFFFFFF,
+    hover: 0xE7E7E8,
+    selected: 0xDEDEDF,
+    focus: 0x3B5BD6,
+    code: 0xF1F1F2,
+};
+
+pub(crate) const DARK: Colors = Colors {
+    window: 0x171718,
+    chrome: 0x131315,
+    content: 0x1F1F22,
+    raised: 0x252528,
+    text: 0xE9E9E7,
+    secondary_text: 0xA0A0A7,
+    border: 0x3A3A3E,
+    action: 0xE7E7E4,
+    action_hover: 0xFFFFFF,
+    action_text: 0x242426,
+    hover: 0x303033,
+    selected: 0x3A3A3E,
+    focus: 0x7F97FF,
+    code: 0x19191B,
+};
