@@ -1,11 +1,12 @@
 //! Visual approval surface. It exercises theme, button, menu, and dialog states
 //! without implementing any Codex application workflow.
 
-use gpui::{
-    Context, Div, FontWeight, IntoElement, Render, Stateful, Window, div, prelude::*, px, rgb,
-};
+use gpui::{Context, Div, FontWeight, IntoElement, Render, Window, div, prelude::*, px, rgb};
 
-use crate::design::{Colors, DARK, LIGHT};
+use super::{
+    components::button,
+    design::{Colors, DARK, LIGHT},
+};
 
 #[derive(Default)]
 pub(crate) struct Gallery {
@@ -35,31 +36,6 @@ fn section(title: &'static str, colors: Colors) -> Div {
         .border_color(rgb(colors.border))
         .bg(rgb(colors.content))
         .child(label(title, colors.secondary_text))
-}
-
-fn button(id: &'static str, text: &'static str, colors: Colors, primary: bool) -> Stateful<Div> {
-    let (background, foreground, hover) = if primary {
-        (colors.action, colors.action_text, colors.action_hover)
-    } else {
-        (colors.raised, colors.text, colors.hover)
-    };
-    div()
-        .id(id)
-        .h(px(32.0))
-        .px_3()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(if primary { background } else { colors.border }))
-        .bg(rgb(background))
-        .text_size(px(13.0))
-        .text_color(rgb(foreground))
-        .cursor_pointer()
-        .hover(move |style| style.bg(rgb(hover)))
-        .active(move |style| style.bg(rgb(colors.selected)))
-        .child(text)
 }
 
 fn swatch(name: &'static str, hex: u32, colors: Colors) -> Div {

@@ -1,12 +1,12 @@
-mod design;
-mod gallery;
+mod ui;
 
 use gpui::{App, AppContext, Bounds, TaskExt, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 use std::borrow::Cow;
 
 fn main() {
-    application().run(|cx: &mut App| {
+    let show_gallery = std::env::args().any(|arg| arg == "--gallery");
+    application().run(move |cx: &mut App| {
         let fonts = vec![
             Cow::Borrowed(include_bytes!("../assets/fonts/inter/Inter.ttf").as_slice()),
             Cow::Borrowed(
@@ -14,18 +14,27 @@ fn main() {
             ),
         ];
         if let Err(error) = cx.text_system().add_fonts(fonts) {
-            eprintln!("Could not load gallery fonts: {error}");
+            eprintln!("Could not load UI fonts: {error}");
             return;
         }
-        let bounds = Bounds::centered(None, size(px(1120.0), px(860.0)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            |_, cx| cx.new(|_| gallery::Gallery::default()),
-        )
-        .detach_and_log_err(cx);
+        let bounds = Bounds::centered(None, size(px(1240.0), px(860.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        if show_gallery {
+            cx.open_window(options, |window, cx| {
+                window.set_window_title("OpenCodex component gallery");
+                cx.new(|_| ui::gallery::Gallery::default())
+            })
+            .detach_and_log_err(cx);
+        } else {
+            cx.open_window(options, |window, cx| {
+                window.set_window_title("OpenCodex UI preview");
+                cx.new(|_| ui::app::AppPreview::default())
+            })
+            .detach_and_log_err(cx);
+        }
         cx.activate(true);
     });
 }

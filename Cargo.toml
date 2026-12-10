@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [[bin]]
-name = "opencodex-gallery"
+name = "opencodex-ui-preview"
 path = "src/main.rs"
 
 [dependencies]
