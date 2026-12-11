@@ -4,9 +4,11 @@ OpenCodex is a Windows-first, native desktop frontend for the official Codex age
 
 ## Current status
 
-The first live integration slice connects the native UI to a separate, unmodified `codex app-server` process. It can list recent chats, load recent text messages, start a chat, send a text prompt, and display streamed Codex text. Conversation text has basic Markdown formatting for headings, emphasis, lists, quotes, code blocks, and tables. Mermaid diagrams render through a Rust SVG renderer, with unsupported syntax shown as labeled code. Light and dark themes remain available.
+The live interface opens up to 50 recent chats by title and loads history 10 turns at a time. Scroll to the top to load older turns, or use the down arrow when away from the latest message. Drag across the transcript and press **Ctrl+C** to copy. **Ctrl++ / Ctrl+−** scale the interface, and **Ctrl+0** resets it. Click a Mermaid diagram to open a viewer with fit, zoom, pan, and source.
 
-This is an early build, not a production release. It pins the tested `codex-cli 0.172.0` protocol and shows an error for other versions. New and resumed turns use a **read-only sandbox** with approvals disabled; unsupported server requests are rejected. Attachments, tool details, approvals, model selection, and broader desktop features are not implemented. The sidebar shows titles for up to 50 recent chats. Selecting one loads its history. New chat opens a blank conversation, and the first Send creates it in Codex. Drafts stay with their chat while the window is open. An opened chat loads 10 recent turns with full user and Codex text items, and a control loads older turns in pages of 10. Activity and final answers have distinct styling. Drag to select text within a paragraph, code block, or table cell and press Ctrl+C. Each message also has a Copy button. Change the transcript font size with Ctrl+= or Ctrl+- or the A+ and A− buttons. The Latest button jumps to the bottom of the loaded chat. Image attachments and nontext items are not yet displayed.
+**Enter** sends the draft. **Stop** applies to the selected chat's current turn. The Windows notification icon offers **Open**, **Minimize to tray**, and **Quit**. Windows controls whether the icon appears in the overflow area. Drafts stay with each chat while the window is open.
+
+This early build pins `codex-cli 0.172.0`. Turns use the read-only sandbox with approvals disabled. Image attachments, model selection, and tool details remain outside this slice.
 
 ## Build and run
 

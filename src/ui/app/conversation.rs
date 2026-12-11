@@ -230,3 +230,20 @@ impl AppPreview {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{ListAlignment, ListOffset, ListState, px};
+
+    #[test]
+    fn prepending_keeps_the_same_visible_message_and_offset() {
+        let list = ListState::new(8, ListAlignment::Bottom, px(240.));
+        list.scroll_to(ListOffset {
+            item_ix: 2,
+            offset_in_item: px(9.),
+        });
+        list.splice(0..0, 4);
+        let anchor = list.logical_scroll_top();
+        assert_eq!((anchor.item_ix, anchor.offset_in_item), (6, px(9.)));
+    }
+}

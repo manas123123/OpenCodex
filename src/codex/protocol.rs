@@ -545,6 +545,32 @@ mod tests {
     }
 
     #[test]
+    fn interrupt_ack_waits_for_turn_completion_and_failure_keeps_identity() {
+        let (mut output, mut next_id, mut pending, events, received) = setup();
+        for (id, reply) in [
+            (1, json!({"id":1,"result":{}})),
+            (2, json!({"id":2,"error":{"message":"Turn already ended"}})),
+        ] {
+            pending.insert(
+                id,
+                Pending::Interrupt {
+                    thread_id: "chat-x".into(),
+                    turn_id: "turn-y".into(),
+                },
+            );
+            handle_wire(reply, &mut output, &mut next_id, &mut pending, &events).unwrap();
+            if id == 1 {
+                assert!(received.is_empty());
+            }
+        }
+        assert!(
+            matches!(received.try_recv().unwrap(), Event::InterruptFailed {
+            thread_id, turn_id, ..
+        } if thread_id == "chat-x" && turn_id == "turn-y")
+        );
+    }
+
+    #[test]
     fn history_failure_identifies_the_chat_without_disconnect() {
         let (mut output, mut next_id, mut pending, events, received) = setup();
         pending.insert(

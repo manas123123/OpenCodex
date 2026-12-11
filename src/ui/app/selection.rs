@@ -100,3 +100,30 @@ impl Selection {
             .child(styled)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::app::markdown::{parse, selected_text};
+
+    #[test]
+    fn copies_a_backward_selection_across_blocks_and_messages_in_reading_order() {
+        let selection = Selection::default();
+        *selection.0.borrow_mut() = Some(Gesture {
+            anchor: Position {
+                key: (1, 0),
+                byte: 4,
+            },
+            end: Position {
+                key: (0, 0),
+                byte: "Café ".len(),
+            },
+            dragging: false,
+        });
+        let first = parse("Café one\n\n**Two**");
+        let second = parse("Next line");
+        assert_eq!(selection.messages(), Some(0..=1));
+        assert_eq!(selected_text(&first, 0, &selection), "one\n\nTwo");
+        assert_eq!(selected_text(&second, 1, &selection), "Next");
+    }
+}
