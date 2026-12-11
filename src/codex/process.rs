@@ -32,6 +32,10 @@ pub(super) enum Command {
         thread_id: String,
         turn_id: String,
     },
+    CheckInterruptedTurn {
+        thread_id: String,
+        turn_id: String,
+    },
     Shutdown,
 }
 
@@ -77,6 +81,10 @@ impl Client {
     }
     pub fn interrupt(&self, thread_id: String, turn_id: String) -> Result<(), String> {
         self.enqueue(Command::Interrupt { thread_id, turn_id })
+    }
+
+    pub fn check_interrupted_turn(&self, thread_id: String, turn_id: String) -> Result<(), String> {
+        self.enqueue(Command::CheckInterruptedTurn { thread_id, turn_id })
     }
     pub fn send(&self, thread_id: Option<String>, text: String) -> Result<(), String> {
         if text.trim().is_empty() {
@@ -301,6 +309,14 @@ fn run(
                     "turn/interrupt",
                     json!({"threadId":thread_id,"turnId":turn_id}),
                     Pending::Interrupt { thread_id, turn_id },
+                ),
+                Input::Command(Command::CheckInterruptedTurn { thread_id, turn_id }) => request(
+                    &mut stdin,
+                    &mut next_id,
+                    &mut pending,
+                    "thread/turns/list",
+                    json!({"threadId":thread_id,"limit":10,"sortDirection":"desc","itemsView":"notLoaded"}),
+                    Pending::CheckInterruptedTurn { thread_id, turn_id },
                 ),
                 Input::Wire(Ok(value)) => {
                     handle_wire(value, &mut stdin, &mut next_id, &mut pending, &events)

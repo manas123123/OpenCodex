@@ -70,6 +70,10 @@ pub(crate) enum Event {
         turn_id: String,
         status: String,
     },
+    InterruptAccepted {
+        thread_id: String,
+        turn_id: String,
+    },
     InterruptFailed {
         thread_id: String,
         turn_id: String,

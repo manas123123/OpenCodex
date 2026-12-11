@@ -251,15 +251,19 @@ impl AppPreview {
                 let _ = self.client.list();
             }
             Event::TurnFinished { .. } => {}
+            Event::InterruptAccepted { thread_id, turn_id }
+                if self.is_stopping_turn(&thread_id, &turn_id) =>
+            {
+                self.check_stop_after_grace_period(thread_id, turn_id, cx);
+            }
+            Event::InterruptAccepted { .. } => {}
             Event::InterruptFailed {
                 thread_id,
                 turn_id,
                 message,
-            } if self.selected_thread.as_ref() == Some(&thread_id)
-                && self.turn.id() == Some(&turn_id) =>
-            {
+            } if self.is_stopping_turn(&thread_id, &turn_id) => {
                 self.turn.stop_failed();
-                self.status = format!("Could not stop turn: {message}");
+                self.status = format!("Could not confirm stop: {message}");
             }
             Event::InterruptFailed { .. } => {}
             Event::Error(error) => {

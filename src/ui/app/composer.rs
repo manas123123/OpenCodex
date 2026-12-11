@@ -62,4 +62,34 @@ impl AppPreview {
             self.status = error;
         }
     }
+
+    pub(super) fn is_stopping_turn(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.turn.is_stopping()
+            && self.selected_thread.as_deref() == Some(thread_id)
+            && self.turn.id() == Some(turn_id)
+    }
+
+    pub(super) fn check_stop_after_grace_period(
+        &self,
+        thread_id: String,
+        turn_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let timer = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(2));
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.is_stopping_turn(&thread_id, &turn_id)
+                    && let Err(error) = this.client.check_interrupted_turn(thread_id, turn_id)
+                {
+                    this.turn.stop_failed();
+                    this.status = format!("Could not confirm stop: {error}");
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
 }

@@ -25,6 +25,10 @@ pub(super) enum Pending {
         thread_id: String,
         turn_id: String,
     },
+    CheckInterruptedTurn {
+        thread_id: String,
+        turn_id: String,
+    },
     StartTurn {
         thread_id: String,
     },
@@ -178,7 +182,9 @@ pub(super) fn handle_wire(
         .remove(&id)
         .ok_or("Unexpected App Server response ID")?;
     if let Some(error) = value.get("error") {
-        if let Pending::Interrupt { thread_id, turn_id } = kind {
+        if let Pending::Interrupt { thread_id, turn_id }
+        | Pending::CheckInterruptedTurn { thread_id, turn_id } = kind
+        {
             emit(
                 events,
                 Event::InterruptFailed {
@@ -332,7 +338,34 @@ pub(super) fn handle_wire(
         Pending::Resume { thread_id, text } => {
             start_turn(stdin, next_id, pending, thread_id, text)?
         }
-        Pending::Interrupt { .. } => {}
+        Pending::Interrupt { thread_id, turn_id } => {
+            emit(events, Event::InterruptAccepted { thread_id, turn_id });
+        }
+        Pending::CheckInterruptedTurn { thread_id, turn_id } => {
+            let status = result
+                .get("data")
+                .and_then(Value::as_array)
+                .and_then(|turns| {
+                    turns
+                        .iter()
+                        .find(|turn| field(turn, "id") == Some(&turn_id))
+                })
+                .and_then(|turn| field(turn, "status"));
+            let event = match status {
+                Some(status @ ("completed" | "interrupted" | "failed")) => Event::TurnFinished {
+                    thread_id,
+                    turn_id,
+                    status: status.into(),
+                },
+                _ => Event::InterruptFailed {
+                    thread_id,
+                    turn_id,
+                    message: "Codex has not confirmed that the turn ended. You can try Stop again."
+                        .into(),
+                },
+            };
+            emit(events, event);
+        }
         Pending::StartTurn { thread_id } => {
             if field(&result["turn"], "id").is_none() {
                 return Err("Turn start missing ID".into());
@@ -560,6 +593,11 @@ mod tests {
             );
             handle_wire(reply, &mut output, &mut next_id, &mut pending, &events).unwrap();
             if id == 1 {
+                assert!(matches!(
+                    received.try_recv().unwrap(),
+                    Event::InterruptAccepted { thread_id, turn_id }
+                    if thread_id == "chat-x" && turn_id == "turn-y"
+                ));
                 assert!(received.is_empty());
             }
         }
@@ -568,6 +606,44 @@ mod tests {
             thread_id, turn_id, ..
         } if thread_id == "chat-x" && turn_id == "turn-y")
         );
+    }
+
+    #[test]
+    fn interrupt_status_check_requires_a_terminal_status_for_the_requested_turn() {
+        let (mut output, mut next_id, mut pending, events, received) = setup();
+        for (id, turns, finished) in [
+            (1, json!([{"id":"different","status":"completed"}]), false),
+            (2, json!([{"id":"target","status":"inProgress"}]), false),
+            (3, json!([{"id":"target","status":"interrupted"}]), true),
+        ] {
+            pending.insert(
+                id,
+                Pending::CheckInterruptedTurn {
+                    thread_id: "chat".into(),
+                    turn_id: "target".into(),
+                },
+            );
+            handle_wire(
+                json!({"id":id,"result":{"data":turns}}),
+                &mut output,
+                &mut next_id,
+                &mut pending,
+                &events,
+            )
+            .unwrap();
+            let event = received.try_recv().unwrap();
+            if finished {
+                assert!(
+                    matches!(event, Event::TurnFinished { thread_id, turn_id, status }
+                    if thread_id == "chat" && turn_id == "target" && status == "interrupted")
+                );
+            } else {
+                assert!(
+                    matches!(event, Event::InterruptFailed { thread_id, turn_id, .. }
+                    if thread_id == "chat" && turn_id == "target")
+                );
+            }
+        }
     }
 
     #[test]
