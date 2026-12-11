@@ -301,6 +301,60 @@ fn inline(
     (text, highlights)
 }
 
+pub(super) fn selected_text(
+    blocks: &[Block],
+    message: usize,
+    selection: &super::selection::Selection,
+) -> String {
+    let mut part = 0;
+    let mut output = String::new();
+    let mut append = |spans: &[Span], separator: &str, marker: Option<&str>| {
+        let range = selection.range((message, part));
+        part += 1;
+        if range.is_empty() {
+            return;
+        }
+        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+        let low = range.start.min(text.len());
+        let high = range.end.min(text.len());
+        if let Some(slice) = text.get(low..high).filter(|slice| !slice.is_empty()) {
+            if !output.is_empty() {
+                output.push_str(separator);
+            }
+            if low == 0
+                && high == text.len()
+                && let Some(marker) = marker
+            {
+                output.push_str(marker);
+                output.push(' ');
+            }
+            output.push_str(slice);
+        }
+    };
+    for block in blocks {
+        match &block.kind {
+            BlockKind::Diagram(_) | BlockKind::Rule => {}
+            BlockKind::Table(rows) => {
+                for (row_index, row) in rows.iter().enumerate() {
+                    for (column, cell) in row.cells.iter().enumerate() {
+                        let separator = if column > 0 {
+                            "\t"
+                        } else if row_index == 0 {
+                            "\n\n"
+                        } else {
+                            "\n"
+                        };
+                        append(cell, separator, None);
+                    }
+                }
+            }
+            BlockKind::ListItem(marker) => append(&block.spans, "\n", Some(marker)),
+            _ => append(&block.spans, "\n\n", None),
+        }
+    }
+    output
+}
+
 pub(super) fn render(
     blocks: &[Block],
     colors: Colors,
@@ -314,8 +368,8 @@ pub(super) fn render(
         let key = (message, part);
         part += 1;
         let (text, highlights) = inline(spans, colors, selection.range(key));
-        let styled = StyledText::new(text.clone()).with_highlights(highlights);
-        selection.render(key, text, styled, focus)
+        let styled = StyledText::new(text).with_highlights(highlights);
+        selection.render(key, styled, focus)
     };
     div()
         .w_full()

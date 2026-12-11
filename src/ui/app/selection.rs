@@ -1,115 +1,102 @@
-//! Selection within a rendered Markdown block or table cell.
-
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gpui::{
-    App, ClipboardItem, CursorStyle, Div, FocusHandle, MouseButton, SharedString, StyledText, div,
-    prelude::*,
-};
+use gpui::{CursorStyle, Div, FocusHandle, MouseButton, StyledText, div, prelude::*};
 
-type TextKey = (usize, usize);
+pub(super) type TextKey = (usize, usize);
 
-#[derive(Clone, Default)]
-pub(super) struct Selection(Rc<RefCell<Option<SelectedText>>>);
-
-struct SelectedText {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Position {
     key: TextKey,
-    text: SharedString,
-    anchor: usize,
-    end: usize,
+    byte: usize,
+}
+
+struct Gesture {
+    anchor: Position,
+    end: Position,
     dragging: bool,
 }
 
-impl SelectedText {
-    fn range(&self) -> Range<usize> {
-        self.anchor.min(self.end)..self.anchor.max(self.end)
-    }
-}
+/// Owns the gesture. The transcript owns the text and resolves the selection when copying.
+#[derive(Clone, Default)]
+pub(super) struct Selection(Rc<RefCell<Option<Gesture>>>);
 
 impl Selection {
     pub fn clear(&self) {
         self.0.borrow_mut().take();
     }
 
-    pub fn copy(&self, cx: &mut App) {
-        if let Some(selected) = self.0.borrow().as_ref()
-            && let Some(text) = selected
-                .text
-                .get(selected.range())
-                .filter(|text| !text.is_empty())
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    pub fn finish(&self) {
+        if let Some(gesture) = self.0.borrow_mut().as_mut() {
+            gesture.dragging = false;
         }
     }
 
-    pub fn range(&self, key: TextKey) -> Range<usize> {
-        self.0
-            .borrow()
-            .as_ref()
-            .filter(|selected| selected.key == key)
-            .map_or(0..0, SelectedText::range)
+    fn endpoints(&self) -> Option<(Position, Position)> {
+        let state = self.0.borrow();
+        let gesture = state.as_ref()?;
+        (gesture.anchor != gesture.end).then(|| {
+            (
+                gesture.anchor.min(gesture.end),
+                gesture.anchor.max(gesture.end),
+            )
+        })
     }
 
-    pub fn render(
-        &self,
-        key: TextKey,
-        text: String,
-        styled: StyledText,
-        focus: &FocusHandle,
-    ) -> Div {
-        let text = SharedString::from(text);
+    pub fn messages(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        let (start, end) = self.endpoints()?;
+        Some(start.key.0..=end.key.0)
+    }
+
+    pub fn range(&self, key: TextKey) -> Range<usize> {
+        let Some((start, end)) = self.endpoints() else {
+            return 0..0;
+        };
+        if key < start.key || key > end.key {
+            return 0..0;
+        }
+        let low = if key == start.key { start.byte } else { 0 };
+        let high = if key == end.key { end.byte } else { usize::MAX };
+        low..high
+    }
+
+    pub fn render(&self, key: TextKey, styled: StyledText, focus: &FocusHandle) -> Div {
         let layout = styled.layout().clone();
         let drag_layout = layout.clone();
         let down = self.clone();
         let drag = self.clone();
-        let up = self.clone();
-        let outside = self.clone();
         let focus = focus.clone();
         div()
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                let index = layout
+                let byte = layout
                     .index_for_position(event.position)
                     .unwrap_or_else(|index| index);
-                *down.0.borrow_mut() = Some(SelectedText {
-                    key,
-                    text: text.clone(),
-                    anchor: index,
-                    end: index,
+                let position = Position { key, byte };
+                *down.0.borrow_mut() = Some(Gesture {
+                    anchor: position,
+                    end: position,
                     dragging: true,
                 });
                 focus.focus(window, cx);
                 window.refresh();
             })
             .on_mouse_move(move |event, window, _| {
-                if let Some(selected) = drag
+                if let Some(gesture) = drag
                     .0
                     .borrow_mut()
                     .as_mut()
-                    .filter(|selected| selected.key == key && selected.dragging)
+                    .filter(|gesture| gesture.dragging)
                 {
-                    let end = drag_layout
+                    let byte = drag_layout
                         .index_for_position(event.position)
                         .unwrap_or_else(|index| index);
-                    if selected.end != end {
-                        selected.end = end;
+                    let position = Position { key, byte };
+                    if gesture.end != position {
+                        gesture.end = position;
                         window.refresh();
                     }
                 }
             })
-            .on_mouse_up(MouseButton::Left, move |_, _, _| up.finish(key))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, _| outside.finish(key))
             .child(styled)
-    }
-
-    fn finish(&self, key: TextKey) {
-        if let Some(selected) = self
-            .0
-            .borrow_mut()
-            .as_mut()
-            .filter(|selected| selected.key == key)
-        {
-            selected.dragging = false;
-        }
     }
 }

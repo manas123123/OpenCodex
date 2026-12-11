@@ -4,8 +4,8 @@ use crate::{
     ui::{chat_shell, components::button, design::Colors},
 };
 use gpui::{
-    ClipboardItem, Context, Div, FollowMode, FontWeight, ListAlignment, ListState, div, list,
-    prelude::*, px, rgb,
+    ClipboardItem, Context, Div, FollowMode, FontWeight, ListAlignment, ListState, MouseButton,
+    div, list, prelude::*, px, rgb,
 };
 
 impl AppPreview {
@@ -47,6 +47,14 @@ impl AppPreview {
             .flex_1()
             .min_h(px(0.))
             .track_focus(&self.transcript_focus)
+            .on_mouse_up(MouseButton::Left, {
+                let selection = self.selection.clone();
+                move |_, _, _| selection.finish()
+            })
+            .on_mouse_up_out(MouseButton::Left, {
+                let selection = self.selection.clone();
+                move |_, _, _| selection.finish()
+            })
             .when(self.messages.is_empty(), |panel| {
                 panel.child(
                     div()
@@ -176,12 +184,24 @@ impl AppPreview {
         cx.notify();
     }
 
+    pub(super) fn copy_transcript_selection(&self, cx: &mut gpui::App) {
+        let Some(indices) = self.selection.messages() else {
+            return;
+        };
+        let text = indices
+            .filter_map(|index| {
+                let message = self.messages.get(index)?;
+                let selected = markdown::selected_text(&message.blocks, index, &self.selection);
+                (!selected.is_empty()).then_some(selected)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
     fn message_view(&self, index: usize, message: &DisplayMessage, colors: Colors) -> Div {
-        let text = message.text.clone();
-        let copy =
-            button(("copy-message", index), "Copy", colors, false).on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-            });
         let render = || {
             markdown::render(
                 &message.blocks,
@@ -193,7 +213,7 @@ impl AppPreview {
             )
         };
         match message.role {
-            Role::User => chat_shell::user_bubble(colors).child(render()).child(copy),
+            Role::User => chat_shell::user_bubble(colors).child(render()),
             Role::Progress => div()
                 .w_full()
                 .pl_4()
@@ -201,8 +221,7 @@ impl AppPreview {
                 .border_color(rgb(colors.border))
                 .text_color(rgb(colors.secondary_text))
                 .child(div().text_size(px(11.)).child("Activity"))
-                .child(render())
-                .child(copy),
+                .child(render()),
             Role::Agent => div()
                 .w_full()
                 .min_w_0()
@@ -234,8 +253,7 @@ impl AppPreview {
                                 .child("Codex"),
                         ),
                 )
-                .child(div().w_full().min_w_0().child(render()))
-                .child(copy),
+                .child(div().w_full().min_w_0().child(render())),
         }
     }
 }

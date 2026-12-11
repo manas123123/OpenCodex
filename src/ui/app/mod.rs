@@ -320,7 +320,9 @@ impl Render for AppPreview {
                 match event.keystroke.key.as_str() {
                     "+" | "=" => this.font_size = (this.font_size + 1.).min(28.),
                     "-" | "_" => this.font_size = (this.font_size - 1.).max(10.),
-                    "c" if this.transcript_focus.is_focused(window) => this.selection.copy(cx),
+                    "c" if this.transcript_focus.is_focused(window) => {
+                        this.copy_transcript_selection(cx)
+                    }
                     _ => return,
                 }
                 cx.stop_propagation();
