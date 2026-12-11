@@ -2,6 +2,7 @@
 
 mod composer;
 mod conversation;
+mod diagram;
 mod markdown;
 mod selection;
 mod sidebar;
@@ -182,15 +183,16 @@ impl AppPreview {
                     .filter(|m| m.item_id.as_ref() == Some(&item_id))
                 {
                     append_display_delta(&mut last.text, &text);
-                    last.blocks = markdown::parse(&last.text);
+                    last.blocks = markdown::parse_streaming(&last.text);
                     let len = self.messages.len();
                     self.transcript.remeasure_items(len - 1..len);
                 } else {
-                    let mut message = DisplayMessage::from(Message {
+                    let message = DisplayMessage {
                         role: Role::Progress,
+                        item_id: Some(item_id),
+                        blocks: markdown::parse_streaming(&text),
                         text,
-                    });
-                    message.item_id = Some(item_id);
+                    };
                     self.push_message(message);
                 }
             }

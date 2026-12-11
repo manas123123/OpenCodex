@@ -2,10 +2,7 @@
 
 use crate::ui::design::ui_size;
 
-use gpui::{
-    Div, FontStyle, FontWeight, HighlightStyle, Image, ImageFormat, StyledText, div, img,
-    prelude::*, rgb,
-};
+use gpui::{Div, FontStyle, FontWeight, HighlightStyle, StyledText, div, prelude::*, rgb};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::sync::Arc;
 
@@ -18,7 +15,7 @@ pub(super) enum BlockKind {
     ListItem(String),
     Quote,
     Code(String),
-    Diagram(Arc<Image>),
+    Diagram,
     Table(Vec<TableRow>),
     Rule,
 }
@@ -62,26 +59,17 @@ fn add_text(spans: &mut Vec<Span>, text: &str, strong: bool, emphasis: bool, cod
     }
 }
 
-fn flush(blocks: &mut Vec<Block>, current: &mut Option<Block>) {
+fn flush(blocks: &mut Vec<Block>, current: &mut Option<Block>, diagrams: bool) {
     if let Some(mut block) = current
         .take()
         .filter(|block| !block.spans.is_empty() || matches!(block.kind, BlockKind::Code(_)))
     {
-        if matches!(&block.kind, BlockKind::Code(language) if language.eq_ignore_ascii_case("mermaid"))
+        if diagrams
+            && matches!(&block.kind, BlockKind::Code(language) if language.eq_ignore_ascii_case("mermaid"))
         {
-            let source = block
-                .spans
-                .iter()
-                .map(|span| span.text.as_str())
-                .collect::<String>();
-            if source.len() <= 8192
-                && let Ok(svg) = mermaid_rs_renderer::render(&source)
-            {
-                block.kind = BlockKind::Diagram(Arc::new(Image::from_bytes(
-                    ImageFormat::Svg,
-                    svg.into_bytes(),
-                )));
-                block.spans.clear();
+            let length: usize = block.spans.iter().map(|span| span.text.len()).sum();
+            if length <= super::diagram::MAX_SOURCE_BYTES {
+                block.kind = BlockKind::Diagram;
             }
         }
         blocks.push(block);
@@ -89,6 +77,14 @@ fn flush(blocks: &mut Vec<Block>, current: &mut Option<Block>) {
 }
 
 pub(super) fn parse(source: &str) -> Vec<Block> {
+    parse_blocks(source, true)
+}
+
+pub(super) fn parse_streaming(source: &str) -> Vec<Block> {
+    parse_blocks(source, false)
+}
+
+fn parse_blocks(source: &str, diagrams: bool) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut current: Option<Block> = None;
     let mut strong = 0_u8;
@@ -105,7 +101,7 @@ pub(super) fn parse(source: &str) -> Vec<Block> {
     for event in Parser::new_ext(source, options) {
         match event {
             Event::Start(Tag::Table(_)) => {
-                flush(&mut blocks, &mut current);
+                flush(&mut blocks, &mut current, diagrams);
                 table = Some(Vec::new());
             }
             Event::End(TagEnd::Table) => {
@@ -156,13 +152,13 @@ pub(super) fn parse(source: &str) -> Vec<Block> {
                     _ => "•".into(),
                 });
             }
-            Event::End(TagEnd::Item) => flush(&mut blocks, &mut current),
+            Event::End(TagEnd::Item) => flush(&mut blocks, &mut current, diagrams),
             Event::Start(Tag::BlockQuote(_)) => quote_depth += 1,
             Event::End(TagEnd::BlockQuote(_)) => {
                 quote_depth = quote_depth.saturating_sub(1);
             }
             Event::Start(Tag::Paragraph) => {
-                flush(&mut blocks, &mut current);
+                flush(&mut blocks, &mut current, diagrams);
                 let kind = if let Some(marker) = marker.take() {
                     BlockKind::ListItem(marker)
                 } else if quote_depth > 0 {
@@ -175,17 +171,17 @@ pub(super) fn parse(source: &str) -> Vec<Block> {
                     spans: Vec::new(),
                 });
             }
-            Event::End(TagEnd::Paragraph) => flush(&mut blocks, &mut current),
+            Event::End(TagEnd::Paragraph) => flush(&mut blocks, &mut current, diagrams),
             Event::Start(Tag::Heading { level, .. }) => {
-                flush(&mut blocks, &mut current);
+                flush(&mut blocks, &mut current, diagrams);
                 current = Some(Block {
                     kind: BlockKind::Heading(level as u8),
                     spans: Vec::new(),
                 });
             }
-            Event::End(TagEnd::Heading(_)) => flush(&mut blocks, &mut current),
+            Event::End(TagEnd::Heading(_)) => flush(&mut blocks, &mut current, diagrams),
             Event::Start(Tag::CodeBlock(kind)) => {
-                flush(&mut blocks, &mut current);
+                flush(&mut blocks, &mut current, diagrams);
                 let language = match kind {
                     CodeBlockKind::Fenced(lang) => {
                         lang.split_whitespace().next().unwrap_or("").to_owned()
@@ -197,7 +193,7 @@ pub(super) fn parse(source: &str) -> Vec<Block> {
                     spans: Vec::new(),
                 });
             }
-            Event::End(TagEnd::CodeBlock) => flush(&mut blocks, &mut current),
+            Event::End(TagEnd::CodeBlock) => flush(&mut blocks, &mut current, diagrams),
             Event::Start(Tag::Strong) => strong = strong.saturating_add(1),
             Event::End(TagEnd::Strong) => strong = strong.saturating_sub(1),
             Event::Start(Tag::Emphasis) => emphasis = emphasis.saturating_add(1),
@@ -236,7 +232,7 @@ pub(super) fn parse(source: &str) -> Vec<Block> {
                 }
             }
             Event::Rule => {
-                flush(&mut blocks, &mut current);
+                flush(&mut blocks, &mut current, diagrams);
                 blocks.push(Block {
                     kind: BlockKind::Rule,
                     spans: Vec::new(),
@@ -256,7 +252,7 @@ pub(super) fn parse(source: &str) -> Vec<Block> {
             _ => {}
         }
     }
-    flush(&mut blocks, &mut current);
+    flush(&mut blocks, &mut current, diagrams);
     blocks
 }
 
@@ -335,7 +331,7 @@ pub(super) fn selected_text(
     };
     for block in blocks {
         match &block.kind {
-            BlockKind::Diagram(_) | BlockKind::Rule => {}
+            BlockKind::Diagram | BlockKind::Rule => {}
             BlockKind::Table(rows) => {
                 for (row_index, row) in rows.iter().enumerate() {
                     for (column, cell) in row.cells.iter().enumerate() {
@@ -379,7 +375,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .gap_3()
-        .children(blocks.iter().map(|block| {
+        .children(blocks.iter().enumerate().map(|(block_index, block)| {
             match &block.kind {
                 BlockKind::Paragraph => div()
                     .w_full()
@@ -452,10 +448,15 @@ pub(super) fn render(
                         )
                         .into_any_element()
                 }
-                BlockKind::Diagram(image) => img(image.clone())
-                    .w_full()
-                    .max_h(ui_size(600.))
-                    .into_any_element(),
+                BlockKind::Diagram => {
+                    let source: String =
+                        block.spans.iter().map(|span| span.text.as_str()).collect();
+                    super::diagram::inline(
+                        gpui::SharedString::from(format!("mermaid-{message}-{block_index}")).into(),
+                        Arc::from(source),
+                        colors,
+                    )
+                }
                 BlockKind::Code(language) => div()
                     .w_full()
                     .min_w_0()
@@ -529,6 +530,6 @@ mod tests {
     #[test]
     fn converts_supported_mermaid_fence_to_diagram() {
         let blocks = parse("```mermaid\nflowchart TB\nA[\"First\"]\nB[\"Second\"]\nA --> B\n```");
-        assert!(matches!(blocks[0].kind, BlockKind::Diagram(_)));
+        assert!(matches!(blocks[0].kind, BlockKind::Diagram));
     }
 }
