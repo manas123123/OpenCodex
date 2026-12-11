@@ -102,7 +102,7 @@ impl AppPreview {
 
         if self.selected_thread != target {
             self.model_picker.choice = Default::default();
-            self.model_picker.open = false;
+            self.model_picker.dismiss();
             let outgoing = self.selected_thread.take();
             let incoming_draft = self.chat_drafts.remove(&target).unwrap_or_default();
             let outgoing_draft = self.draft.read(cx).text.clone();

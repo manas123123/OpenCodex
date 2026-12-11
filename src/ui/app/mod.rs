@@ -337,7 +337,7 @@ impl AppPreview {
         self.navigation.cancel_jump();
         self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         self.draft.update(cx, |input, cx| input.clear(window, cx));
-        self.model_picker.open = false;
+        self.model_picker.dismiss();
         self.turn.begin();
         self.status = "Starting turnâ€¦".into();
         cx.notify();
@@ -373,8 +373,7 @@ impl Render for AppPreview {
                     cx.stop_propagation();
                     return;
                 }
-                if event.keystroke.key == "escape" && this.model_picker.open {
-                    this.model_picker.open = false;
+                if event.keystroke.key == "escape" && this.model_picker.dismiss() {
                     cx.stop_propagation();
                     cx.notify();
                     return;
