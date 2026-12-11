@@ -6,6 +6,7 @@ mod diagram;
 mod markdown;
 mod selection;
 mod sidebar;
+mod turn;
 
 use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 
@@ -46,11 +47,9 @@ pub(crate) struct AppPreview {
     history_failed: bool,
     chat_drafts: std::collections::HashMap<Option<String>, String>,
     loading_older: bool,
-    busy: bool,
-    stopping: bool,
+    turn: turn::Turn,
     threads: Vec<ThreadSummary>,
     selected_thread: Option<String>,
-    active_turn: Option<String>,
     messages: Vec<DisplayMessage>,
     older_cursor: Option<String>,
     status: String,
@@ -86,11 +85,9 @@ impl AppPreview {
             history_failed: false,
             chat_drafts: Default::default(),
             loading_older: false,
-            busy: false,
-            stopping: false,
+            turn: Default::default(),
             threads: Vec::new(),
             selected_thread: None,
-            active_turn: None,
             messages: Vec::new(),
             older_cursor: None,
             status: "Connecting to Codexâ€¦".into(),
@@ -164,15 +161,14 @@ impl AppPreview {
                 self.threads.truncate(50);
             }
             Event::TurnStarted { thread_id, turn_id }
-                if self.busy
-                    && self.selected_thread.as_deref() == Some(&thread_id)
-                    && self.active_turn.is_none() =>
+                if self.selected_thread.as_deref() == Some(&thread_id) =>
             {
-                self.active_turn = Some(turn_id);
-                if self.stopping {
-                    self.interrupt_active();
-                } else {
-                    self.status = "Codex is responding…".into();
+                if self.turn.started(turn_id) {
+                    if self.turn.is_stopping() {
+                        self.interrupt_active();
+                    } else {
+                        self.status = "Codex is responding…".into();
+                    }
                 }
             }
             Event::TurnStarted { .. } => {}
@@ -182,8 +178,8 @@ impl AppPreview {
                 turn_id,
                 text,
             } if self.selected_thread.as_deref() == Some(&thread_id)
-                && self.busy
-                && self.active_turn.as_deref() == Some(&turn_id) =>
+                && self.turn.is_busy()
+                && self.turn.id() == Some(&turn_id) =>
             {
                 if let Some(last) = self
                     .messages
@@ -211,7 +207,7 @@ impl AppPreview {
                 text,
                 role,
             } if self.selected_thread.as_deref() == Some(&thread_id)
-                && self.active_turn.as_deref() == Some(&turn_id) =>
+                && self.turn.id() == Some(&turn_id) =>
             {
                 let mut message = DisplayMessage::from(Message { role, text });
                 message.item_id = Some(item_id);
@@ -232,13 +228,10 @@ impl AppPreview {
                 thread_id,
                 turn_id,
                 status,
-            } if self.selected_thread.as_deref() == Some(&thread_id)
-                && self.busy
-                && self.active_turn.as_deref().is_none_or(|id| id == turn_id) =>
-            {
-                self.busy = false;
-                self.stopping = false;
-                self.active_turn = None;
+            } if self.selected_thread.as_deref() == Some(&thread_id) => {
+                if !self.turn.finish(&turn_id) {
+                    return;
+                }
                 if let Some((index, message)) = self.messages.iter_mut().enumerate().next_back()
                     && message.streaming
                 {
@@ -263,16 +256,15 @@ impl AppPreview {
                 turn_id,
                 message,
             } if self.selected_thread.as_ref() == Some(&thread_id)
-                && self.active_turn.as_ref() == Some(&turn_id) =>
+                && self.turn.id() == Some(&turn_id) =>
             {
-                self.stopping = false;
+                self.turn.stop_failed();
                 self.status = format!("Could not stop turn: {message}");
             }
             Event::InterruptFailed { .. } => {}
             Event::Error(error) => {
                 self.blocked = true;
-                self.busy = false;
-                self.stopping = false;
+                self.turn.fail();
                 self.loading = false;
                 self.loading_older = false;
                 self.status = error;
@@ -280,8 +272,7 @@ impl AppPreview {
             Event::Disconnected(error) => {
                 self.connected = false;
                 self.blocked = true;
-                self.busy = false;
-                self.stopping = false;
+                self.turn.fail();
                 self.loading = false;
                 self.loading_older = false;
                 self.status = error;
@@ -297,7 +288,7 @@ impl AppPreview {
     }
 
     fn send_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.connected || self.blocked || self.loading || self.history_failed || self.busy {
+        if !self.can_send() {
             return;
         }
         let text = self.draft.read(cx).text.trim().to_owned();
@@ -315,7 +306,7 @@ impl AppPreview {
         }));
         self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         self.draft.update(cx, |input, cx| input.clear(window, cx));
-        self.busy = true;
+        self.turn.begin();
         self.status = "Starting turnâ€¦".into();
         cx.notify();
     }

@@ -7,7 +7,7 @@ use crate::ui::{chat_sidebar, components::button, design::Colors};
 
 impl AppPreview {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
-        let can_navigate = !self.busy && !self.loading && !self.loading_older;
+        let can_navigate = !self.turn.is_busy() && !self.loading && !self.loading_older;
         let theme_label = if self.dark {
             "Light theme"
         } else {
@@ -81,7 +81,7 @@ impl AppPreview {
     }
 
     fn select_chat(&mut self, target: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy
+        if self.turn.is_busy()
             || self.loading
             || self.loading_older
             || (self.selected_thread == target && !self.history_failed)

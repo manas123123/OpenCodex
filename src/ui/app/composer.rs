@@ -9,25 +9,21 @@ use crate::ui::{
 
 impl AppPreview {
     pub(super) fn composer(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
-        let can_send =
-            self.connected && !self.blocked && !self.loading && !self.history_failed && !self.busy;
-        let action = if self.stopping {
+        let action = if self.turn.is_stopping() {
             inactive_button("Stopping…", colors)
                 .rounded_full()
                 .into_any_element()
-        } else if self.busy {
+        } else if self.turn.is_busy() {
             button("stop", "Stop", colors, true)
                 .rounded_full()
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.stopping = true;
+                    this.turn.request_stop();
                     this.status = "Stopping…".into();
-                    if this.active_turn.is_some() {
-                        this.interrupt_active();
-                    }
+                    this.interrupt_active();
                     cx.notify();
                 }))
                 .into_any_element()
-        } else if can_send {
+        } else if self.can_send() {
             button("send", "Send", colors, true)
                 .rounded_full()
                 .on_click(cx.listener(|this, _, window, cx| this.send_current(window, cx)))
@@ -50,11 +46,19 @@ impl AppPreview {
         )
     }
 
+    pub(super) fn can_send(&self) -> bool {
+        self.connected
+            && !self.blocked
+            && !self.loading
+            && !self.history_failed
+            && !self.turn.is_busy()
+    }
+
     pub(super) fn interrupt_active(&mut self) {
-        if let (Some(thread), Some(turn)) = (&self.selected_thread, &self.active_turn)
-            && let Err(error) = self.client.interrupt(thread.clone(), turn.clone())
+        if let (Some(thread), Some(turn)) = (&self.selected_thread, self.turn.id())
+            && let Err(error) = self.client.interrupt(thread.clone(), turn.to_owned())
         {
-            self.stopping = false;
+            self.turn.stop_failed();
             self.status = error;
         }
     }
