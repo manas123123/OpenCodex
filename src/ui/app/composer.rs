@@ -29,7 +29,7 @@ impl AppPreview {
         } else if self.can_send() {
             button("send", "Send", colors, true)
                 .rounded_full()
-                .on_click(cx.listener(|this, _, window, cx| this.send_current(window, cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.send_current(cx)))
                 .into_any_element()
         } else {
             inactive_button("Send", colors)
@@ -38,9 +38,9 @@ impl AppPreview {
         };
         chat_shell::composer_inset().child(
             chat_shell::composer_surface(colors)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == "enter" && !event.keystroke.modifiers.shift {
-                        this.send_current(window, cx);
+                        this.send_current(cx);
                         cx.stop_propagation();
                     }
                 }))
@@ -63,11 +63,7 @@ impl AppPreview {
     }
 
     pub(super) fn can_send(&self) -> bool {
-        self.connected
-            && !self.blocked
-            && !self.loading
-            && !self.history_failed
-            && !self.turn.is_busy()
+        self.connected && !self.loading && !self.history_failed && !self.turn.is_busy()
     }
 
     pub(super) fn interrupt_active(&mut self) {

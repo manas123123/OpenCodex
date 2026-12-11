@@ -8,13 +8,13 @@ use std::{
     process::{Command as ProcessCommand, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use async_channel::{Receiver as EventReceiver, Sender as EventSender};
 use serde_json::{Value, json};
 
-use super::protocol::{Pending, emit, handle_wire, request};
+use super::protocol::{Pending, Requests, emit, handle_wire};
 use super::{
     Event, MAX_LINE_BYTES, MAX_PROMPT_BYTES, ModelSettings, SCHEMA_SHA256, SUPPORTED_VERSION,
 };
@@ -222,83 +222,60 @@ fn run(
         return;
     };
     let reader = thread::spawn(move || read_lines(stdout, sender));
-    let mut next_id = 1_u64;
-    let mut pending = std::collections::HashMap::<u64, Pending>::new();
+    let mut pending = Requests::default();
     let init = json!({"clientInfo":{"name":"opencodex","version":env!("CARGO_PKG_VERSION")}});
-    if request(
-        &mut stdin,
-        &mut next_id,
-        &mut pending,
-        "initialize",
-        init,
-        Pending::Initialize,
-    )
-    .is_err()
+    if pending
+        .send(&mut stdin, "initialize", init, Pending::Initialize)
+        .is_err()
     {
         emit(
             &events,
             Event::Disconnected("Could not initialize App Server".into()),
         );
     } else {
-        let mut pending_since = Instant::now();
         loop {
-            let item = match input.recv_timeout(Duration::from_secs(5)) {
-                Ok(item) => item,
-                Err(RecvTimeoutError::Timeout) => {
-                    if !pending.is_empty() && pending_since.elapsed() > Duration::from_secs(30) {
-                        emit(
-                            &events,
-                            Event::Disconnected("App Server request timed out".into()),
-                        );
-                        break;
-                    }
-                    continue;
+            let item = match pending.next_deadline() {
+                Some(deadline) => {
+                    input.recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 }
+                None => input.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            if let Err(error) = pending.expire(Instant::now(), &events) {
+                emit(&events, Event::Disconnected(error));
+                break;
+            }
+            let item = match item {
+                Ok(item) => item,
+                Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => break,
             };
-            let had_pending = !pending.is_empty();
             let result = match item {
                 Input::Command(Command::Shutdown) => break,
-                Input::Command(Command::List) => request(
-                    &mut stdin,
-                    &mut next_id,
-                    &mut pending,
+                Input::Command(Command::List) => pending.send(&mut stdin,
                     "thread/list",
                     json!({"limit":50}),
                     Pending::List,
                 ),
-                Input::Command(Command::Models) => request(
-                    &mut stdin, &mut next_id, &mut pending, "model/list",
+                Input::Command(Command::Models) => pending.send(&mut stdin, "model/list",
                     json!({"limit":100,"includeHidden":false}),
                     Pending::Models { models: Vec::new(), pages_left: 4 },
-                ).and_then(|()| request(
-                    &mut stdin, &mut next_id, &mut pending, "config/read",
+                ).and_then(|()| pending.send(&mut stdin, "config/read",
                     json!({"cwd":(!workspace.is_empty()).then_some(&workspace),"includeLayers":false}),
                     Pending::WorkspaceSettings,
                 )),
-                Input::Command(Command::Load(id)) => request(
-                    &mut stdin,
-                    &mut next_id,
-                    &mut pending,
+                Input::Command(Command::Load(id)) => pending.send(&mut stdin,
                     "thread/turns/list",
                     json!({"threadId":id,"limit":10,"sortDirection":"desc","itemsView":"full"}),
                     Pending::Load {
                         thread_id: id,
-                        messages: Vec::new(),
-                        pages_left: 1,
                         prepend: false,
                     },
                 ),
-                Input::Command(Command::LoadOlder { thread_id, cursor }) => request(
-                    &mut stdin,
-                    &mut next_id,
-                    &mut pending,
+                Input::Command(Command::LoadOlder { thread_id, cursor }) => pending.send(&mut stdin,
                     "thread/turns/list",
                     json!({"threadId":thread_id,"limit":10,"sortDirection":"desc","itemsView":"full","cursor":cursor}),
                     Pending::Load {
                         thread_id,
-                        messages: Vec::new(),
-                        pages_left: 1,
                         prepend: true,
                     },
                 ),
@@ -306,10 +283,7 @@ fn run(
                     thread_id: None,
                     text,
                     settings,
-                }) => request(
-                    &mut stdin,
-                    &mut next_id,
-                    &mut pending,
+                }) => pending.send(&mut stdin,
                     "thread/start",
                     json!({"cwd":workspace,"sandbox":"read-only","approvalPolicy":"never"}),
                     Pending::NewThread { text, settings },
@@ -318,10 +292,7 @@ fn run(
                     thread_id: Some(id),
                     text,
                     settings,
-                }) => request(
-                    &mut stdin,
-                    &mut next_id,
-                    &mut pending,
+                }) => pending.send(&mut stdin,
                     "thread/resume",
                     json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":"never"}),
                     Pending::Resume {
@@ -330,24 +301,18 @@ fn run(
                         settings,
                     },
                 ),
-                Input::Command(Command::Interrupt { thread_id, turn_id }) => request(
-                    &mut stdin,
-                    &mut next_id,
-                    &mut pending,
+                Input::Command(Command::Interrupt { thread_id, turn_id }) => pending.send(&mut stdin,
                     "turn/interrupt",
                     json!({"threadId":thread_id,"turnId":turn_id}),
                     Pending::Interrupt { thread_id, turn_id },
                 ),
-                Input::Command(Command::CheckInterruptedTurn { thread_id, turn_id }) => request(
-                    &mut stdin,
-                    &mut next_id,
-                    &mut pending,
+                Input::Command(Command::CheckInterruptedTurn { thread_id, turn_id }) => pending.send(&mut stdin,
                     "thread/turns/list",
                     json!({"threadId":thread_id,"limit":10,"sortDirection":"desc","itemsView":"notLoaded"}),
                     Pending::CheckInterruptedTurn { thread_id, turn_id },
                 ),
                 Input::Wire(Ok(value)) => {
-                    handle_wire(value, &mut stdin, &mut next_id, &mut pending, &events)
+                    handle_wire(value, &mut stdin, &mut pending, &events)
                 }
                 Input::Wire(Err(error)) => {
                     emit(&events, Event::Disconnected(error));
@@ -357,9 +322,6 @@ fn run(
             if let Err(error) = result {
                 emit(&events, Event::Disconnected(error));
                 break;
-            }
-            if !had_pending && !pending.is_empty() {
-                pending_since = Instant::now();
             }
         }
     }

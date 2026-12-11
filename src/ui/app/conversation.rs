@@ -185,7 +185,9 @@ impl AppPreview {
                 if matches!(message.role, Role::Work { .. }) && !message.work_expanded {
                     return None;
                 }
-                let blocks = self.formatted.get(index, &message.text, message.streaming);
+                let blocks =
+                    self.formatted
+                        .get(index, &message.text, message.role, message.streaming);
                 let selected = markdown::selected_text(&blocks, index, &self.selection);
                 (!selected.is_empty()).then_some(selected)
             })
@@ -237,15 +239,44 @@ impl AppPreview {
         colors: Colors,
     ) -> Div {
         let render = || {
-            let blocks = self.formatted.get(index, &message.text, message.streaming);
-            markdown::render(
-                &blocks,
-                colors,
-                index,
-                &self.selection,
-                &self.transcript_focus,
-                view.clone(),
-            )
+            let blocks = self
+                .formatted
+                .get(index, &message.text, message.role, message.streaming);
+            div()
+                .child(markdown::render(
+                    &blocks,
+                    colors,
+                    index,
+                    &self.selection,
+                    &self.transcript_focus,
+                    view.clone(),
+                ))
+                .when(message.text.len() > markdown::MAX_PREVIEW_BYTES, |block| {
+                    let owner = view.clone();
+                    block.child(
+                        div()
+                            .id(("copy-long-message", index))
+                            .mt_2()
+                            .text_size(ui_size(12.))
+                            .text_color(rgb(colors.secondary_text))
+                            .cursor_pointer()
+                            .hover(move |style| style.text_color(rgb(colors.text)))
+                            .child(if message.streaming {
+                                "Copy received text"
+                            } else {
+                                "Copy full text"
+                            })
+                            .on_click(move |_, _, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    if let Some(message) = this.messages.get(index) {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            message.text.clone(),
+                                        ));
+                                    }
+                                });
+                            }),
+                    )
+                })
         };
         match message.role {
             Role::User => chat_shell::user_bubble(colors).child(render()),

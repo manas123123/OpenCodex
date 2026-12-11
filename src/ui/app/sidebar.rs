@@ -124,7 +124,7 @@ impl AppPreview {
         self.history_failed = false;
         if self.loading {
             self.status = "Loading conversation…".into();
-        } else if self.connected && !self.blocked {
+        } else if self.connected {
             self.status = "Connected · read-only turns".into();
         }
         cx.notify();

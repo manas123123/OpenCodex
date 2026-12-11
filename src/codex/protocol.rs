@@ -1,11 +1,14 @@
 //! Version-matched wire requests, responses, and notifications.
 
+mod requests;
+
+pub(super) use requests::Requests;
 use std::io::Write;
 
 use async_channel::Sender as EventSender;
 use serde_json::{Value, json};
 
-use super::{Event, MAX_DISPLAY_BYTES, Message, Model, ModelSettings, Role, ThreadSummary};
+use super::{Event, Message, Model, ModelSettings, Role, ThreadSummary};
 
 pub(super) enum Pending {
     Initialize,
@@ -17,8 +20,6 @@ pub(super) enum Pending {
     WorkspaceSettings,
     Load {
         thread_id: String,
-        messages: Vec<Message>,
-        pages_left: u8,
         prepend: bool,
     },
     NewThread {
@@ -41,6 +42,9 @@ pub(super) enum Pending {
     StartTurn {
         thread_id: String,
         settings: ModelSettings,
+        thread: Option<ThreadSummary>,
+        early: Vec<Event>,
+        early_bytes: usize,
     },
 }
 
@@ -52,26 +56,10 @@ fn write_json(stdin: &mut impl Write, value: Value) -> Result<(), String> {
         .map_err(|e| format!("App Server write failed: {e}"))
 }
 
-pub(super) fn request(
-    stdin: &mut impl Write,
-    next_id: &mut u64,
-    pending: &mut std::collections::HashMap<u64, Pending>,
-    method: &str,
-    params: Value,
-    kind: Pending,
-) -> Result<(), String> {
-    let id = *next_id;
-    *next_id = next_id.checked_add(1).ok_or("Request ID overflow")?;
-    write_json(stdin, json!({"id":id,"method":method,"params":params}))?;
-    pending.insert(id, kind);
-    Ok(())
-}
-
 pub(super) fn handle_wire(
     value: Value,
     stdin: &mut impl Write,
-    next_id: &mut u64,
-    pending: &mut std::collections::HashMap<u64, Pending>,
+    pending: &mut Requests,
     events: &EventSender<Event>,
 ) -> Result<(), String> {
     if let Some(method) = value.get("method").and_then(Value::as_str) {
@@ -87,7 +75,7 @@ pub(super) fn handle_wire(
             write_json(stdin, response)?;
             emit(
                 events,
-                Event::Error(format!("Unsupported App Server request: {method}")),
+                Event::Notice(format!("Unsupported App Server request: {method}")),
             );
             return Ok(());
         }
@@ -100,7 +88,8 @@ pub(super) fn handle_wire(
                     field(params, "itemId"),
                     field(params, "delta"),
                 ) {
-                    emit(
+                    emit_turn(
+                        pending,
                         events,
                         Event::Delta {
                             item_id: item_id.into(),
@@ -108,7 +97,7 @@ pub(super) fn handle_wire(
                             turn_id: turn_id.into(),
                             text: text.into(),
                         },
-                    );
+                    )?;
                 } else {
                     return Err("Malformed agent message delta".into());
                 }
@@ -122,34 +111,20 @@ pub(super) fn handle_wire(
                         field(item, "id"),
                         field(item, "text"),
                     ) {
-                        emit(
+                        emit_turn(
+                            pending,
                             events,
                             Event::AgentMessage {
                                 item_id: item_id.into(),
                                 role: agent_role(item),
                                 thread_id: thread_id.into(),
                                 turn_id: turn_id.into(),
-                                text: display_text(text),
+                                text: text.into(),
                             },
-                        );
+                        )?;
                     } else {
                         return Err("Malformed agent message completion".into());
                     }
-                }
-            }
-            "turn/started" => {
-                if let (Some(thread_id), Some(turn_id)) =
-                    (field(params, "threadId"), field(&params["turn"], "id"))
-                {
-                    emit(
-                        events,
-                        Event::TurnStarted {
-                            thread_id: thread_id.into(),
-                            turn_id: turn_id.into(),
-                        },
-                    );
-                } else {
-                    return Err("Malformed turn start".into());
                 }
             }
             "turn/completed" => {
@@ -158,7 +133,8 @@ pub(super) fn handle_wire(
                     field(&params["turn"], "id"),
                     field(&params["turn"], "status"),
                 ) {
-                    emit(
+                    emit_turn(
+                        pending,
                         events,
                         Event::TurnFinished {
                             thread_id: thread_id.into(),
@@ -166,14 +142,14 @@ pub(super) fn handle_wire(
                             status: status.into(),
                             duration_ms: params["turn"]["durationMs"].as_u64(),
                         },
-                    );
+                    )?;
                 } else {
                     return Err("Malformed turn completion".into());
                 }
             }
             "error" => emit(
                 events,
-                Event::Error(
+                Event::Notice(
                     params
                         .get("message")
                         .and_then(Value::as_str)
@@ -189,81 +165,16 @@ pub(super) fn handle_wire(
         .get("id")
         .and_then(Value::as_u64)
         .ok_or("App Server response missing ID")?;
-    let kind = pending
-        .remove(&id)
-        .ok_or("Unexpected App Server response ID")?;
-    if let Some(error) = value.get("error") {
-        match kind {
-            Pending::Models { .. } => {
-                emit(
-                    events,
-                    Event::Models(Err(display_text(
-                        field(error, "message").unwrap_or("Model catalog unavailable"),
-                    ))),
-                );
-                return Ok(());
-            }
-            Pending::WorkspaceSettings => return Ok(()),
-            _ => {}
-        }
-        if let Pending::Interrupt { thread_id, turn_id }
-        | Pending::CheckInterruptedTurn { thread_id, turn_id } = kind
-        {
-            emit(
-                events,
-                Event::InterruptFailed {
-                    thread_id,
-                    turn_id,
-                    message: display_text(
-                        field(error, "message").unwrap_or("Unknown App Server error"),
-                    ),
-                },
-            );
-            return Ok(());
-        }
-        if let Pending::Load {
-            ref thread_id,
-            prepend,
-            ..
-        } = kind
-        {
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown");
-            if message.contains("not materialized yet") {
-                emit(
-                    events,
-                    Event::Messages {
-                        thread_id: thread_id.clone(),
-                        messages: Vec::new(),
-                        older_cursor: None,
-                        prepend,
-                    },
-                );
-                return Ok(());
-            }
-            emit(
-                events,
-                Event::HistoryFailed {
-                    thread_id: thread_id.clone(),
-                    prepend,
-                    message: display_text(message),
-                },
-            );
-            return Ok(());
-        }
-        emit(
-            events,
-            Event::Error(format!(
-                "App Server error: {}",
-                error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown")
-            )),
-        );
+    let Some(kind) = pending.receive(id)? else {
         return Ok(());
+    };
+    if let Some(error) = value.get("error") {
+        return request_failed(
+            kind,
+            field(error, "message").unwrap_or("Unknown App Server error"),
+            false,
+            events,
+        );
     }
     let result = value
         .get("result")
@@ -277,14 +188,7 @@ pub(super) fn handle_wire(
             }
             write_json(stdin, json!({"method":"initialized"}))?;
             emit(events, Event::Connected);
-            request(
-                stdin,
-                next_id,
-                pending,
-                "thread/list",
-                json!({"limit":50}),
-                Pending::List,
-            )?;
+            pending.send(stdin, "thread/list", json!({"limit":50}), Pending::List)?;
         }
         Pending::List => {
             let data = result
@@ -315,10 +219,8 @@ pub(super) fn handle_wire(
                 }
             }
             if let Some(cursor) = field(result, "nextCursor").filter(|_| pages_left > 1) {
-                request(
+                pending.send(
                     stdin,
-                    next_id,
-                    pending,
                     "model/list",
                     json!({"limit":100,"includeHidden":false,"cursor":cursor}),
                     Pending::Models {
@@ -337,17 +239,12 @@ pub(super) fn handle_wire(
                 Event::WorkspaceSettings(read_settings(config, "model_reasoning_effort")),
             );
         }
-        Pending::Load {
-            thread_id,
-            mut messages,
-            pages_left,
-            prepend,
-        } => {
+        Pending::Load { thread_id, prepend } => {
             let data = result
                 .get("data")
                 .and_then(Value::as_array)
                 .ok_or("Invalid turn list")?;
-            let page = data
+            let messages = data
                 .iter()
                 .rev()
                 .flat_map(|turn| {
@@ -369,27 +266,10 @@ pub(super) fn handle_wire(
                     }
                 })
                 .collect::<Vec<_>>();
-            messages.splice(0..0, page);
             let older_cursor = result
                 .get("nextCursor")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            if let Some(cursor) = older_cursor.as_ref().filter(|_| pages_left > 1) {
-                request(
-                    stdin,
-                    next_id,
-                    pending,
-                    "thread/turns/list",
-                    json!({"threadId":thread_id,"limit":10,"sortDirection":"desc","itemsView":"full","cursor":cursor}),
-                    Pending::Load {
-                        thread_id,
-                        messages,
-                        pages_left: pages_left - 1,
-                        prepend,
-                    },
-                )?;
-                return Ok(());
-            }
             emit(
                 events,
                 Event::Messages {
@@ -403,14 +283,33 @@ pub(super) fn handle_wire(
         Pending::NewThread { text, settings } => {
             let thread = parse_thread(&result["thread"])?;
             let id = thread.id.clone();
-            emit(events, Event::ThreadCreated(thread));
-            start_turn(stdin, next_id, pending, id, text, settings, result)?;
+            start_turn(
+                stdin,
+                pending,
+                SendTurn {
+                    thread_id: id,
+                    text,
+                    settings,
+                    thread: Some(thread),
+                },
+                result,
+            )?;
         }
         Pending::Resume {
             thread_id,
             text,
             settings,
-        } => start_turn(stdin, next_id, pending, thread_id, text, settings, result)?,
+        } => start_turn(
+            stdin,
+            pending,
+            SendTurn {
+                thread_id,
+                text,
+                settings,
+                thread: None,
+            },
+            result,
+        )?,
         Pending::Interrupt { thread_id, turn_id } => {
             emit(events, Event::InterruptAccepted { thread_id, turn_id });
         }
@@ -443,31 +342,49 @@ pub(super) fn handle_wire(
         Pending::StartTurn {
             thread_id,
             settings,
+            thread,
+            early,
+            ..
         } => {
-            if field(&result["turn"], "id").is_none() {
-                return Err("Turn start missing ID".into());
-            }
+            let turn_id = field(&result["turn"], "id").ok_or("Turn start missing ID")?;
             emit(
                 events,
-                Event::TurnSettings {
+                Event::TurnAccepted {
                     thread_id,
+                    turn_id: turn_id.into(),
+                    thread,
                     settings,
                 },
             );
+            for event in early {
+                if turn_scope(&event).is_some_and(|(_, id, _)| id == turn_id) {
+                    emit(events, event);
+                }
+            }
         }
     }
     Ok(())
 }
 
-fn start_turn(
-    stdin: &mut impl Write,
-    next_id: &mut u64,
-    pending: &mut std::collections::HashMap<u64, Pending>,
+struct SendTurn {
     thread_id: String,
     text: String,
     settings: ModelSettings,
+    thread: Option<ThreadSummary>,
+}
+
+fn start_turn(
+    stdin: &mut impl Write,
+    pending: &mut Requests,
+    send: SendTurn,
     thread_settings: &Value,
 ) -> Result<(), String> {
+    let SendTurn {
+        thread_id,
+        text,
+        settings,
+        thread,
+    } = send;
     let mut params = json!({"threadId":thread_id,"input":[{"type":"text","text":text}],"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"}});
     let mut effective = read_settings(thread_settings, "reasoningEffort");
     if let Some(model) = settings.model {
@@ -478,17 +395,130 @@ fn start_turn(
         params["effort"] = json!(effort);
         effective.effort = Some(effort);
     }
-    request(
+    pending.send(
         stdin,
-        next_id,
-        pending,
         "turn/start",
         params,
         Pending::StartTurn {
             thread_id,
             settings: effective,
+            thread,
+            early: Vec::new(),
+            early_bytes: 0,
         },
     )
+}
+
+fn turn_scope(event: &Event) -> Option<(&str, &str, usize)> {
+    match event {
+        Event::Delta {
+            thread_id,
+            turn_id,
+            item_id,
+            text,
+            ..
+        }
+        | Event::AgentMessage {
+            thread_id,
+            turn_id,
+            item_id,
+            text,
+            ..
+        } => Some((
+            thread_id,
+            turn_id,
+            thread_id.len() + turn_id.len() + item_id.len() + text.len(),
+        )),
+        Event::TurnFinished {
+            thread_id,
+            turn_id,
+            status,
+            ..
+        } => Some((
+            thread_id,
+            turn_id,
+            thread_id.len() + turn_id.len() + status.len(),
+        )),
+        _ => None,
+    }
+}
+
+fn emit_turn(
+    pending: &mut Requests,
+    events: &EventSender<Event>,
+    event: Event,
+) -> Result<(), String> {
+    let (target, _, bytes) = turn_scope(&event).expect("turn notification");
+    for request in pending.kinds_mut() {
+        if let Pending::StartTurn {
+            thread_id,
+            early,
+            early_bytes,
+            ..
+        } = request
+            && thread_id == target
+        {
+            // Some notifications precede the response that identifies our turn.
+            if early.len() == 256 || *early_bytes + bytes > super::MAX_LINE_BYTES {
+                return Err("Too many notifications before turn acceptance".into());
+            }
+            *early_bytes += bytes;
+            early.push(event);
+            return Ok(());
+        }
+    }
+    emit(events, event);
+    Ok(())
+}
+
+fn request_failed(
+    request: Pending,
+    message: &str,
+    timed_out: bool,
+    events: &EventSender<Event>,
+) -> Result<(), String> {
+    let event = match request {
+        Pending::Initialize => {
+            return Err(format!(
+                "App Server initialization failed: {}",
+                display_text(message)
+            ));
+        }
+        Pending::List => Event::Notice(format!("Could not list chats: {}", display_text(message))),
+        Pending::Models { .. } => Event::Models(Err(display_text(message))),
+        Pending::WorkspaceSettings => return Ok(()),
+        Pending::Interrupt { thread_id, turn_id }
+        | Pending::CheckInterruptedTurn { thread_id, turn_id } => Event::InterruptFailed {
+            thread_id,
+            turn_id,
+            message: display_text(message),
+        },
+        Pending::Load { thread_id, prepend }
+            if !timed_out && message.contains("not materialized yet") =>
+        {
+            Event::Messages {
+                thread_id,
+                messages: Vec::new(),
+                older_cursor: None,
+                prepend,
+            }
+        }
+        Pending::Load { thread_id, prepend } => Event::HistoryFailed {
+            thread_id,
+            prepend,
+            message: display_text(message),
+        },
+        Pending::NewThread { .. } | Pending::StartTurn { .. } if timed_out => {
+            return Err(
+                "Send timed out. Restart OpenCodex and check chat history before retrying.".into(),
+            );
+        }
+        Pending::NewThread { .. } | Pending::Resume { .. } | Pending::StartTurn { .. } => {
+            Event::SendRejected(display_text(message))
+        }
+    };
+    emit(events, event);
+    Ok(())
 }
 
 fn read_settings(value: &Value, effort_field: &str) -> ModelSettings {
@@ -542,12 +572,12 @@ fn parse_message(item: &Value) -> Option<Message> {
                 .join("\n");
             (!text.is_empty()).then_some(Message {
                 role: Role::User,
-                text: display_text(&readable_reply(&text)),
+                text,
             })
         }
         "agentMessage" => field(item, "text").map(|text| Message {
             role: agent_role(item),
-            text: display_text(text),
+            text: text.into(),
         }),
         _ => None,
     }
@@ -562,10 +592,10 @@ pub(crate) fn summarize_work(
     for message in messages {
         if message.role != Role::Progress {
             result.push(message);
-        } else if let Some(last) = result.last_mut().filter(|m| {
-            matches!(m.role, Role::Work { .. })
-                && m.text.len() + message.text.len() < MAX_DISPLAY_BYTES
-        }) {
+        } else if let Some(last) = result
+            .last_mut()
+            .filter(|m| matches!(m.role, Role::Work { .. }))
+        {
             last.text.push_str("\n\n");
             last.text.push_str(&message.text);
         } else {
@@ -592,54 +622,14 @@ fn agent_role(item: &Value) -> Role {
     }
 }
 
-fn readable_reply(text: &str) -> String {
-    let Some(payload) = text
-        .trim()
-        .strip_prefix("<send_user_message_question_reply>")
-        .and_then(|value| value.strip_suffix("</send_user_message_question_reply>"))
-    else {
-        return text.to_owned();
-    };
-    let Ok(Value::Array(replies)) = serde_json::from_str::<Value>(payload.trim()) else {
-        return text.to_owned();
-    };
-    let answers = replies
-        .iter()
-        .filter_map(|reply| reply.get("answer").and_then(Value::as_str))
-        .collect::<Vec<_>>();
-    if answers.len() == replies.len() && !answers.is_empty() {
-        answers.join("\n\n")
-    } else {
-        text.to_owned()
-    }
-}
-
 fn display_text(text: &str) -> String {
-    if text.len() <= MAX_DISPLAY_BYTES {
-        return text.to_owned();
+    const MAX_METADATA_BYTES: usize = 64 * 1024;
+    if text.len() <= MAX_METADATA_BYTES {
+        text.to_owned()
+    } else {
+        let end = text.floor_char_boundary(MAX_METADATA_BYTES);
+        format!("{}\n[Display truncated]", &text[..end])
     }
-    let mut end = MAX_DISPLAY_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[Display truncated]", &text[..end])
-}
-
-pub(crate) fn append_display_delta(target: &mut String, delta: &str) {
-    if target.ends_with("[Display truncated]") {
-        return;
-    }
-    let remaining = MAX_DISPLAY_BYTES.saturating_sub(target.len());
-    if delta.len() <= remaining {
-        target.push_str(delta);
-        return;
-    }
-    let mut end = remaining;
-    while !delta.is_char_boundary(end) {
-        end -= 1;
-    }
-    target.push_str(&delta[..end]);
-    target.push_str("\n[Display truncated]");
 }
 
 pub(super) fn emit(events: &EventSender<Event>, event: Event) {
@@ -651,7 +641,7 @@ mod tests {
     #[test]
     fn resumed_turn_uses_explicit_picker_settings_and_otherwise_inherits() {
         for explicit in [false, true] {
-            let (mut output, mut next_id, mut pending, events, received) = setup();
+            let (mut output, mut pending, events, received) = setup();
             pending.insert(
                 1,
                 Pending::Resume {
@@ -670,7 +660,6 @@ mod tests {
             handle_wire(
                 json!({"id":1,"result":{"model":"inherited","reasoningEffort":"medium"}}),
                 &mut output,
-                &mut next_id,
                 &mut pending,
                 &events,
             )
@@ -689,14 +678,14 @@ mod tests {
             handle_wire(
                 json!({"id":request["id"],"result":{"turn":{"id":"turn"}}}),
                 &mut output,
-                &mut next_id,
                 &mut pending,
                 &events,
             )
             .unwrap();
-            let Event::TurnSettings {
+            let Event::TurnAccepted {
                 thread_id,
                 settings,
+                ..
             } = received.try_recv().unwrap()
             else {
                 panic!("expected confirmed turn settings");
@@ -719,24 +708,105 @@ mod tests {
     use async_channel::Receiver as EventReceiver;
     use std::sync::mpsc;
 
-    type Harness = (
-        Vec<u8>,
-        u64,
-        std::collections::HashMap<u64, Pending>,
-        EventSender<Event>,
-        EventReceiver<Event>,
-    );
+    type Harness = (Vec<u8>, Requests, EventSender<Event>, EventReceiver<Event>);
 
     fn setup() -> Harness {
         let (tx, rx) = async_channel::bounded(16);
-        (Vec::new(), 2, std::collections::HashMap::new(), tx, rx)
+        (Vec::new(), Requests::default(), tx, rx)
+    }
+
+    #[test]
+    fn a_new_chat_and_its_early_notifications_wait_for_confirmed_turn_identity() {
+        let (mut output, mut pending, events, received) = setup();
+        pending.insert(
+            1,
+            Pending::NewThread {
+                text: "Hello".into(),
+                settings: ModelSettings::default(),
+            },
+        );
+        handle_wire(
+            json!({"id":1,"result":{"thread":{"id":"chat"}}}),
+            &mut output,
+            &mut pending,
+            &events,
+        )
+        .unwrap();
+        assert!(received.is_empty());
+
+        for message in [
+            json!({"method":"turn/completed","params":{"threadId":"chat","turn":{"id":"unrelated","status":"completed"}}}),
+            json!({"method":"item/agentMessage/delta","params":{"threadId":"chat","turnId":"accepted","itemId":"a","delta":"Hello"}}),
+            json!({"method":"turn/completed","params":{"threadId":"chat","turn":{"id":"accepted","status":"completed"}}}),
+        ] {
+            handle_wire(message, &mut output, &mut pending, &events).unwrap();
+            assert!(received.is_empty());
+        }
+        handle_wire(
+            json!({"id":2,"result":{"turn":{"id":"accepted"}}}),
+            &mut output,
+            &mut pending,
+            &events,
+        )
+        .unwrap();
+        assert!(matches!(received.try_recv().unwrap(), Event::TurnAccepted {
+            turn_id, thread: Some(thread), ..
+        } if turn_id == "accepted" && thread.id == "chat"));
+        assert!(
+            matches!(received.try_recv().unwrap(), Event::Delta { turn_id, text, .. }
+            if turn_id == "accepted" && text == "Hello")
+        );
+        assert!(
+            matches!(received.try_recv().unwrap(), Event::TurnFinished { turn_id, .. } if turn_id == "accepted")
+        );
+        assert!(received.is_empty());
+    }
+
+    #[test]
+    fn confirmed_send_rejections_are_scoped_and_never_publish_a_new_chat() {
+        let requests = [
+            Pending::NewThread {
+                text: "Hello".into(),
+                settings: ModelSettings::default(),
+            },
+            Pending::Resume {
+                thread_id: "chat".into(),
+                text: "Hello".into(),
+                settings: ModelSettings::default(),
+            },
+            Pending::StartTurn {
+                thread_id: "chat".into(),
+                thread: Some(ThreadSummary {
+                    id: "chat".into(),
+                    title: "New".into(),
+                }),
+                settings: ModelSettings::default(),
+                early: vec![],
+                early_bytes: 0,
+            },
+        ];
+        for kind in requests {
+            let (mut output, mut pending, events, received) = setup();
+            pending.insert(1, kind);
+            handle_wire(
+                json!({"id":1,"error":{"message":"Model unavailable"}}),
+                &mut output,
+                &mut pending,
+                &events,
+            )
+            .unwrap();
+            assert!(
+                matches!(received.try_recv().unwrap(), Event::SendRejected(error) if error == "Model unavailable")
+            );
+            assert!(received.is_empty() && output.is_empty());
+        }
     }
 
     #[test]
     fn handshake_uses_verified_fields_and_requests_threads() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         pending.insert(1, Pending::Initialize);
-        handle_wire(json!({"id":1,"result":{"codexHome":"C:/tmp","platformFamily":"windows","platformOs":"windows","userAgent":"codex"}}),&mut output,&mut next_id,&mut pending,&events).unwrap();
+        handle_wire(json!({"id":1,"result":{"codexHome":"C:/tmp","platformFamily":"windows","platformOs":"windows","userAgent":"codex"}}),&mut output,&mut pending,&events).unwrap();
         let lines = output
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
@@ -752,23 +822,25 @@ mod tests {
 
     #[test]
     fn approval_request_is_cancelled() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         handle_wire(
             json!({"id":7,"method":"item/commandExecution/requestApproval","params":{}}),
             &mut output,
-            &mut next_id,
             &mut pending,
             &events,
         )
         .unwrap();
         let response: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(response["result"]["decision"], "cancel");
-        assert!(matches!(received.recv_blocking().unwrap(), Event::Error(_)));
+        assert!(matches!(
+            received.recv_blocking().unwrap(),
+            Event::Notice(_)
+        ));
     }
 
     #[test]
     fn sidebar_list_keeps_first_entry_for_each_chat_id() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         pending.insert(1, Pending::List);
         handle_wire(
             json!({"id":1,"result":{"data":[
@@ -777,7 +849,6 @@ mod tests {
                 {"id":"a","name":"Older title","cwd":"C:/example"}
             ]}}),
             &mut output,
-            &mut next_id,
             &mut pending,
             &events,
         )
@@ -796,7 +867,7 @@ mod tests {
 
     #[test]
     fn interrupt_ack_waits_for_turn_completion_and_failure_keeps_identity() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         for (id, reply) in [
             (1, json!({"id":1,"result":{}})),
             (2, json!({"id":2,"error":{"message":"Turn already ended"}})),
@@ -808,7 +879,7 @@ mod tests {
                     turn_id: "turn-y".into(),
                 },
             );
-            handle_wire(reply, &mut output, &mut next_id, &mut pending, &events).unwrap();
+            handle_wire(reply, &mut output, &mut pending, &events).unwrap();
             if id == 1 {
                 assert!(matches!(
                     received.try_recv().unwrap(),
@@ -827,7 +898,7 @@ mod tests {
 
     #[test]
     fn interrupt_status_check_requires_a_terminal_status_for_the_requested_turn() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         for (id, turns, finished) in [
             (1, json!([{"id":"different","status":"completed"}]), false),
             (2, json!([{"id":"target","status":"inProgress"}]), false),
@@ -843,7 +914,6 @@ mod tests {
             handle_wire(
                 json!({"id":id,"result":{"data":turns}}),
                 &mut output,
-                &mut next_id,
                 &mut pending,
                 &events,
             )
@@ -865,13 +935,11 @@ mod tests {
 
     #[test]
     fn history_groups_work_without_reordering_answers_and_marks_interruption() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         pending.insert(
             1,
             Pending::Load {
                 thread_id: "chat".into(),
-                messages: Vec::new(),
-                pages_left: 1,
                 prepend: false,
             },
         );
@@ -885,7 +953,6 @@ mod tests {
                 ]
             }]}}),
             &mut output,
-            &mut next_id,
             &mut pending,
             &events,
         )
@@ -914,20 +981,17 @@ mod tests {
 
     #[test]
     fn history_failure_identifies_the_chat_without_disconnect() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         pending.insert(
             1,
             Pending::Load {
                 thread_id: "chat-a".into(),
-                messages: Vec::new(),
-                pages_left: 1,
                 prepend: false,
             },
         );
         handle_wire(
             json!({"id":1,"error":{"code":-32602,"message":"History unavailable"}}),
             &mut output,
-            &mut next_id,
             &mut pending,
             &events,
         )
@@ -942,13 +1006,11 @@ mod tests {
 
     #[test]
     fn loads_recent_turns_in_conversation_order() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         pending.insert(
             1,
             Pending::Load {
                 thread_id: "thread".into(),
-                messages: Vec::new(),
-                pages_left: 1,
                 prepend: false,
             },
         );
@@ -956,7 +1018,7 @@ mod tests {
             {"items":[{"type":"userMessage","content":[{"type":"text","text":"new"}]}]},
             {"items":[{"type":"userMessage","content":[{"type":"text","text":"old"}]},{"type":"agentMessage","text":"reply"}]}
         ]}});
-        handle_wire(response, &mut output, &mut next_id, &mut pending, &events).unwrap();
+        handle_wire(response, &mut output, &mut pending, &events).unwrap();
         match received.recv_blocking().unwrap() {
             Event::Messages { messages, .. } => assert_eq!(
                 messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
@@ -968,13 +1030,11 @@ mod tests {
 
     #[test]
     fn full_history_pages_keep_every_user_message_in_order() {
-        let (mut output, mut next_id, mut pending, events, received) = setup();
+        let (mut output, mut pending, events, received) = setup();
         pending.insert(
             1,
             Pending::Load {
                 thread_id: "thread".into(),
-                messages: Vec::new(),
-                pages_left: 2,
                 prepend: false,
             },
         );
@@ -985,67 +1045,77 @@ mod tests {
             {"type":"agentMessage","phase":"final_answer","text":"new answer"}
         ]}],"nextCursor":"older"}}),
             &mut output,
-            &mut next_id,
             &mut pending,
             &events,
         )
         .unwrap();
-        assert!(received.is_empty());
-        let request: Value = serde_json::from_slice(
-            output
-                .split(|byte| *byte == b'\n')
-                .find(|line| !line.is_empty())
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(request["params"]["itemsView"], "full");
-        assert_eq!(request["params"]["cursor"], "older");
+        let Event::Messages {
+            messages,
+            older_cursor,
+            prepend,
+            ..
+        } = received.try_recv().unwrap()
+        else {
+            panic!("expected latest page");
+        };
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["new question one", "new question two", "new answer"]
+        );
+        assert_eq!(older_cursor.as_deref(), Some("older"));
+        assert!(!prepend);
+        assert!(
+            output.is_empty(),
+            "history must wait for the UI to ask for the next page"
+        );
+
+        pending.insert(
+            2,
+            Pending::Load {
+                thread_id: "thread".into(),
+                prepend: true,
+            },
+        );
         handle_wire(
             json!({"id":2,"result":{"data":[{"items":[
-            {"type":"userMessage","content":[{"type":"text","text":"old question"}]},
-            {"type":"agentMessage","phase":"final_answer","text":"old answer"}
-        ]}],"nextCursor":null}}),
+                {"type":"userMessage","content":[{"type":"text","text":"old question"}]},
+                {"type":"agentMessage","phase":"final_answer","text":"old answer"}
+            ]}],"nextCursor":null}}),
             &mut output,
-            &mut next_id,
             &mut pending,
             &events,
         )
         .unwrap();
-        match received.recv_blocking().unwrap() {
-            Event::Messages {
-                messages,
-                older_cursor,
-                prepend,
-                ..
-            } => {
-                assert_eq!(
-                    messages
-                        .iter()
-                        .map(|message| message.text.as_str())
-                        .collect::<Vec<_>>(),
-                    vec![
-                        "old question",
-                        "old answer",
-                        "new question one",
-                        "new question two",
-                        "new answer"
-                    ]
-                );
-                assert!(older_cursor.is_none());
-                assert!(!prepend);
-            }
-            _ => panic!("expected full history"),
-        }
+        let Event::Messages {
+            messages,
+            older_cursor,
+            prepend,
+            ..
+        } = received.try_recv().unwrap()
+        else {
+            panic!("expected older page");
+        };
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["old question", "old answer"]
+        );
+        assert!(older_cursor.is_none() && prepend);
+        assert!(output.is_empty());
     }
 
     #[test]
     fn malformed_stream_delta_is_rejected() {
-        let (mut output, mut next_id, mut pending, events, _) = setup();
+        let (mut output, mut pending, events, _) = setup();
         assert!(
             handle_wire(
                 json!({"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"u"}}),
                 &mut output,
-                &mut next_id,
                 &mut pending,
                 &events
             )
@@ -1064,11 +1134,21 @@ mod tests {
     }
 
     #[test]
-    fn streamed_display_is_bounded() {
-        let mut target = String::new();
-        append_display_delta(&mut target, &"é".repeat(MAX_DISPLAY_BYTES));
-        assert!(target.len() < MAX_DISPLAY_BYTES + 40);
-        assert!(target.ends_with("[Display truncated]"));
+    fn keeps_long_live_and_historical_text_intact() {
+        let text = format!("{} tail", "é".repeat(40_000));
+        for item in [
+            json!({"type":"agentMessage","text":text}),
+            json!({"type":"userMessage","content":[{"type":"text","text":text}]}),
+        ] {
+            assert_eq!(parse_message(&item).unwrap().text, text);
+        }
+        let (mut output, mut pending, events, received) = setup();
+        handle_wire(json!({"method":"item/completed","params":{
+            "threadId":"chat","turnId":"turn","item":{"id":"item","type":"agentMessage","text":text}
+        }}), &mut output, &mut pending, &events).unwrap();
+        assert!(
+            matches!(received.try_recv().unwrap(), Event::AgentMessage { text: completed, .. } if completed == text)
+        );
     }
 
     #[test]
@@ -1077,17 +1157,14 @@ mod tests {
         assert!(parse_message(&json!({"type":"commandExecution"})).is_none());
     }
     #[test]
-    fn presents_structured_question_replies_as_answers() {
+    fn preserves_structured_question_reply_source() {
         let text = r#"<send_user_message_question_reply>
           [{"question":"Ready?","answer":"Yes"},{"question":"How?","answer":"Manually"}]
           </send_user_message_question_reply>"#;
         let message =
             parse_message(&json!({"type":"userMessage","content":[{"type":"text","text":text}]}))
                 .unwrap();
-        assert_eq!(message.text, "Yes\n\nManually");
-        let malformed =
-            "<send_user_message_question_reply>bad JSON</send_user_message_question_reply>";
-        assert_eq!(readable_reply(malformed), malformed);
+        assert_eq!(message.text, text);
     }
 
     #[test]

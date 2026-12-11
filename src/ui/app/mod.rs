@@ -1,4 +1,4 @@
-//! Native presentation for the first live, read-only Codex conversation slice.
+//! Native conversation UI for turns running in the read-only sandbox.
 
 mod composer;
 mod conversation;
@@ -14,7 +14,7 @@ use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 use super::chat_shell;
 use super::composer_input::ComposerInput;
 use super::design::{BASE_REM, Colors, DARK, LIGHT};
-use crate::codex::{Client, Event, Message, Role, ThreadSummary, append_display_delta};
+use crate::codex::{Client, Event, Message, Role, ThreadSummary};
 
 struct DisplayMessage {
     role: Role,
@@ -47,7 +47,6 @@ pub(crate) struct AppPreview {
     transcript_focus: gpui::FocusHandle,
     client: Client,
     connected: bool,
-    blocked: bool,
     loading: bool,
     history_failed: bool,
     chat_drafts: std::collections::HashMap<Option<String>, String>,
@@ -63,20 +62,24 @@ pub(crate) struct AppPreview {
 }
 
 impl AppPreview {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
         let client = Client::launch();
         let events = client.events.clone();
-        cx.spawn(async move |this, cx| {
-            while let Ok(event) = events.recv().await {
-                if this
-                    .update(cx, |this, cx| this.on_event(event, cx))
-                    .is_err()
-                {
-                    break;
+        let this = cx.weak_entity();
+        window
+            .spawn(cx, async move |cx| {
+                while let Ok(event) = events.recv().await {
+                    if !matches!(
+                        cx.update(|window, cx| {
+                            this.update(cx, |this, cx| this.on_event(event, window, cx))
+                        }),
+                        Ok(Ok(()))
+                    ) {
+                        break;
+                    }
                 }
-            }
-        })
-        .detach();
+            })
+            .detach();
         Self {
             dark: true,
             zoom_percent: 100,
@@ -88,7 +91,6 @@ impl AppPreview {
             transcript_focus: cx.focus_handle(),
             client,
             connected: false,
-            blocked: false,
             loading: false,
             history_failed: false,
             chat_drafts: Default::default(),
@@ -108,16 +110,17 @@ impl AppPreview {
         if self.dark { DARK } else { LIGHT }
     }
 
-    fn on_event(&mut self, event: Event, cx: &mut Context<Self>) {
+    fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Connected => {
+                self.connected = true;
                 if let Err(error) = self.client.models() {
                     self.model_picker.catalog = Some(Err(error));
                 }
                 self.status = "Loading chatsâ€¦".into();
             }
             Event::Threads(threads) => {
-                let first_list = !self.connected;
+                let first_list = self.threads.is_empty() && !self.turn.is_busy();
                 self.threads = threads;
                 self.connected = true;
                 if first_list {
@@ -130,12 +133,6 @@ impl AppPreview {
             }
             Event::Models(models) => self.model_picker.catalog = Some(models),
             Event::WorkspaceSettings(settings) => self.model_picker.workspace = Some(settings),
-            Event::TurnSettings {
-                thread_id,
-                settings,
-            } => {
-                self.model_picker.resolved.insert(thread_id, settings);
-            }
             Event::Messages {
                 thread_id,
                 messages,
@@ -175,24 +172,41 @@ impl AppPreview {
                 self.status = format!("Could not load chat history: {message}");
             }
             Event::HistoryFailed { .. } => {}
-            Event::ThreadCreated(thread) => {
-                self.selected_thread = Some(thread.id.clone());
-                self.threads.retain(|existing| existing.id != thread.id);
-                self.threads.insert(0, thread);
-                self.threads.truncate(50);
-            }
-            Event::TurnStarted { thread_id, turn_id }
-                if self.selected_thread.as_deref() == Some(&thread_id) =>
-            {
-                if self.turn.started(turn_id) {
+            Event::TurnAccepted {
+                thread_id,
+                turn_id,
+                thread,
+                settings,
+            } => {
+                if let Some(draft) = self.turn.accept(turn_id) {
+                    if let Some(thread) = thread {
+                        self.selected_thread = Some(thread.id.clone());
+                        self.threads.retain(|existing| existing.id != thread.id);
+                        self.threads.insert(0, thread);
+                        self.threads.truncate(50);
+                    }
+                    self.model_picker.resolved.insert(thread_id, settings);
+                    self.push_message(DisplayMessage::from(Message {
+                        role: Role::User,
+                        text: draft.trim().to_owned(),
+                    }));
+                    self.navigation.cancel_jump();
+                    self.transcript.set_follow_mode(gpui::FollowMode::Tail);
+                    if self.draft.read(cx).text == draft {
+                        self.draft.update(cx, |input, cx| input.clear(window, cx));
+                    }
+                    self.status = "Codex is responding…".into();
                     if self.turn.is_stopping() {
+                        self.status = "Stopping…".into();
                         self.interrupt_active();
-                    } else {
-                        self.status = "Codex is responding…".into();
                     }
                 }
             }
-            Event::TurnStarted { .. } => {}
+            Event::SendRejected(error) => {
+                if self.turn.reject() {
+                    self.status = format!("Message not sent: {error}");
+                }
+            }
             Event::Delta {
                 item_id,
                 thread_id,
@@ -202,14 +216,19 @@ impl AppPreview {
                 && self.turn.is_busy()
                 && self.turn.id() == Some(&turn_id) =>
             {
-                if let Some(last) = self
+                if let Some(index) = self
                     .messages
-                    .last_mut()
-                    .filter(|m| m.item_id.as_ref() == Some(&item_id))
+                    .iter()
+                    .rposition(|m| m.item_id.as_ref() == Some(&item_id))
                 {
-                    append_display_delta(&mut last.text, &text);
-                    let len = self.messages.len();
-                    self.transcript.remeasure_items(len - 1..len);
+                    let message = &mut self.messages[index];
+                    if message.streaming {
+                        let preview_changed = message.text.len() <= markdown::MAX_PREVIEW_BYTES;
+                        message.text.push_str(&text);
+                        if preview_changed {
+                            self.transcript.remeasure_items(index..index + 1);
+                        }
+                    }
                 } else {
                     let message = DisplayMessage {
                         role: Role::Progress,
@@ -284,20 +303,18 @@ impl AppPreview {
                 self.status = format!("Could not confirm stop: {message}");
             }
             Event::InterruptFailed { .. } => {}
-            Event::Error(error) => {
-                self.blocked = true;
-                self.turn.fail();
-                self.loading = false;
-                self.loading_older = false;
-                self.status = error;
-            }
+            Event::Notice(message) => self.status = message,
             Event::Disconnected(error) => {
                 self.connected = false;
-                self.blocked = true;
+                let uncertain = self.turn.is_busy() && self.turn.id().is_none();
                 self.turn.fail();
                 self.loading = false;
                 self.loading_older = false;
-                self.status = error;
+                self.status = if uncertain {
+                    format!("{error} · Check chat history before resending.")
+                } else {
+                    error
+                };
             }
         }
         cx.notify();
@@ -313,32 +330,26 @@ impl AppPreview {
         self.transcript.splice(index..index, 1);
     }
 
-    fn send_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn send_current(&mut self, cx: &mut Context<Self>) {
         if !self.can_send() {
             return;
         }
-        let text = self.draft.read(cx).text.trim().to_owned();
+        let draft = self.draft.read(cx).text.clone();
+        let text = draft.trim().to_owned();
         if text.is_empty() {
             return;
         }
         let settings = self.model_picker.choice.clone();
         if let Err(error) = self
             .client
-            .send(self.selected_thread.clone(), text.clone(), settings)
+            .send(self.selected_thread.clone(), text, settings)
         {
             self.status = error;
             cx.notify();
             return;
         }
-        self.push_message(DisplayMessage::from(Message {
-            role: Role::User,
-            text,
-        }));
-        self.navigation.cancel_jump();
-        self.transcript.set_follow_mode(gpui::FollowMode::Tail);
-        self.draft.update(cx, |input, cx| input.clear(window, cx));
         self.model_picker.dismiss();
-        self.turn.begin();
+        self.turn.begin(draft);
         self.status = "Starting turnâ€¦".into();
         cx.notify();
     }

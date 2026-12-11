@@ -68,7 +68,7 @@ fn main() {
                     cx.defer(|cx| cx.quit());
                     true
                 });
-                cx.new(ui::app::AppPreview::new)
+                cx.new(|cx| ui::app::AppPreview::new(window, cx))
             })
             .detach_and_log_err(cx);
         }
