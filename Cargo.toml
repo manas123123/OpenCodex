@@ -9,6 +9,9 @@ name = "opencodex-ui-preview"
 path = "src/main.rs"
 
 [dependencies]
+async-channel = "2.5"
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false }
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 serde_json = "1.0"

@@ -1,7 +1,10 @@
 use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
 
-use super::{AppPreview, sample::CHATS};
-use crate::ui::{components::button, design::Colors};
+use super::AppPreview;
+use crate::{
+    codex::ThreadSummary,
+    ui::{components::button, design::Colors},
+};
 
 impl AppPreview {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
@@ -10,7 +13,6 @@ impl AppPreview {
         } else {
             "Dark theme"
         };
-
         div()
             .w(px(278.0))
             .h_full()
@@ -29,7 +31,7 @@ impl AppPreview {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(16.0))
+                            .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("OpenCodex"),
                     )
@@ -39,10 +41,9 @@ impl AppPreview {
                             .py_1()
                             .rounded_md()
                             .bg(rgb(colors.selected))
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(10.))
                             .text_color(rgb(colors.secondary_text))
-                            .child("UI PREVIEW"),
+                            .child("LIVE"),
                     ),
             )
             .child(
@@ -50,7 +51,15 @@ impl AppPreview {
                     button("new-chat", "New chat", colors, true)
                         .w_full()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.selected_chat = None;
+                            if this.busy {
+                                return;
+                            }
+                            this.selected_thread = None;
+                            this.messages.clear();
+                            this.selection.clear();
+                            this.loading = false;
+                            this.loading_older = false;
+                            this.older_cursor = None;
                             cx.notify();
                         })),
                 ),
@@ -59,21 +68,10 @@ impl AppPreview {
                 div()
                     .px_5()
                     .pb_2()
-                    .flex()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(colors.secondary_text))
-                            .child("RECENT CHATS"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(rgb(colors.secondary_text))
-                            .child("SAMPLE"),
-                    ),
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.secondary_text))
+                    .child("RECENT CHATS"),
             )
             .child(
                 div()
@@ -81,8 +79,21 @@ impl AppPreview {
                     .flex_1()
                     .overflow_y_scroll()
                     .px_3()
+                    .when(self.threads.is_empty(), |view| {
+                        view.child(
+                            div()
+                                .p_3()
+                                .text_size(px(12.))
+                                .text_color(rgb(colors.secondary_text))
+                                .child(if self.connected {
+                                    "No chats found"
+                                } else {
+                                    "Waiting for Codex…"
+                                }),
+                        )
+                    })
                     .children(
-                        CHATS
+                        self.threads
                             .iter()
                             .enumerate()
                             .map(|(index, chat)| self.chat_row(index, chat, cx, colors)),
@@ -100,27 +111,18 @@ impl AppPreview {
                     .border_color(rgb(colors.border))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .size(px(7.0))
-                                    .rounded_full()
-                                    .bg(rgb(colors.secondary_text)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgb(colors.secondary_text))
-                                    .child("Not connected · UI preview"),
-                            ),
+                            .text_size(px(11.))
+                            .text_color(rgb(colors.secondary_text))
+                            .child(self.status.clone()),
                     )
                     .child(
                         button("theme-toggle", theme_label, colors, false)
                             .w_full()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dark = !this.dark;
+                                let colors = this.colors();
+                                this.draft
+                                    .update(cx, |input, cx| input.set_colors(colors, cx));
                                 cx.notify();
                             })),
                     ),
@@ -130,13 +132,14 @@ impl AppPreview {
     fn chat_row(
         &self,
         index: usize,
-        chat: &super::sample::SampleChat,
+        chat: &ThreadSummary,
         cx: &mut Context<Self>,
         colors: Colors,
     ) -> Stateful<Div> {
-        let selected = self.selected_chat == Some(index);
+        let selected = self.selected_thread.as_deref() == Some(&chat.id);
+        let id = chat.id.clone();
         div()
-            .id(chat.id)
+            .id(("chat", index))
             .w_full()
             .p_3()
             .mb_1()
@@ -152,40 +155,39 @@ impl AppPreview {
             .hover(move |style| style.bg(rgb(colors.hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.selected_chat = Some(index);
+                if this.busy {
+                    return;
+                }
+                this.selected_thread = Some(id.clone());
+                this.messages.clear();
+                this.selection.clear();
+                this.loading = true;
+                this.loading_older = false;
+                this.older_cursor = None;
+                this.status = "Loading conversation…".into();
+                if let Err(error) = this.client.load(id.clone()) {
+                    this.loading = false;
+                    this.status = error;
+                }
                 cx.notify();
             }))
             .child(
                 div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_size(px(13.0))
-                            .font_weight(if selected {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .child(chat.title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(rgb(colors.secondary_text))
-                            .child(chat.time),
-                    ),
+                    .overflow_hidden()
+                    .text_size(px(13.))
+                    .font_weight(if selected {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .child(chat.title.clone()),
             )
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .overflow_hidden()
+                    .text_size(px(11.))
                     .text_color(rgb(colors.secondary_text))
-                    .child(chat.project),
+                    .child(chat.cwd.clone()),
             )
     }
 }

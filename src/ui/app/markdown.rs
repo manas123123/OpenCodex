@@ -1,0 +1,476 @@
+//! Bounded message Markdown presentation. Parsing is cached per message in UI state.
+
+use gpui::{
+    Div, FontStyle, FontWeight, HighlightStyle, Image, ImageFormat, StyledText, div, img,
+    prelude::*, px, rgb,
+};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use std::sync::Arc;
+
+use crate::ui::design::Colors;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum BlockKind {
+    Paragraph,
+    Heading(u8),
+    ListItem(String),
+    Quote,
+    Code(String),
+    Diagram(Arc<Image>),
+    Table(Vec<TableRow>),
+    Rule,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Span {
+    text: String,
+    strong: bool,
+    emphasis: bool,
+    code: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TableRow {
+    header: bool,
+    cells: Vec<Vec<Span>>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Block {
+    pub kind: BlockKind,
+    spans: Vec<Span>,
+}
+
+fn add_text(spans: &mut Vec<Span>, text: &str, strong: bool, emphasis: bool, code: bool) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = spans
+        .last_mut()
+        .filter(|span| span.strong == strong && span.emphasis == emphasis && span.code == code)
+    {
+        last.text.push_str(text);
+    } else {
+        spans.push(Span {
+            text: text.into(),
+            strong,
+            emphasis,
+            code,
+        });
+    }
+}
+
+fn flush(blocks: &mut Vec<Block>, current: &mut Option<Block>) {
+    if let Some(mut block) = current
+        .take()
+        .filter(|block| !block.spans.is_empty() || matches!(block.kind, BlockKind::Code(_)))
+    {
+        if matches!(&block.kind, BlockKind::Code(language) if language.eq_ignore_ascii_case("mermaid"))
+        {
+            let source = block
+                .spans
+                .iter()
+                .map(|span| span.text.as_str())
+                .collect::<String>();
+            if source.len() <= 8192
+                && let Ok(svg) = mermaid_rs_renderer::render(&source)
+            {
+                block.kind = BlockKind::Diagram(Arc::new(Image::from_bytes(
+                    ImageFormat::Svg,
+                    svg.into_bytes(),
+                )));
+                block.spans.clear();
+            }
+        }
+        blocks.push(block);
+    }
+}
+
+pub(super) fn parse(source: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut current: Option<Block> = None;
+    let mut strong = 0_u8;
+    let mut emphasis = 0_u8;
+    let mut lists: Vec<Option<u64>> = Vec::new();
+    let mut marker: Option<String> = None;
+    let mut quote_depth = 0_usize;
+    let mut table: Option<Vec<TableRow>> = None;
+    let mut header = false;
+    let mut cell: Option<Vec<Span>> = None;
+    let mut options = Options::empty();
+    options
+        .insert(Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH);
+    for event in Parser::new_ext(source, options) {
+        match event {
+            Event::Start(Tag::Table(_)) => {
+                flush(&mut blocks, &mut current);
+                table = Some(Vec::new());
+            }
+            Event::End(TagEnd::Table) => {
+                if let Some(rows) = table.take() {
+                    blocks.push(Block {
+                        kind: BlockKind::Table(rows),
+                        spans: Vec::new(),
+                    });
+                }
+            }
+            Event::Start(Tag::TableHead) => {
+                header = true;
+                if let Some(rows) = table.as_mut() {
+                    rows.push(TableRow {
+                        header: true,
+                        cells: Vec::new(),
+                    });
+                }
+            }
+            Event::End(TagEnd::TableHead) => header = false,
+            Event::Start(Tag::TableRow) => {
+                if let Some(rows) = table.as_mut() {
+                    rows.push(TableRow {
+                        header,
+                        cells: Vec::new(),
+                    });
+                }
+            }
+            Event::Start(Tag::TableCell) => cell = Some(Vec::new()),
+            Event::End(TagEnd::TableCell) => {
+                if let (Some(rows), Some(spans)) = (table.as_mut(), cell.take())
+                    && let Some(row) = rows.last_mut()
+                {
+                    row.cells.push(spans);
+                }
+            }
+            Event::Start(Tag::List(start)) => lists.push(start),
+            Event::End(TagEnd::List(_)) => {
+                lists.pop();
+            }
+            Event::Start(Tag::Item) => {
+                marker = Some(match lists.last_mut() {
+                    Some(Some(number)) => {
+                        let value = *number;
+                        *number += 1;
+                        format!("{value}.")
+                    }
+                    _ => "•".into(),
+                });
+            }
+            Event::End(TagEnd::Item) => flush(&mut blocks, &mut current),
+            Event::Start(Tag::BlockQuote(_)) => quote_depth += 1,
+            Event::End(TagEnd::BlockQuote(_)) => {
+                quote_depth = quote_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Paragraph) => {
+                flush(&mut blocks, &mut current);
+                let kind = if let Some(marker) = marker.take() {
+                    BlockKind::ListItem(marker)
+                } else if quote_depth > 0 {
+                    BlockKind::Quote
+                } else {
+                    BlockKind::Paragraph
+                };
+                current = Some(Block {
+                    kind,
+                    spans: Vec::new(),
+                });
+            }
+            Event::End(TagEnd::Paragraph) => flush(&mut blocks, &mut current),
+            Event::Start(Tag::Heading { level, .. }) => {
+                flush(&mut blocks, &mut current);
+                current = Some(Block {
+                    kind: BlockKind::Heading(level as u8),
+                    spans: Vec::new(),
+                });
+            }
+            Event::End(TagEnd::Heading(_)) => flush(&mut blocks, &mut current),
+            Event::Start(Tag::CodeBlock(kind)) => {
+                flush(&mut blocks, &mut current);
+                let language = match kind {
+                    CodeBlockKind::Fenced(lang) => {
+                        lang.split_whitespace().next().unwrap_or("").to_owned()
+                    }
+                    CodeBlockKind::Indented => String::new(),
+                };
+                current = Some(Block {
+                    kind: BlockKind::Code(language),
+                    spans: Vec::new(),
+                });
+            }
+            Event::End(TagEnd::CodeBlock) => flush(&mut blocks, &mut current),
+            Event::Start(Tag::Strong) => strong = strong.saturating_add(1),
+            Event::End(TagEnd::Strong) => strong = strong.saturating_sub(1),
+            Event::Start(Tag::Emphasis) => emphasis = emphasis.saturating_add(1),
+            Event::End(TagEnd::Emphasis) => emphasis = emphasis.saturating_sub(1),
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                if let Some(spans) = cell.as_mut() {
+                    add_text(spans, &text, strong > 0, emphasis > 0, false);
+                } else {
+                    let block = current.get_or_insert_with(|| Block {
+                        kind: marker
+                            .take()
+                            .map(BlockKind::ListItem)
+                            .unwrap_or(BlockKind::Paragraph),
+                        spans: Vec::new(),
+                    });
+                    add_text(&mut block.spans, &text, strong > 0, emphasis > 0, false);
+                }
+            }
+            Event::Code(text) => {
+                if let Some(spans) = cell.as_mut() {
+                    add_text(spans, &text, strong > 0, emphasis > 0, true);
+                } else {
+                    let block = current.get_or_insert_with(|| Block {
+                        kind: marker
+                            .take()
+                            .map(BlockKind::ListItem)
+                            .unwrap_or(BlockKind::Paragraph),
+                        spans: Vec::new(),
+                    });
+                    add_text(&mut block.spans, &text, strong > 0, emphasis > 0, true);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some(block) = current.as_mut() {
+                    add_text(&mut block.spans, "\n", strong > 0, emphasis > 0, false);
+                }
+            }
+            Event::Rule => {
+                flush(&mut blocks, &mut current);
+                blocks.push(Block {
+                    kind: BlockKind::Rule,
+                    spans: Vec::new(),
+                });
+            }
+            Event::TaskListMarker(done) => {
+                if let Some(block) = current.as_mut() {
+                    add_text(
+                        &mut block.spans,
+                        if done { "☑ " } else { "☐ " },
+                        strong > 0,
+                        emphasis > 0,
+                        false,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    flush(&mut blocks, &mut current);
+    blocks
+}
+
+fn inline(
+    spans: &[Span],
+    colors: Colors,
+    selected: std::ops::Range<usize>,
+) -> (String, Vec<(std::ops::Range<usize>, HighlightStyle)>) {
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    for span in spans {
+        let start = text.len();
+        text.push_str(&span.text);
+        let end = text.len();
+        let low = selected.start.clamp(start, end);
+        let high = selected.end.clamp(start, end);
+        let (low, high) = if text.is_char_boundary(low) && text.is_char_boundary(high) {
+            (low, high)
+        } else {
+            (start, start)
+        };
+        let style = HighlightStyle {
+            font_weight: span.strong.then_some(FontWeight::SEMIBOLD),
+            font_style: span.emphasis.then_some(FontStyle::Italic),
+            background_color: span.code.then_some(rgb(colors.code).into()),
+            ..Default::default()
+        };
+        for (range, chosen) in [(start..low, false), (low..high, true), (high..end, false)] {
+            if !range.is_empty() && (chosen || span.strong || span.emphasis || span.code) {
+                highlights.push((
+                    range,
+                    if chosen {
+                        HighlightStyle {
+                            background_color: Some(gpui::rgba(0x5386D780).into()),
+                            ..style
+                        }
+                    } else {
+                        style
+                    },
+                ));
+            }
+        }
+    }
+    (text, highlights)
+}
+
+pub(super) fn render(
+    blocks: &[Block],
+    colors: Colors,
+    font_size: f32,
+    message: usize,
+    selection: &super::selection::Selection,
+    focus: &gpui::FocusHandle,
+) -> Div {
+    let mut part = 0;
+    let mut selectable = |spans: &[Span]| {
+        let key = (message, part);
+        part += 1;
+        let (text, highlights) = inline(spans, colors, selection.range(key));
+        let styled = StyledText::new(text.clone()).with_highlights(highlights);
+        selection.render(key, text, styled, focus)
+    };
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .children(blocks.iter().map(|block| {
+            match &block.kind {
+                BlockKind::Paragraph => div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(font_size))
+                    .line_height(px(font_size * 1.57))
+                    .child(selectable(&block.spans))
+                    .into_any_element(),
+                BlockKind::Heading(level) => div()
+                    .w_full()
+                    .min_w_0()
+                    .pt_2()
+                    .text_size(px(font_size + if *level <= 2 { 4. } else { 1. }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(selectable(&block.spans))
+                    .into_any_element(),
+                BlockKind::ListItem(marker) => div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .gap_2()
+                    .text_size(px(font_size))
+                    .line_height(px(font_size * 1.57))
+                    .child(div().w(px(20.)).flex_shrink_0().child(marker.clone()))
+                    .child(div().flex_1().min_w_0().child(selectable(&block.spans)))
+                    .into_any_element(),
+                BlockKind::Quote => div()
+                    .w_full()
+                    .min_w_0()
+                    .pl_4()
+                    .border_l_1()
+                    .border_color(rgb(colors.border))
+                    .text_size(px(font_size))
+                    .text_color(rgb(colors.secondary_text))
+                    .child(selectable(&block.spans))
+                    .into_any_element(),
+                BlockKind::Table(rows) => {
+                    let columns = rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
+                    div()
+                        .w_full()
+                        .overflow_hidden()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(colors.border))
+                        .child(div().min_w(px((columns.min(12) * 100) as f32)).children(
+                            rows.iter().map(|row| {
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .border_b_1()
+                                    .border_color(rgb(colors.border))
+                                    .when(row.header, |view| view.bg(rgb(colors.raised)))
+                                    .children(row.cells.iter().map(|cell| {
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(100.))
+                                            .px_3()
+                                            .py_2()
+                                            .border_r_1()
+                                            .border_color(rgb(colors.border))
+                                            .text_size(px(font_size - 2.))
+                                            .when(row.header, |view| {
+                                                view.font_weight(FontWeight::SEMIBOLD)
+                                            })
+                                            .child(selectable(cell))
+                                    }))
+                            }),
+                        ))
+                        .into_any_element()
+                }
+                BlockKind::Diagram(image) => img(image.clone())
+                    .w_full()
+                    .max_h(px(600.))
+                    .into_any_element(),
+                BlockKind::Code(language) => div()
+                    .w_full()
+                    .min_w_0()
+                    .rounded_lg()
+                    .bg(rgb(colors.code))
+                    .flex()
+                    .flex_col()
+                    .when(!language.is_empty(), |view| {
+                        view.child(
+                            div()
+                                .px_4()
+                                .py_2()
+                                .border_b_1()
+                                .border_color(rgb(colors.border))
+                                .text_size(px(10.))
+                                .text_color(rgb(colors.secondary_text))
+                                .child(language.clone()),
+                        )
+                    })
+                    .child(
+                        div()
+                            .p_4()
+                            .font_family("Ioskeley Mono")
+                            .text_size(px(font_size - 2.))
+                            .line_height(px(font_size + 4.))
+                            .child(selectable(&block.spans)),
+                    )
+                    .into_any_element(),
+                BlockKind::Rule => div()
+                    .w_full()
+                    .h(px(1.))
+                    .bg(rgb(colors.border))
+                    .into_any_element(),
+            }
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_common_message_blocks_without_syntax_markers() {
+        let blocks =
+            parse("# Title\n\nA **bold** word.\n\n- First\n- Second\n\n```rust\nfn main() {}\n```");
+        assert_eq!(blocks.len(), 5);
+        assert_eq!(blocks[0].kind, BlockKind::Heading(1));
+        assert!(
+            blocks[1]
+                .spans
+                .iter()
+                .any(|span| span.strong && span.text == "bold")
+        );
+        assert_eq!(blocks[2].kind, BlockKind::ListItem("•".into()));
+        assert!(matches!(blocks[4].kind, BlockKind::Code(_)));
+        assert_eq!(blocks[4].spans[0].text, "fn main() {}\n");
+    }
+
+    #[test]
+    fn parses_table_header_and_cells_without_pipe_syntax() {
+        let blocks = parse("| Name | Value |\n| --- | --- |\n| **RAM** | 86 MiB |\n");
+        let BlockKind::Table(rows) = &blocks[0].kind else {
+            panic!("expected table");
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].header);
+        assert_eq!(rows[0].cells[0][0].text, "Name");
+        assert_eq!(rows[1].cells[0][0].text, "RAM");
+        assert!(rows[1].cells[0][0].strong);
+    }
+
+    #[test]
+    fn converts_supported_mermaid_fence_to_diagram() {
+        let blocks = parse("```mermaid\nflowchart TB\nA[\"First\"]\nB[\"Second\"]\nA --> B\n```");
+        assert!(matches!(blocks[0].kind, BlockKind::Diagram(_)));
+    }
+}

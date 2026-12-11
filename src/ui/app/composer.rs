@@ -1,13 +1,14 @@
-use gpui::{Div, div, prelude::*, px, rgb};
+use gpui::{Context, Div, div, prelude::*, px, rgb};
 
 use super::AppPreview;
 use crate::ui::{
-    components::{card, inactive_button},
+    components::{button, card, inactive_button},
     design::Colors,
 };
 
 impl AppPreview {
-    pub(super) fn composer(&self, colors: Colors) -> Div {
+    pub(super) fn composer(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
+        let can_send = self.connected && !self.blocked && !self.loading && !self.busy;
         div()
             .w_full()
             .px_6()
@@ -17,7 +18,7 @@ impl AppPreview {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(742.0))
+                    .max_w(px(742.))
                     .mx_auto()
                     .flex()
                     .flex_col()
@@ -28,13 +29,8 @@ impl AppPreview {
                             .flex()
                             .flex_col()
                             .justify_between()
-                            .h(px(92.0))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .text_color(rgb(colors.secondary_text))
-                                    .child("Ask Codex to help with a task…"),
-                            )
+                            .h(px(92.))
+                            .child(self.draft.clone())
                             .child(
                                 div()
                                     .flex()
@@ -42,18 +38,26 @@ impl AppPreview {
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
+                                            .text_size(px(11.))
                                             .text_color(rgb(colors.secondary_text))
-                                            .child("Text conversation"),
+                                            .child("Text · read-only sandbox"),
                                     )
-                                    .child(inactive_button("Send", colors)),
+                                    .child(if can_send {
+                                        button("send", "Send", colors, true)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.send_current(window, cx)
+                                            }))
+                                            .into_any_element()
+                                    } else {
+                                        inactive_button("Send", colors).into_any_element()
+                                    }),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(11.))
                             .text_color(rgb(colors.secondary_text))
-                            .child("Preview mode · messages and approvals are inactive"),
+                            .child("This first slice cannot approve commands or change files."),
                     ),
             )
     }

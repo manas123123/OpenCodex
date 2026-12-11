@@ -1,3 +1,4 @@
+mod codex;
 mod ui;
 
 use gpui::{App, AppContext, Bounds, TaskExt, WindowBounds, WindowOptions, px, size};
@@ -30,8 +31,8 @@ fn main() {
             .detach_and_log_err(cx);
         } else {
             cx.open_window(options, |window, cx| {
-                window.set_window_title("OpenCodex UI preview");
-                cx.new(|_| ui::app::AppPreview::default())
+                window.set_window_title("OpenCodex");
+                cx.new(ui::app::AppPreview::new)
             })
             .detach_and_log_err(cx);
         }

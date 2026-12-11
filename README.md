@@ -4,13 +4,13 @@ OpenCodex is a Windows-first, native desktop frontend for the official Codex age
 
 ## Current status
 
-This repository currently builds a **UI preview for the first, deliberately small milestone**. It displays synthetic conversations, a chat list, tool and approval cards, a composer, and light and dark themes. Sample chat selection, the blank new-chat view, and theme switching work. Sending messages, approvals, model selection, and all other agent actions are inactive. The preview does not connect to Codex or use your conversations.
+The first live integration slice connects the native UI to a separate, unmodified `codex app-server` process. It can list recent chats, load recent text messages, start a chat, send a text prompt, and display streamed Codex text. Conversation text has basic Markdown formatting for headings, emphasis, lists, quotes, code blocks, and tables. Mermaid diagrams render through a Rust SVG renderer, with unsupported syntax shown as labeled code. Light and dark themes remain available.
 
-The UI is being reviewed before App Server integration and additional features are built. There is no production release yet.
+This is an early build, not a production release. It pins the tested `codex-cli 0.172.0` protocol and shows an error for other versions. New and resumed turns use a **read-only sandbox** with approvals disabled; unsupported server requests are rejected. Attachments, tool details, approvals, model selection, and broader desktop features are not implemented. The sidebar shows up to 50 recent chats. An opened chat loads 10 recent turns with full user and Codex text items, and a control loads older turns in pages of 10. Activity and final answers have distinct styling. Drag to select text within a paragraph, code block, or table cell and press Ctrl+C. Each message also has a Copy button. Change the transcript font size with Ctrl+= or Ctrl+- or the A+ and A− buttons. The Latest button jumps to the bottom of the loaded chat. Image attachments and nontext items are not yet displayed.
 
-## Build and run the preview
+## Build and run
 
-On Windows, install [Rust](https://rustup.rs/) and the Visual Studio 2022 C++ build tools (including the MSVC toolchain and Windows SDK). The repository pins Rust 1.100.1 in `rust-toolchain.toml`. From a PowerShell session with the MSVC build tools available:
+On Windows, install [Rust](https://rustup.rs/), the Visual Studio 2022 C++ build tools (including MSVC and the Windows SDK), and the official `codex` CLI version **0.172.0**. The repository pins Rust 1.100.1 in `rust-toolchain.toml`. Start in the folder you want new chats to use, or set `OPENCODEX_WORKSPACE` to an existing folder. From PowerShell with MSVC available:
 
 ```powershell
 cargo run --release --bin opencodex-ui-preview
@@ -22,31 +22,32 @@ To open the component gallery instead:
 cargo run --release --bin opencodex-ui-preview -- --gallery
 ```
 
-The preview does **not** require a Codex installation or sign-in. The separate `examples/app_server_smoke.rs` is a research probe for a specific installed Codex version, not part of the UI preview.
+The live UI uses your existing Codex configuration and sign-in through the official App Server. You can set `OPENCODEX_CODEX_BIN` to the executable path if `codex` is not on `PATH`. The gallery does not launch Codex. The separate `examples/app_server_smoke.rs` is a disposable-home research probe.
 
 ## Architecture direction
 
 ```mermaid
 flowchart LR
-    UI[OpenCodex native UI<br/>Rust + GPUI] -->|future JSON-RPC client| Server[Official Codex App Server]
+    UI[OpenCodex native UI<br/>Rust + GPUI] -->|stdio JSON-RPC| Server[Official Codex App Server]
     Server --> Harness[Official Codex harness]
 ```
 
-The App Server will remain a separate, unmodified upstream executable and own agent turns, tools, permissions, authentication, configuration, and conversation storage. OpenCodex will own presentation, navigation, and its own local UI preferences. The protocol client and later modules will be shaped by verified upstream capabilities; they are **not implemented** in the current preview.
+The App Server remains a separate, unmodified upstream executable and owns agent turns, tools, permissions, authentication, configuration, and conversation storage. OpenCodex owns presentation and navigation. Its narrow protocol boundary checks the executable version, handles message framing and streaming, and rejects unsupported approvals. It does not read or edit Codex history files directly.
 
 Current source layout:
 
 ```text
-src/main.rs              Preview and gallery entry point
+src/main.rs              Live UI and gallery entry point
+src/codex/               Official child process and protocol boundary
 src/ui/design.rs         Shared light/dark color tokens
 src/ui/components.rs     Shared visual controls
 src/ui/gallery.rs        Component gallery
-src/ui/app/               Preview layout and synthetic chat content
+src/ui/app/               Chat presentation and composer input
 assets/fonts/             Bundled UI fonts and their license notices
 docs/                     Design, feature, protocol, and performance research
 ```
 
-We favor cohesive modules with clear ownership, minimal dependencies, and measured resource use. RAM, CPU, disk use, disk I/O, and latency will be tracked for the frontend and, after integration, for the complete process tree. See [PROJECT.md](PROJECT.md) for requirements and decisions.
+We favor cohesive modules with clear ownership, minimal dependencies, and measured resource use. RAM, CPU, disk use, disk I/O, and latency are tracked for the frontend and complete process tree as integration grows. See [PROJECT.md](PROJECT.md) for requirements and decisions.
 
 ## References and licensing
 

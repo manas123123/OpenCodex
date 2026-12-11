@@ -38,10 +38,10 @@ pub(crate) const LIGHT: Colors = Colors {
 };
 
 pub(crate) const DARK: Colors = Colors {
-    window: 0x171718,
+    window: 0x111113,
     chrome: 0x131315,
-    content: 0x1A1A1C,
-    chat_bubble: 0x2B2B2F,
+    content: 0x111113,
+    chat_bubble: 0x1D1D1F,
     raised: 0x252528,
     text: 0xE9E9E7,
     secondary_text: 0xA0A0A7,

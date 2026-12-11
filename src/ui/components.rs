@@ -1,11 +1,11 @@
 //! Shared visual controls used by the gallery and the first application shell.
 
-use gpui::{Div, Stateful, div, prelude::*, px, rgb};
+use gpui::{Div, ElementId, Stateful, div, prelude::*, px, rgb};
 
 use super::design::Colors;
 
 pub(crate) fn button(
-    id: &'static str,
+    id: impl Into<ElementId>,
     text: &'static str,
     colors: Colors,
     primary: bool,

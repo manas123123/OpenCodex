@@ -1,32 +1,259 @@
-//! Native application layout preview. Sample content stays inside this UI module
-//! until the user approves the shell and a real conversation owner exists.
+//! Native presentation for the first live, read-only Codex conversation slice.
 
 mod composer;
 mod conversation;
-mod sample;
+mod input;
+mod markdown;
+mod selection;
 mod sidebar;
 
-use gpui::{Context, IntoElement, Render, Window, div, prelude::*, rgb};
+use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 
 use super::design::{Colors, DARK, LIGHT};
+use crate::codex::{Client, Event, Message, Role, ThreadSummary, append_display_delta};
+use input::ComposerInput;
 
-pub(crate) struct AppPreview {
-    dark: bool,
-    selected_chat: Option<usize>,
+struct DisplayMessage {
+    role: Role,
+    item_id: Option<String>,
+    text: String,
+    blocks: Vec<markdown::Block>,
 }
 
-impl Default for AppPreview {
-    fn default() -> Self {
+impl From<Message> for DisplayMessage {
+    fn from(message: Message) -> Self {
+        let blocks = markdown::parse(&message.text);
         Self {
-            dark: false,
-            selected_chat: Some(0),
+            role: message.role,
+            item_id: None,
+            text: message.text,
+            blocks,
         }
     }
 }
 
+pub(crate) struct AppPreview {
+    dark: bool,
+    font_size: f32,
+    scroll: gpui::ScrollHandle,
+    selection: selection::Selection,
+    transcript_focus: gpui::FocusHandle,
+    client: Client,
+    connected: bool,
+    blocked: bool,
+    loading: bool,
+    loading_older: bool,
+    busy: bool,
+    threads: Vec<ThreadSummary>,
+    selected_thread: Option<String>,
+    active_turn: Option<String>,
+    messages: Vec<DisplayMessage>,
+    older_cursor: Option<String>,
+    status: String,
+    draft: Entity<ComposerInput>,
+}
+
 impl AppPreview {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let client = Client::launch();
+        let events = client.events.clone();
+        cx.spawn(async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                if this
+                    .update(cx, |this, cx| this.on_event(event, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self {
+            dark: true,
+            font_size: 14.,
+            scroll: gpui::ScrollHandle::new(),
+            selection: selection::Selection::default(),
+            transcript_focus: cx.focus_handle(),
+            client,
+            connected: false,
+            blocked: false,
+            loading: false,
+            loading_older: false,
+            busy: false,
+            threads: Vec::new(),
+            selected_thread: None,
+            active_turn: None,
+            messages: Vec::new(),
+            older_cursor: None,
+            status: "Connecting to Codexâ€¦".into(),
+            draft: cx.new(|cx| ComposerInput::new(DARK, cx)),
+        }
+    }
+
     fn colors(&self) -> Colors {
         if self.dark { DARK } else { LIGHT }
+    }
+
+    fn on_event(&mut self, event: Event, cx: &mut Context<Self>) {
+        match event {
+            Event::Connected => {
+                self.status = "Loading chatsâ€¦".into();
+            }
+            Event::Threads(threads) => {
+                let first_list = !self.connected;
+                self.threads = threads;
+                self.connected = true;
+                if first_list {
+                    self.status = if self.threads.len() == 50 {
+                        "Showing 50 recent chats Â· read-only turns".into()
+                    } else {
+                        "Connected Â· read-only turns".into()
+                    };
+                }
+            }
+            Event::Messages {
+                thread_id,
+                messages,
+                older_cursor,
+                prepend,
+            } if self.selected_thread.as_deref() == Some(&thread_id) => {
+                self.selection.clear();
+                let messages = messages.into_iter().map(DisplayMessage::from);
+                if prepend {
+                    self.messages.splice(0..0, messages);
+                    self.loading_older = false;
+                } else {
+                    self.messages = messages.collect();
+                    self.loading = false;
+                    self.scroll.scroll_to_bottom();
+                }
+                self.older_cursor = older_cursor;
+                self.status = "Connected Â· read-only turns".into();
+            }
+            Event::Messages { .. } => {}
+            Event::ThreadCreated(thread) => {
+                self.selected_thread = Some(thread.id.clone());
+                self.threads.insert(0, thread);
+            }
+            Event::TurnStarted { thread_id, turn_id }
+                if self.busy && self.selected_thread.as_deref() == Some(&thread_id) =>
+            {
+                self.active_turn = Some(turn_id);
+                self.status = "Codex is respondingâ€¦".into();
+            }
+            Event::TurnStarted { .. } => {}
+            Event::Delta {
+                item_id,
+                thread_id,
+                turn_id,
+                text,
+            } if self.selected_thread.as_deref() == Some(&thread_id)
+                && self.busy
+                && self.active_turn.as_deref() == Some(&turn_id) =>
+            {
+                if let Some(last) = self
+                    .messages
+                    .last_mut()
+                    .filter(|m| m.item_id.as_ref() == Some(&item_id))
+                {
+                    append_display_delta(&mut last.text, &text);
+                    last.blocks = markdown::parse(&last.text);
+                } else {
+                    let mut message = DisplayMessage::from(Message {
+                        role: Role::Progress,
+                        text,
+                    });
+                    message.item_id = Some(item_id);
+                    self.messages.push(message);
+                }
+            }
+            Event::Delta { .. } => {}
+            Event::AgentMessage {
+                item_id,
+                thread_id,
+                turn_id,
+                text,
+                role,
+            } if self.selected_thread.as_deref() == Some(&thread_id)
+                && self.active_turn.as_deref() == Some(&turn_id) =>
+            {
+                let mut message = DisplayMessage::from(Message { role, text });
+                message.item_id = Some(item_id);
+                if let Some(last) = self
+                    .messages
+                    .iter_mut()
+                    .rev()
+                    .find(|m| m.item_id == message.item_id)
+                {
+                    *last = message;
+                } else {
+                    self.messages.push(message);
+                }
+            }
+            Event::AgentMessage { .. } => {}
+            Event::TurnFinished {
+                thread_id,
+                turn_id,
+                status,
+            } if self.selected_thread.as_deref() == Some(&thread_id)
+                && self.busy
+                && self.active_turn.as_deref().is_none_or(|id| id == turn_id) =>
+            {
+                self.busy = false;
+                self.active_turn = None;
+                self.status = if status == "completed" {
+                    "Connected Â· read-only turns".into()
+                } else {
+                    format!("Turn {status}")
+                };
+                if status == "completed"
+                    && self.messages.last().is_some_and(|m| m.role == Role::User)
+                {
+                    self.status = "Turn completed without a text reply".into();
+                }
+                let _ = self.client.list();
+            }
+            Event::TurnFinished { .. } => {}
+            Event::Error(error) => {
+                self.blocked = true;
+                self.busy = false;
+                self.loading = false;
+                self.loading_older = false;
+                self.status = error;
+            }
+            Event::Disconnected(error) => {
+                self.connected = false;
+                self.blocked = true;
+                self.busy = false;
+                self.loading = false;
+                self.loading_older = false;
+                self.status = error;
+            }
+        }
+        cx.notify();
+    }
+
+    fn send_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.connected || self.blocked || self.loading || self.busy {
+            return;
+        }
+        let text = self.draft.read(cx).text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        if let Err(error) = self.client.send(self.selected_thread.clone(), text.clone()) {
+            self.status = error;
+            cx.notify();
+            return;
+        }
+        self.messages.push(DisplayMessage::from(Message {
+            role: Role::User,
+            text,
+        }));
+        self.draft.update(cx, |input, cx| input.clear(window, cx));
+        self.busy = true;
+        self.status = "Starting turnâ€¦".into();
+        cx.notify();
     }
 }
 
@@ -39,6 +266,19 @@ impl Render for AppPreview {
             .bg(rgb(colors.window))
             .text_color(rgb(colors.text))
             .font_family("Inter")
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if !event.keystroke.modifiers.control {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "+" | "=" => this.font_size = (this.font_size + 1.).min(28.),
+                    "-" | "_" => this.font_size = (this.font_size - 1.).max(10.),
+                    "c" if this.transcript_focus.is_focused(window) => this.selection.copy(cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(self.sidebar(cx, colors))
             .child(
                 div()
@@ -49,8 +289,9 @@ impl Render for AppPreview {
                     .flex_col()
                     .bg(rgb(colors.content))
                     .child(self.top_bar(colors))
-                    .child(self.conversation(colors))
-                    .child(self.composer(colors)),
+                    .child(self.conversation(cx, colors))
+                    .child(self.reading_controls(cx, colors))
+                    .child(self.composer(cx, colors)),
             )
     }
 }
