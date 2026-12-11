@@ -76,7 +76,11 @@ fn control(
         .flex()
         .items_center()
         .justify_center()
-        .text_size(ui_size(16.))
+        .text_size(ui_size(if area == WindowControlArea::Max {
+            16.
+        } else {
+            22.
+        }))
         .text_color(rgb(colors.secondary_text))
         .when(!cfg!(windows), |control| control.window_control_area(area))
         .when(hovered == Some(area), |control| {
