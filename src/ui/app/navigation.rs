@@ -19,7 +19,7 @@ const MAX_MARKERS: usize = 36;
 pub(super) struct Navigation {
     jump: Option<(Instant, ListOffset, Pixels)>,
     thumb_grab: Option<Pixels>,
-    prompts: Vec<usize>,
+    prompts: Vec<(usize, gpui::SharedString)>,
 }
 
 impl Navigation {
@@ -46,7 +46,11 @@ impl AppPreview {
     }
 
     pub(super) fn record_prompt(&mut self, index: usize) {
-        self.navigation.prompts.push(index);
+        if let Some(message) = self.messages.get(index) {
+            self.navigation
+                .prompts
+                .push((index, prompt_hint(&message.text)));
+        }
     }
 
     pub(super) fn rebuild_prompt_index(&mut self) {
@@ -54,7 +58,8 @@ impl AppPreview {
             .messages
             .iter()
             .enumerate()
-            .filter_map(|(index, message)| (message.role == Role::User).then_some(index))
+            .filter(|(_, message)| message.role == Role::User)
+            .map(|(index, message)| (index, prompt_hint(&message.text)))
             .collect();
     }
 
@@ -82,7 +87,9 @@ impl AppPreview {
             self.transcript.pause_following_tail();
             let eased = progress * progress * (3. - 2. * progress);
             let last = self.transcript.item_count().saturating_sub(1);
-            if last.saturating_sub(from.item_ix) <= 2 {
+            if last.saturating_sub(from.item_ix) <= 2
+                || self.transcript.is_scrolled_to_end().is_some()
+            {
                 let end = self.transcript.max_offset_for_scrollbar().y;
                 self.transcript.set_offset_from_scrollbar(point(
                     px(0.),
@@ -200,7 +207,7 @@ impl AppPreview {
         };
         let prompts = &self.navigation.prompts;
         let current = prompts
-            .partition_point(|index| *index <= top)
+            .partition_point(|(index, _)| *index <= top)
             .saturating_sub(1);
         let shown = prompts.len().min(MAX_MARKERS);
         div()
@@ -217,18 +224,8 @@ impl AppPreview {
                     let offset = slot * (prompts.len() - 1) / (shown - 1);
                     let next = (slot + 1) * (prompts.len() - 1) / (shown - 1);
                     let active = current >= offset && (current < next || slot == shown - 1);
-                    let index = prompts[offset];
-                    let prompt = self.messages[index]
-                        .text
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    let preview = prompt.chars().take(140).collect::<String>();
-                    let detail = if preview.len() < prompt.len() {
-                        format!("{preview}…")
-                    } else {
-                        preview
-                    };
+                    let (index, detail) = &prompts[offset];
+                    let (index, detail) = (*index, detail.clone());
                     div()
                         .id(("turn-marker", index))
                         .w_full()
@@ -267,8 +264,21 @@ impl AppPreview {
     }
 }
 
+fn prompt_hint(text: &str) -> gpui::SharedString {
+    let mut chars = text.chars();
+    let mut hint = chars
+        .by_ref()
+        .take(140)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect::<String>();
+    if chars.next().is_some() {
+        hint.push('…');
+    }
+    hint.into()
+}
+
 struct TurnHint {
-    text: String,
+    text: gpui::SharedString,
     colors: Colors,
 }
 

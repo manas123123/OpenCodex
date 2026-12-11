@@ -101,11 +101,12 @@ pub(super) fn inline(
         .rounded_lg()
         .bg(rgb(colors.code))
         .cursor_pointer()
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             let owner = view.clone();
             let source = viewer_source.clone();
             let _ = view.update(cx, |this, cx| {
                 this.diagram = Some(cx.new(|_| Viewer::new(source, owner, colors)));
+                this.transcript_focus.focus(window, cx);
                 cx.notify();
             });
         })
@@ -156,6 +157,7 @@ impl Viewer {
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
+        let scale = window.rem_size() / px(crate::ui::design::BASE_REM);
         let source = self.source.clone();
         let colors = self.colors;
         let owner = self.owner.clone();
@@ -204,8 +206,8 @@ impl Render for Viewer {
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.pan = None))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.pan = None))
                     .child(image(source.clone())
-                        .w((viewport.width.min(px(1100.)) - px(52.)).max(px(1.)) * self.zoom)
-                        .h((viewport.height.min(px(820.)) - px(100.)).max(px(1.)) * self.zoom)
+                        .w((viewport.width.min(px(1100.) * scale) - px(52.) * scale).max(px(1.)) * self.zoom)
+                        .h((viewport.height.min(px(820.) * scale) - px(100.) * scale).max(px(1.)) * self.zoom)
                         .with_fallback(|| div().p_4().child("This diagram could not be rendered. Open Source to inspect it.").into_any_element())))
                 .when(self.show_source, |area| area.child(div().p_4().font_family("Ioskeley Mono")
                     .child(gpui::SharedString::from(source.as_ref()))))))

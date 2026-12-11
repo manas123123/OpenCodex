@@ -220,11 +220,9 @@ impl AppPreview {
                 role: message.role,
                 text: message.text,
             });
-        self.messages.extend(
-            crate::codex::summarize_work(messages, duration_ms, interrupted)
-                .into_iter()
-                .map(DisplayMessage::from),
-        );
+        let summarized = crate::codex::summarize_work(messages, duration_ms, interrupted);
+        self.messages
+            .extend(summarized.into_iter().map(DisplayMessage::from));
         self.formatted.clear();
         self.selection.clear();
         self.transcript
@@ -260,6 +258,7 @@ impl AppPreview {
                 .border_color(rgb(colors.border))
                 .child(message.text.clone()),
             Role::Work { duration_ms } => {
+                let toggle_view = view.clone();
                 let label = match duration_ms.map(|ms| ms / 1_000) {
                     Some(seconds) if seconds >= 60 => {
                         format!("Worked for {}m {}s", seconds / 60, seconds % 60)
@@ -284,7 +283,7 @@ impl AppPreview {
                                 if message.work_expanded { "⌄" } else { "›" }
                             ))
                             .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |this, cx| {
+                                let _ = toggle_view.update(cx, |this, cx| {
                                     if let Some(message) = this.messages.get_mut(index) {
                                         message.work_expanded = !message.work_expanded;
                                         this.selection.clear();

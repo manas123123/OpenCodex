@@ -292,10 +292,11 @@ impl AppPreview {
 
     fn push_message(&mut self, message: DisplayMessage) {
         let index = self.messages.len();
-        if message.role == Role::User {
+        let user = message.role == Role::User;
+        self.messages.push(message);
+        if user {
             self.record_prompt(index);
         }
-        self.messages.push(message);
         self.transcript.splice(index..index, 1);
     }
 

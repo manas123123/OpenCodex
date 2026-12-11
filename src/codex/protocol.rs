@@ -691,6 +691,55 @@ mod tests {
     }
 
     #[test]
+    fn history_groups_work_without_reordering_answers_and_marks_interruption() {
+        let (mut output, mut next_id, mut pending, events, received) = setup();
+        pending.insert(
+            1,
+            Pending::Load {
+                thread_id: "chat".into(),
+                messages: Vec::new(),
+                pages_left: 1,
+                prepend: false,
+            },
+        );
+        handle_wire(
+            json!({"id":1,"result":{"data":[{
+                "id":"turn","status":"interrupted","durationMs":4200,"items":[
+                    {"type":"userMessage","content":[{"type":"text","text":"Question"}]},
+                    {"type":"agentMessage","phase":"commentary","text":"First update"},
+                    {"type":"agentMessage","phase":"commentary","text":"Second update"},
+                    {"type":"agentMessage","phase":"final_answer","text":"Partial answer"}
+                ]
+            }]}}),
+            &mut output,
+            &mut next_id,
+            &mut pending,
+            &events,
+        )
+        .unwrap();
+        let Event::Messages { messages, .. } = received.try_recv().unwrap() else {
+            panic!("expected chat history");
+        };
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| (message.role, message.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (Role::User, "Question"),
+                (
+                    Role::Work {
+                        duration_ms: Some(4200)
+                    },
+                    "First update\n\nSecond update"
+                ),
+                (Role::Agent, "Partial answer"),
+                (Role::Interrupted, "Turn interrupted"),
+            ]
+        );
+    }
+
+    #[test]
     fn history_failure_identifies_the_chat_without_disconnect() {
         let (mut output, mut next_id, mut pending, events, received) = setup();
         pending.insert(
