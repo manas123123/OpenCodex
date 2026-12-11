@@ -393,6 +393,7 @@ pub(super) fn render(
     message: usize,
     selection: &super::selection::Selection,
     focus: &gpui::FocusHandle,
+    view: gpui::WeakEntity<super::AppPreview>,
 ) -> Div {
     let font_size = 14.;
     let mut part = 0;
@@ -489,6 +490,7 @@ pub(super) fn render(
                         gpui::SharedString::from(format!("mermaid-{message}-{block_index}")).into(),
                         Arc::from(source),
                         colors,
+                        view.clone(),
                     )
                 }
                 BlockKind::Code(language) => div()

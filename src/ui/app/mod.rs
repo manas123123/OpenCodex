@@ -40,6 +40,7 @@ pub(crate) struct AppPreview {
     zoom_percent: u16,
     transcript: gpui::ListState,
     formatted: markdown::Cache,
+    diagram: Option<Entity<diagram::Viewer>>,
     selection: selection::Selection,
     transcript_focus: gpui::FocusHandle,
     client: Client,
@@ -78,6 +79,7 @@ impl AppPreview {
             zoom_percent: 100,
             transcript: Self::transcript_state(cx),
             formatted: Default::default(),
+            diagram: None,
             selection: selection::Selection::default(),
             transcript_focus: cx.focus_handle(),
             client,
@@ -329,11 +331,20 @@ impl Render for AppPreview {
         }
         div()
             .size_full()
+            .relative()
             .flex()
             .bg(rgb(colors.chrome))
             .text_color(rgb(colors.text))
             .font_family("Inter")
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.diagram.is_some() {
+                    if event.keystroke.key == "escape" {
+                        this.diagram = None;
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if !event.keystroke.modifiers.control {
                     return;
                 }
@@ -364,5 +375,6 @@ impl Render for AppPreview {
                     .child(self.conversation(cx, colors))
                     .child(self.composer(cx, colors)),
             )
+            .children(self.diagram.iter().cloned())
     }
 }

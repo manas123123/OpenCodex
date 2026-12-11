@@ -234,6 +234,7 @@ impl AppPreview {
                 index,
                 &self.selection,
                 &self.transcript_focus,
+                view.clone(),
             )
         };
         match message.role {
