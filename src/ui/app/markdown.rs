@@ -4,7 +4,7 @@ use crate::ui::design::ui_size;
 
 use gpui::{Div, FontStyle, FontWeight, HighlightStyle, StyledText, div, prelude::*, rgb};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use std::sync::Arc;
+use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
 use crate::ui::design::Colors;
 
@@ -38,6 +38,40 @@ pub(super) struct TableRow {
 pub(super) struct Block {
     pub kind: BlockKind,
     spans: Vec<Span>,
+}
+
+/// Keeps formatted history bounded even when the user loads many pages.
+#[derive(Default)]
+pub(super) struct Cache(RefCell<VecDeque<(usize, Rc<[Block]>)>>);
+
+impl Cache {
+    pub fn get(&self, index: usize, text: &str, streaming: bool) -> Rc<[Block]> {
+        const CAPACITY: usize = 24;
+        if streaming {
+            return Rc::from(parse_streaming(text));
+        }
+        let mut entries = self.0.borrow_mut();
+        if let Some(position) = entries.iter().position(|(key, _)| *key == index) {
+            let entry = entries.remove(position).unwrap();
+            let blocks = entry.1.clone();
+            entries.push_back(entry);
+            return blocks;
+        }
+        let blocks: Rc<[Block]> = Rc::from(parse(text));
+        if entries.len() == CAPACITY {
+            entries.pop_front();
+        }
+        entries.push_back((index, blocks.clone()));
+        blocks
+    }
+
+    pub fn invalidate(&self, index: usize) {
+        self.0.borrow_mut().retain(|(key, _)| *key != index);
+    }
+
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
 }
 
 fn add_text(spans: &mut Vec<Span>, text: &str, strong: bool, emphasis: bool, code: bool) {

@@ -163,7 +163,8 @@ impl AppPreview {
         let text = indices
             .filter_map(|index| {
                 let message = self.messages.get(index)?;
-                let selected = markdown::selected_text(&message.blocks, index, &self.selection);
+                let blocks = self.formatted.get(index, &message.text, message.streaming);
+                let selected = markdown::selected_text(&blocks, index, &self.selection);
                 (!selected.is_empty()).then_some(selected)
             })
             .collect::<Vec<_>>()
@@ -174,9 +175,10 @@ impl AppPreview {
     }
 
     fn message_view(&self, index: usize, message: &DisplayMessage, colors: Colors) -> Div {
+        let blocks = self.formatted.get(index, &message.text, message.streaming);
         let render = || {
             markdown::render(
-                &message.blocks,
+                &blocks,
                 colors,
                 index,
                 &self.selection,

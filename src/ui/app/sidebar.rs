@@ -112,6 +112,7 @@ impl AppPreview {
         }
         self.selected_thread = target;
         self.messages.clear();
+        self.formatted.clear();
         self.transcript.reset(0);
         self.selection.clear();
         self.older_cursor = None;

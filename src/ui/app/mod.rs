@@ -18,17 +18,16 @@ struct DisplayMessage {
     role: Role,
     item_id: Option<String>,
     text: String,
-    blocks: Vec<markdown::Block>,
+    streaming: bool,
 }
 
 impl From<Message> for DisplayMessage {
     fn from(message: Message) -> Self {
-        let blocks = markdown::parse(&message.text);
         Self {
             role: message.role,
             item_id: None,
             text: message.text,
-            blocks,
+            streaming: false,
         }
     }
 }
@@ -37,6 +36,7 @@ pub(crate) struct AppPreview {
     dark: bool,
     zoom_percent: u16,
     transcript: gpui::ListState,
+    formatted: markdown::Cache,
     selection: selection::Selection,
     transcript_focus: gpui::FocusHandle,
     client: Client,
@@ -76,6 +76,7 @@ impl AppPreview {
             dark: true,
             zoom_percent: 100,
             transcript: Self::transcript_state(cx),
+            formatted: Default::default(),
             selection: selection::Selection::default(),
             transcript_focus: cx.focus_handle(),
             client,
@@ -125,6 +126,7 @@ impl AppPreview {
                 prepend,
             } if self.selected_thread.as_deref() == Some(&thread_id) => {
                 self.selection.clear();
+                self.formatted.clear();
                 let messages = messages.into_iter().map(DisplayMessage::from);
                 if prepend {
                     let count = messages.len();
@@ -162,10 +164,16 @@ impl AppPreview {
                 self.threads.truncate(50);
             }
             Event::TurnStarted { thread_id, turn_id }
-                if self.busy && self.selected_thread.as_deref() == Some(&thread_id) =>
+                if self.busy
+                    && self.selected_thread.as_deref() == Some(&thread_id)
+                    && self.active_turn.is_none() =>
             {
                 self.active_turn = Some(turn_id);
-                self.status = "Codex is respondingâ€¦".into();
+                if self.stopping {
+                    self.interrupt_active();
+                } else {
+                    self.status = "Codex is responding…".into();
+                }
             }
             Event::TurnStarted { .. } => {}
             Event::Delta {
@@ -183,14 +191,13 @@ impl AppPreview {
                     .filter(|m| m.item_id.as_ref() == Some(&item_id))
                 {
                     append_display_delta(&mut last.text, &text);
-                    last.blocks = markdown::parse_streaming(&last.text);
                     let len = self.messages.len();
                     self.transcript.remeasure_items(len - 1..len);
                 } else {
                     let message = DisplayMessage {
                         role: Role::Progress,
                         item_id: Some(item_id),
-                        blocks: markdown::parse_streaming(&text),
+                        streaming: true,
                         text,
                     };
                     self.push_message(message);
@@ -214,6 +221,7 @@ impl AppPreview {
                     .rposition(|m| m.item_id == message.item_id)
                 {
                     self.messages[index] = message;
+                    self.formatted.invalidate(index);
                     self.transcript.remeasure_items(index..index + 1);
                 } else {
                     self.push_message(message);
@@ -231,6 +239,12 @@ impl AppPreview {
                 self.busy = false;
                 self.stopping = false;
                 self.active_turn = None;
+                if let Some((index, message)) = self.messages.iter_mut().enumerate().next_back()
+                    && message.streaming
+                {
+                    message.streaming = false;
+                    self.transcript.remeasure_items(index..index + 1);
+                }
                 self.status = if status == "completed" {
                     "Connected Â· read-only turns".into()
                 } else {
