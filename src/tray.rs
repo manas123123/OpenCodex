@@ -13,6 +13,7 @@ use windows::{
 const ICON_ID: u32 = 1;
 const SUBCLASS_ID: usize = 1;
 const TRAY_MESSAGE: u32 = WM_APP + 57;
+const QUIT_MESSAGE: u32 = WM_APP + 58;
 const OPEN: usize = 101;
 const HIDE: usize = 102;
 const QUIT: usize = 103;
@@ -86,6 +87,17 @@ unsafe extern "system" fn window_message(
         }
         return LRESULT(0);
     }
+    if msg == WM_CLOSE {
+        // Keep the app and its server alive when the main window is closed.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        return LRESULT(0);
+    }
+    if msg == QUIT_MESSAGE {
+        // Bypass the hide handler and let GPUI perform its normal shutdown.
+        return unsafe { DefSubclassProc(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
     if msg == WM_NCDESTROY {
         unsafe {
             let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
@@ -94,6 +106,9 @@ unsafe extern "system" fn window_message(
     } else if taskbar_created != 0 && msg as usize == taskbar_created && add_icon(hwnd).is_err() {
         // Explorer can restart while the window is hidden. Keep it reachable if
         // the icon cannot be restored.
+        unsafe {
+            let _ = RemoveWindowSubclass(hwnd, Some(window_message), subclass);
+        }
         show(hwnd);
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
@@ -137,7 +152,7 @@ fn menu(hwnd: HWND) {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 }
                 QUIT => {
-                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(Some(hwnd), QUIT_MESSAGE, WPARAM(0), LPARAM(0));
                 }
                 _ => {}
             }
