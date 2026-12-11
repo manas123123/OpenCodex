@@ -251,7 +251,15 @@ impl AppPreview {
             .partition_point(|(index, _)| *index <= top)
             .saturating_sub(1);
         let shown = prompts.len().min(MAX_MARKERS);
-        let dock = div().absolute().top_4().bottom_4().left_1().w(ui_size(27.));
+        let dock = div()
+            .absolute()
+            .top_4()
+            .bottom_4()
+            .left(ui_size(12.))
+            .w(ui_size(27.))
+            .flex()
+            .flex_col()
+            .justify_center();
         if shown < 2 {
             return dock;
         }
