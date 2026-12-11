@@ -15,7 +15,6 @@ const SUBCLASS_ID: usize = 1;
 const TRAY_MESSAGE: u32 = WM_APP + 57;
 const QUIT_MESSAGE: u32 = WM_APP + 58;
 const OPEN: usize = 101;
-const HIDE: usize = 102;
 const QUIT: usize = 103;
 
 pub(super) fn install(window: &Window) -> Result<(), String> {
@@ -133,7 +132,6 @@ fn menu(hwnd: HWND) {
             return;
         };
         let items = AppendMenuW(menu, MF_STRING, OPEN, w!("Open"))
-            .and_then(|()| AppendMenuW(menu, MF_STRING, HIDE, w!("Minimize to tray")))
             .and_then(|()| AppendMenuW(menu, MF_STRING, QUIT, w!("Quit")));
         if items.is_ok() {
             let _ = SetForegroundWindow(hwnd);
@@ -148,9 +146,6 @@ fn menu(hwnd: HWND) {
             );
             match command.0 as usize {
                 OPEN => show(hwnd),
-                HIDE => {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                }
                 QUIT => {
                     let _ = PostMessageW(Some(hwnd), QUIT_MESSAGE, WPARAM(0), LPARAM(0));
                 }
