@@ -30,6 +30,10 @@ Run the relevant scenarios at each UI or protocol milestone and after any change
 
 ## Environment observations, not benchmark results
 
+The audit repair check used the installed App Server to read the same recent and older 10-turn pages three times. The pages had disjoint turn IDs on every run. Median round trips were 54.5 ms for the recent page and 48.5 ms for the older page. The largest response was 1,081,203 bytes. These measurements include request, server processing, pipe transfer, and client JSON decoding. The matched desktop scrolling and streaming scenarios still require manual interaction in both apps.
+
+The audit repair release executable was 22,187,520 bytes. In one 5.2-second startup sample, private bytes were 84.6 MiB for the frontend and 117.4 MiB for the process tree. CPU averaged 0.925% and 2.700% of machine capacity, respectively. Windows reported approximately 0.28 MB read and 0.02 MB written for the frontend, and 30.02 MB read and 2.79 MB written for the tree. This sample includes initialization and is a startup observation.
+
 On 2026-12-09 the installed Microsoft Store package reported version `26.1201.5006.0`; the shell CLI reported `codex-cli 0.172.0`. A one-time filesystem scan found approximately **1,622.5 MB** in the installed package (2,919 files), **850.9 MB** in its app-local package directory (11,068 files), and **6,694.5 MB** in the shared `.codex` home (8,652 files). These are uncontrolled installed-state observations; the shared home includes persistent Codex data and is not a fair measure of UI footprint. The running app also contained this active chat and multiple helper processes, so its instantaneous CPU/RAM figures are not an idle baseline. Controlled workloads and repeated samples are still required before setting budgets.
 
 ## First gallery checkpoint

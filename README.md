@@ -6,9 +6,9 @@ OpenCodex is a Windows-first, native desktop frontend for the official Codex age
 
 The live interface opens up to 50 recent chats by title and loads history 10 turns at a time. Scroll to the top to load older turns, or use the down arrow when away from the latest message. Drag across the transcript and press **Ctrl+C** to copy. **Ctrl++ / Ctrl+−** scale the interface, and **Ctrl+0** resets it. Click a Mermaid diagram to open a viewer with fit, zoom, pan, and source.
 
-**Enter** sends the draft. **Stop** applies to the selected chat's current turn, and the transcript marks confirmed interruptions. On Windows, closing the live window hides it when the notification icon is available. Use **Open** to restore it or **Quit** to exit. Windows controls whether the icon appears in the overflow area. Drafts stay with each chat while the app is running.
+**Enter** sends the draft. A rejected send leaves the draft available to edit and retry. **Stop** applies to the selected chat's current turn, and the transcript marks confirmed interruptions. Long messages have a bounded preview with a **Copy full text** action. On Windows, closing the live window hides it when the notification icon is available. Use **Open** to restore it or **Quit** to exit. Windows controls whether the icon appears in the overflow area. Drafts stay with each chat while the app is running.
 
-This early build pins `codex-cli 0.172.0`. Turns use the read-only sandbox with approvals disabled. Image attachments, model selection, and tool details remain outside this slice.
+This early build pins `codex-cli 0.172.0`. Choose the model and reasoning effort beside **Send**. Turns use the read-only sandbox with approvals disabled. Image attachments and tool details remain outside this slice.
 
 ## Build and run
 
