@@ -313,6 +313,7 @@ impl AppPreview {
             role: Role::User,
             text,
         }));
+        self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         self.draft.update(cx, |input, cx| input.clear(window, cx));
         self.busy = true;
         self.status = "Starting turnâ€¦".into();
@@ -324,6 +325,14 @@ impl Render for AppPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.colors();
         window.set_rem_size(gpui::px(BASE_REM * f32::from(self.zoom_percent) / 100.));
+        if window.focused(cx).is_none() {
+            let focus = self.transcript_focus.clone();
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none() {
+                    focus.focus(window, cx);
+                }
+            });
+        }
         div()
             .size_full()
             .flex()

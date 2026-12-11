@@ -2,8 +2,8 @@ use std::{collections::VecDeque, sync::Arc};
 
 use gpui::{
     App, AppContext, Bounds, Context, CursorStyle, Global, Image, ImageFormat, MouseButton, Pixels,
-    Point, Render, RenderImage, ScrollHandle, StyledImage, Window, WindowBounds, WindowOptions,
-    div, img, prelude::*, px, rgb, size,
+    Point, Render, RenderImage, ScrollHandle, StyledImage, TaskExt, Window, WindowBounds,
+    WindowOptions, div, img, prelude::*, px, rgb, size,
 };
 
 use crate::ui::{
@@ -13,6 +13,7 @@ use crate::ui::{
 
 pub(super) const MAX_SOURCE_BYTES: usize = 8 * 1024;
 const PREVIEW_CACHE_SIZE: usize = 8;
+const MAX_CACHE_BYTES: usize = 24 * 1024 * 1024;
 const MAX_RASTER_EDGE: f32 = 1800.;
 
 type Raster = Result<Arc<RenderImage>, gpui::ImageCacheError>;
@@ -54,14 +55,28 @@ fn image(source: Arc<str>) -> gpui::Img {
             return Some(result);
         }
         let result = raster(&source, cx);
-        let entries = &mut cx.default_global::<DiagramCache>().0;
-        let evicted = if entries.len() == PREVIEW_CACHE_SIZE {
-            entries.pop_front()
-        } else {
-            None
+        let bytes = |entry: &Raster| {
+            entry
+                .as_ref()
+                .ok()
+                .and_then(|image| image.as_bytes(0))
+                .map_or(0, <[u8]>::len)
         };
+        let entries = &mut cx.default_global::<DiagramCache>().0;
+        let mut total =
+            bytes(&result) + entries.iter().map(|(_, image)| bytes(image)).sum::<usize>();
+        let mut evicted = Vec::new();
+        while entries.len() >= PREVIEW_CACHE_SIZE || total > MAX_CACHE_BYTES {
+            let Some((_, old)) = entries.pop_front() else {
+                break;
+            };
+            total -= bytes(&old);
+            if let Ok(image) = old {
+                evicted.push(image);
+            }
+        }
         entries.push_back((source.clone(), result.clone()));
-        if let Some((_, Ok(image))) = evicted {
+        for image in evicted {
             cx.drop_image(image, Some(window));
         }
         Some(result)
@@ -82,7 +97,7 @@ pub(super) fn inline(id: gpui::ElementId, source: Arc<str>, colors: Colors) -> g
         .on_click(move |_, _, cx| {
             let source = viewer_source.clone();
             let bounds = Bounds::centered(None, size(px(960.), px(720.)), cx);
-            if let Err(error) = cx.open_window(
+            cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -91,9 +106,8 @@ pub(super) fn inline(id: gpui::ElementId, source: Arc<str>, colors: Colors) -> g
                     window.set_window_title("OpenCodex · Mermaid diagram");
                     cx.new(|_| Viewer::new(source))
                 },
-            ) {
-                eprintln!("Could not open Mermaid viewer: {error}");
-            }
+            )
+            .detach_and_log_err(cx);
         })
         .child(
             image(source)

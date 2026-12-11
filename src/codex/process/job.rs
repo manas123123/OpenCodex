@@ -36,3 +36,44 @@ pub(super) fn contain(child: &Child) -> io::Result<OwnedHandle> {
         Ok(owner)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        os::windows::process::CommandExt,
+        process::Command,
+        time::{Duration, Instant},
+    };
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    #[test]
+    fn closing_the_job_terminates_a_live_child() {
+        let mut child = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 30",
+            ])
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+            .unwrap();
+        let result = contain(&child);
+        if let Err(error) = result {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("attach test process to job: {error}");
+        }
+        drop(result.unwrap());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("closing the job did not terminate the child");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}

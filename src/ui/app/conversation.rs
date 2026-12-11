@@ -7,7 +7,7 @@ use crate::{
 };
 use gpui::{
     ClipboardItem, Context, Div, FollowMode, FontWeight, ListAlignment, ListState, MouseButton,
-    div, list, prelude::*, rgb,
+    Stateful, div, list, prelude::*, rgb,
 };
 
 impl AppPreview {
@@ -28,8 +28,10 @@ impl AppPreview {
             // GPUI holds a mutable list borrow while invoking the handler.
             cx.defer(move |cx| {
                 let _ = view.update(cx, |this, cx| {
-                    if !this.transcript.is_following_tail()
-                        && this.transcript.logical_scroll_top().item_ix == 0
+                    let top = this.transcript.logical_scroll_top();
+                    if top.item_ix == 0
+                        && top.offset_in_item <= gpui::px(2.)
+                        && !this.transcript.is_following_tail()
                     {
                         this.load_older(cx);
                     }
@@ -41,7 +43,7 @@ impl AppPreview {
         state
     }
 
-    pub(super) fn conversation(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
+    pub(super) fn conversation(&self, cx: &mut Context<Self>, colors: Colors) -> Stateful<Div> {
         let view = cx.weak_entity();
         div()
             .id("transcript")
@@ -116,7 +118,10 @@ impl AppPreview {
                 )
             })
             .when(
-                !self.messages.is_empty() && !self.transcript.is_following_tail(),
+                !self.transcript.is_following_tail()
+                    && self.transcript.max_offset_for_scrollbar().y
+                        + self.transcript.scroll_px_offset_for_scrollbar().y
+                        > gpui::px(2.),
                 |panel| {
                     panel.child(
                         div()

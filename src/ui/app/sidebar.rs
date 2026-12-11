@@ -114,6 +114,7 @@ impl AppPreview {
         self.messages.clear();
         self.formatted.clear();
         self.transcript.reset(0);
+        self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         self.selection.clear();
         self.older_cursor = None;
         self.loading = self.selected_thread.is_some();
