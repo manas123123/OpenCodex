@@ -14,7 +14,7 @@ pub(crate) fn bar(window: &Window, colors: Colors) -> Div {
     #[cfg(windows)]
     let hovered = windows::hovered(window);
     #[cfg(not(windows))]
-    let hovered = true;
+    let hovered = None;
     div()
         .h(ui_size(38.))
         .flex_shrink_0()
@@ -62,8 +62,14 @@ pub(crate) fn bar(window: &Window, colors: Colors) -> Div {
         .child(control("×", WindowControlArea::Close, hovered, colors))
 }
 
-fn control(label: &'static str, area: WindowControlArea, hovered: bool, colors: Colors) -> Div {
+fn control(
+    label: &'static str,
+    area: WindowControlArea,
+    hovered: Option<WindowControlArea>,
+    colors: Colors,
+) -> Div {
     div()
+        .relative()
         .w(ui_size(42.))
         .h_full()
         .flex_shrink_0()
@@ -72,17 +78,27 @@ fn control(label: &'static str, area: WindowControlArea, hovered: bool, colors: 
         .justify_center()
         .text_size(ui_size(16.))
         .text_color(rgb(colors.secondary_text))
-        .window_control_area(area)
-        .when(hovered, |control| {
-            control.hover(move |style| {
-                style
-                    .bg(rgb(if area == WindowControlArea::Close {
-                        0xA42E3C
-                    } else {
-                        colors.hover
-                    }))
-                    .text_color(rgb(colors.text))
-            })
+        .when(!cfg!(windows), |control| control.window_control_area(area))
+        .when(hovered == Some(area), |control| {
+            control
+                .bg(rgb(if area == WindowControlArea::Close {
+                    0xA42E3C
+                } else {
+                    colors.hover
+                }))
+                .text_color(rgb(colors.text))
         })
         .child(label)
+        .map(|control| {
+            #[cfg(windows)]
+            let control = control.child(
+                gpui::canvas(
+                    move |bounds, window, _| windows::record_bounds(window, area, bounds),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+            control
+        })
 }
