@@ -1,8 +1,9 @@
 use std::{collections::VecDeque, sync::Arc};
 
 use gpui::{
-    App, Context, CursorStyle, Global, MouseButton, Pixels, Point, Render, RenderImage,
-    ScrollHandle, StyledImage, WeakEntity, Window, div, img, prelude::*, px, rgb, rgba,
+    App, ClipboardItem, Context, CursorStyle, Global, MouseButton, Pixels, Point, Render,
+    RenderImage, ScrollHandle, Stateful, StyledImage, WeakEntity, Window, div, img, prelude::*, px,
+    rgb, rgba,
 };
 
 use crate::ui::{
@@ -95,39 +96,87 @@ pub(super) fn inline(
     let viewer_source = source.clone();
     div()
         .id(id)
+        .relative()
         .w_full()
         .min_w_0()
         .overflow_hidden()
         .rounded_lg()
         .bg(rgb(colors.code))
-        .cursor_pointer()
-        .on_click(move |_, window, cx| {
-            let owner = view.clone();
-            let source = viewer_source.clone();
-            let _ = view.update(cx, |this, cx| {
-                this.diagram = Some(cx.new(|_| Viewer::new(source, owner, colors)));
-                this.transcript_focus.focus(window, cx);
-                cx.notify();
-            });
-        })
         .child(
-            image(source)
-                .w_full()
-                .max_h(ui_size(500.))
-                .with_fallback(move || {
-                    div()
+            div()
+                .id("open-diagram")
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    let owner = view.clone();
+                    let source = viewer_source.clone();
+                    let _ = view.update(cx, |this, cx| {
+                        this.diagram = Some(cx.new(|_| Viewer::new(source, owner, colors)));
+                        this.transcript_focus.focus(window, cx);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    image(source.clone())
                         .w_full()
-                        .h(ui_size(38.))
-                        .px_3()
-                        .flex()
-                        .items_center()
-                        .text_size(ui_size(12.))
-                        .text_color(rgb(colors.secondary_text))
-                        .child("Diagram unavailable · Open source")
-                        .into_any_element()
-                }),
+                        .max_h(ui_size(500.))
+                        .with_fallback(move || {
+                            div()
+                                .w_full()
+                                .h(ui_size(38.))
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .text_size(ui_size(12.))
+                                .text_color(rgb(colors.secondary_text))
+                                .child("Diagram unavailable · Open source")
+                                .into_any_element()
+                        }),
+                ),
         )
+        .child(copy_source(source, colors).absolute().top_1().right_1())
         .into_any_element()
+}
+
+fn copy_source(source: Arc<str>, colors: Colors) -> Stateful<gpui::Div> {
+    let sheet = || {
+        div()
+            .absolute()
+            .size(ui_size(10.))
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(colors.secondary_text))
+    };
+    button("copy-diagram-source", "", colors, false)
+        .occlude()
+        .size(ui_size(30.))
+        .px_0()
+        .child(
+            div()
+                .relative()
+                .size(ui_size(14.))
+                .child(sheet().top_0().right_0())
+                .child(sheet().bottom_0().left_0().bg(rgb(colors.raised))),
+        )
+        .tooltip(move |_, cx| cx.new(|_| CopySourceHint(colors)).into())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()));
+        })
+}
+
+struct CopySourceHint(Colors);
+
+impl Render for CopySourceHint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .text_size(ui_size(12.))
+            .bg(rgb(self.0.raised))
+            .text_color(rgb(self.0.text))
+            .child("Copy Mermaid source")
+    }
 }
 
 pub(super) struct Viewer {
@@ -186,6 +235,7 @@ impl Render for Viewer {
                         this.scroll.set_offset(gpui::point(px(0.), px(0.)));
                         cx.notify();
                     })))
+                .child(copy_source(source.clone(), colors))
                 .child(div().flex_1())
                 .child(button("close-diagram", "Close", colors, false)
                     .on_click(move |_, _, cx| {
