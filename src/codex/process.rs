@@ -15,10 +15,13 @@ use async_channel::{Receiver as EventReceiver, Sender as EventSender};
 use serde_json::{Value, json};
 
 use super::protocol::{Pending, emit, handle_wire, request};
-use super::{Event, MAX_LINE_BYTES, MAX_PROMPT_BYTES, SCHEMA_SHA256, SUPPORTED_VERSION};
+use super::{
+    Event, MAX_LINE_BYTES, MAX_PROMPT_BYTES, ModelSettings, SCHEMA_SHA256, SUPPORTED_VERSION,
+};
 
 pub(super) enum Command {
     List,
+    Models,
     Load(String),
     LoadOlder {
         thread_id: String,
@@ -27,6 +30,7 @@ pub(super) enum Command {
     Send {
         thread_id: Option<String>,
         text: String,
+        settings: ModelSettings,
     },
     Interrupt {
         thread_id: String,
@@ -73,6 +77,9 @@ impl Client {
     pub fn list(&self) -> Result<(), String> {
         self.enqueue(Command::List)
     }
+    pub fn models(&self) -> Result<(), String> {
+        self.enqueue(Command::Models)
+    }
     pub fn load(&self, id: String) -> Result<(), String> {
         self.enqueue(Command::Load(id))
     }
@@ -86,7 +93,12 @@ impl Client {
     pub fn check_interrupted_turn(&self, thread_id: String, turn_id: String) -> Result<(), String> {
         self.enqueue(Command::CheckInterruptedTurn { thread_id, turn_id })
     }
-    pub fn send(&self, thread_id: Option<String>, text: String) -> Result<(), String> {
+    pub fn send(
+        &self,
+        thread_id: Option<String>,
+        text: String,
+        settings: ModelSettings,
+    ) -> Result<(), String> {
         if text.trim().is_empty() {
             return Err("Message is empty".into());
         }
@@ -98,7 +110,11 @@ impl Client {
                 "Set OPENCODEX_WORKSPACE to an existing folder before starting a chat".into(),
             );
         }
-        self.enqueue(Command::Send { thread_id, text })
+        self.enqueue(Command::Send {
+            thread_id,
+            text,
+            settings,
+        })
     }
     fn enqueue(&self, command: Command) -> Result<(), String> {
         self.commands
@@ -251,6 +267,15 @@ fn run(
                     json!({"limit":50}),
                     Pending::List,
                 ),
+                Input::Command(Command::Models) => request(
+                    &mut stdin, &mut next_id, &mut pending, "model/list",
+                    json!({"limit":100,"includeHidden":false}),
+                    Pending::Models { models: Vec::new(), pages_left: 4 },
+                ).and_then(|()| request(
+                    &mut stdin, &mut next_id, &mut pending, "config/read",
+                    json!({"cwd":(!workspace.is_empty()).then_some(&workspace),"includeLayers":false}),
+                    Pending::WorkspaceSettings,
+                )),
                 Input::Command(Command::Load(id)) => request(
                     &mut stdin,
                     &mut next_id,
@@ -280,17 +305,19 @@ fn run(
                 Input::Command(Command::Send {
                     thread_id: None,
                     text,
+                    settings,
                 }) => request(
                     &mut stdin,
                     &mut next_id,
                     &mut pending,
                     "thread/start",
                     json!({"cwd":workspace,"sandbox":"read-only","approvalPolicy":"never"}),
-                    Pending::NewThread(text),
+                    Pending::NewThread { text, settings },
                 ),
                 Input::Command(Command::Send {
                     thread_id: Some(id),
                     text,
+                    settings,
                 }) => request(
                     &mut stdin,
                     &mut next_id,
@@ -300,6 +327,7 @@ fn run(
                     Pending::Resume {
                         thread_id: id,
                         text,
+                        settings,
                     },
                 ),
                 Input::Command(Command::Interrupt { thread_id, turn_id }) => request(

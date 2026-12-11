@@ -5,21 +5,30 @@ use std::io::Write;
 use async_channel::Sender as EventSender;
 use serde_json::{Value, json};
 
-use super::{Event, MAX_DISPLAY_BYTES, Message, Role, ThreadSummary};
+use super::{Event, MAX_DISPLAY_BYTES, Message, Model, ModelSettings, Role, ThreadSummary};
 
 pub(super) enum Pending {
     Initialize,
     List,
+    Models {
+        models: Vec<Model>,
+        pages_left: u8,
+    },
+    WorkspaceSettings,
     Load {
         thread_id: String,
         messages: Vec<Message>,
         pages_left: u8,
         prepend: bool,
     },
-    NewThread(String),
+    NewThread {
+        text: String,
+        settings: ModelSettings,
+    },
     Resume {
         thread_id: String,
         text: String,
+        settings: ModelSettings,
     },
     Interrupt {
         thread_id: String,
@@ -31,6 +40,7 @@ pub(super) enum Pending {
     },
     StartTurn {
         thread_id: String,
+        settings: ModelSettings,
     },
 }
 
@@ -183,6 +193,19 @@ pub(super) fn handle_wire(
         .remove(&id)
         .ok_or("Unexpected App Server response ID")?;
     if let Some(error) = value.get("error") {
+        match kind {
+            Pending::Models { .. } => {
+                emit(
+                    events,
+                    Event::Models(Err(display_text(
+                        field(error, "message").unwrap_or("Model catalog unavailable"),
+                    ))),
+                );
+                return Ok(());
+            }
+            Pending::WorkspaceSettings => return Ok(()),
+            _ => {}
+        }
         if let Pending::Interrupt { thread_id, turn_id }
         | Pending::CheckInterruptedTurn { thread_id, turn_id } = kind
         {
@@ -278,6 +301,42 @@ pub(super) fn handle_wire(
             }
             emit(events, Event::Threads(threads));
         }
+        Pending::Models {
+            mut models,
+            pages_left,
+        } => {
+            let Some(data) = result["data"].as_array() else {
+                emit(events, Event::Models(Err("Invalid model catalog".into())));
+                return Ok(());
+            };
+            for model in data.iter().take(100).filter_map(parse_model) {
+                if !models.iter().any(|entry| entry.id == model.id) {
+                    models.push(model);
+                }
+            }
+            if let Some(cursor) = field(result, "nextCursor").filter(|_| pages_left > 1) {
+                request(
+                    stdin,
+                    next_id,
+                    pending,
+                    "model/list",
+                    json!({"limit":100,"includeHidden":false,"cursor":cursor}),
+                    Pending::Models {
+                        models,
+                        pages_left: pages_left - 1,
+                    },
+                )?;
+            } else {
+                emit(events, Event::Models(Ok(models)));
+            }
+        }
+        Pending::WorkspaceSettings => {
+            let config = &result["config"];
+            emit(
+                events,
+                Event::WorkspaceSettings(read_settings(config, "model_reasoning_effort")),
+            );
+        }
         Pending::Load {
             thread_id,
             mut messages,
@@ -341,15 +400,17 @@ pub(super) fn handle_wire(
                 },
             );
         }
-        Pending::NewThread(text) => {
+        Pending::NewThread { text, settings } => {
             let thread = parse_thread(&result["thread"])?;
             let id = thread.id.clone();
             emit(events, Event::ThreadCreated(thread));
-            start_turn(stdin, next_id, pending, id, text)?;
+            start_turn(stdin, next_id, pending, id, text, settings, result)?;
         }
-        Pending::Resume { thread_id, text } => {
-            start_turn(stdin, next_id, pending, thread_id, text)?
-        }
+        Pending::Resume {
+            thread_id,
+            text,
+            settings,
+        } => start_turn(stdin, next_id, pending, thread_id, text, settings, result)?,
         Pending::Interrupt { thread_id, turn_id } => {
             emit(events, Event::InterruptAccepted { thread_id, turn_id });
         }
@@ -379,12 +440,20 @@ pub(super) fn handle_wire(
             };
             emit(events, event);
         }
-        Pending::StartTurn { thread_id } => {
+        Pending::StartTurn {
+            thread_id,
+            settings,
+        } => {
             if field(&result["turn"], "id").is_none() {
                 return Err("Turn start missing ID".into());
             }
-            // turn/started may have arrived before this response.
-            let _ = thread_id;
+            emit(
+                events,
+                Event::TurnSettings {
+                    thread_id,
+                    settings,
+                },
+            );
         }
     }
     Ok(())
@@ -396,15 +465,54 @@ fn start_turn(
     pending: &mut std::collections::HashMap<u64, Pending>,
     thread_id: String,
     text: String,
+    settings: ModelSettings,
+    thread_settings: &Value,
 ) -> Result<(), String> {
+    let mut params = json!({"threadId":thread_id,"input":[{"type":"text","text":text}],"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"}});
+    let mut effective = read_settings(thread_settings, "reasoningEffort");
+    if let Some(model) = settings.model {
+        params["model"] = json!(model);
+        effective.model = Some(model);
+    }
+    if let Some(effort) = settings.effort {
+        params["effort"] = json!(effort);
+        effective.effort = Some(effort);
+    }
     request(
         stdin,
         next_id,
         pending,
         "turn/start",
-        json!({"threadId":thread_id,"input":[{"type":"text","text":text}],"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"}}),
-        Pending::StartTurn { thread_id },
+        params,
+        Pending::StartTurn {
+            thread_id,
+            settings: effective,
+        },
     )
+}
+
+fn read_settings(value: &Value, effort_field: &str) -> ModelSettings {
+    ModelSettings {
+        model: field(value, "model").map(str::to_owned),
+        effort: field(value, effort_field).map(str::to_owned),
+    }
+}
+
+fn parse_model(value: &Value) -> Option<Model> {
+    if value["hidden"].as_bool() == Some(true) {
+        return None;
+    }
+    Some(Model {
+        id: field(value, "model")?.to_owned(),
+        name: display_text(field(value, "displayName")?),
+        is_default: value["isDefault"].as_bool().unwrap_or_default(),
+        default_effort: field(value, "defaultReasoningEffort")?.to_owned(),
+        efforts: value["supportedReasoningEfforts"]
+            .as_array()?
+            .iter()
+            .filter_map(|option| field(option, "reasoningEffort").map(str::to_owned))
+            .collect(),
+    })
 }
 
 fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
@@ -540,6 +648,71 @@ pub(super) fn emit(events: &EventSender<Event>, event: Event) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resumed_turn_uses_explicit_picker_settings_and_otherwise_inherits() {
+        for explicit in [false, true] {
+            let (mut output, mut next_id, mut pending, events, received) = setup();
+            pending.insert(
+                1,
+                Pending::Resume {
+                    thread_id: "chat".into(),
+                    text: "Hello".into(),
+                    settings: if explicit {
+                        ModelSettings {
+                            model: Some("picked".into()),
+                            effort: Some("high".into()),
+                        }
+                    } else {
+                        ModelSettings::default()
+                    },
+                },
+            );
+            handle_wire(
+                json!({"id":1,"result":{"model":"inherited","reasoningEffort":"medium"}}),
+                &mut output,
+                &mut next_id,
+                &mut pending,
+                &events,
+            )
+            .unwrap();
+            let request: Value = serde_json::from_slice(&output).unwrap();
+            assert_eq!(request["method"], "turn/start");
+            let params = &request["params"];
+            assert_eq!(params["threadId"], "chat");
+            assert_eq!(params["sandboxPolicy"]["type"], "readOnly");
+            if explicit {
+                assert_eq!(params["model"], "picked");
+                assert_eq!(params["effort"], "high");
+            } else {
+                assert!(params.get("model").is_none() && params.get("effort").is_none());
+            }
+            handle_wire(
+                json!({"id":request["id"],"result":{"turn":{"id":"turn"}}}),
+                &mut output,
+                &mut next_id,
+                &mut pending,
+                &events,
+            )
+            .unwrap();
+            let Event::TurnSettings {
+                thread_id,
+                settings,
+            } = received.try_recv().unwrap()
+            else {
+                panic!("expected confirmed turn settings");
+            };
+            assert_eq!(thread_id, "chat");
+            assert_eq!(
+                settings.model.as_deref(),
+                Some(if explicit { "picked" } else { "inherited" })
+            );
+            assert_eq!(
+                settings.effort.as_deref(),
+                Some(if explicit { "high" } else { "medium" })
+            );
+        }
+    }
+
     use super::super::process::{Input, read_lines};
     use super::*;
     use crate::codex::MAX_LINE_BYTES;

@@ -20,6 +20,20 @@ pub(crate) struct ThreadSummary {
     pub title: String,
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ModelSettings {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+pub(crate) struct Model {
+    pub id: String,
+    pub name: String,
+    pub efforts: Vec<String>,
+    pub default_effort: String,
+    pub is_default: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Role {
     User,
@@ -38,6 +52,12 @@ pub(crate) struct Message {
 pub(crate) enum Event {
     Connected,
     Threads(Vec<ThreadSummary>),
+    Models(Result<Vec<Model>, String>),
+    WorkspaceSettings(ModelSettings),
+    TurnSettings {
+        thread_id: String,
+        settings: ModelSettings,
+    },
     Messages {
         thread_id: String,
         messages: Vec<Message>,

@@ -53,6 +53,7 @@ pub(crate) struct AppPreview {
     chat_drafts: std::collections::HashMap<Option<String>, String>,
     loading_older: bool,
     turn: turn::Turn,
+    model_picker: composer::ModelPicker,
     threads: Vec<ThreadSummary>,
     selected_thread: Option<String>,
     messages: Vec<DisplayMessage>,
@@ -93,6 +94,7 @@ impl AppPreview {
             chat_drafts: Default::default(),
             loading_older: false,
             turn: Default::default(),
+            model_picker: Default::default(),
             threads: Vec::new(),
             selected_thread: None,
             messages: Vec::new(),
@@ -109,6 +111,9 @@ impl AppPreview {
     fn on_event(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Connected => {
+                if let Err(error) = self.client.models() {
+                    self.model_picker.catalog = Some(Err(error));
+                }
                 self.status = "Loading chatsâ€¦".into();
             }
             Event::Threads(threads) => {
@@ -122,6 +127,14 @@ impl AppPreview {
                         "Connected Â· read-only turns".into()
                     };
                 }
+            }
+            Event::Models(models) => self.model_picker.catalog = Some(models),
+            Event::WorkspaceSettings(settings) => self.model_picker.workspace = Some(settings),
+            Event::TurnSettings {
+                thread_id,
+                settings,
+            } => {
+                self.model_picker.resolved.insert(thread_id, settings);
             }
             Event::Messages {
                 thread_id,
@@ -308,7 +321,11 @@ impl AppPreview {
         if text.is_empty() {
             return;
         }
-        if let Err(error) = self.client.send(self.selected_thread.clone(), text.clone()) {
+        let settings = self.model_picker.choice.clone();
+        if let Err(error) = self
+            .client
+            .send(self.selected_thread.clone(), text.clone(), settings)
+        {
             self.status = error;
             cx.notify();
             return;
@@ -320,6 +337,7 @@ impl AppPreview {
         self.navigation.cancel_jump();
         self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         self.draft.update(cx, |input, cx| input.clear(window, cx));
+        self.model_picker.open = false;
         self.turn.begin();
         self.status = "Starting turnâ€¦".into();
         cx.notify();
@@ -353,6 +371,12 @@ impl Render for AppPreview {
                         cx.notify();
                     }
                     cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key == "escape" && this.model_picker.open {
+                    this.model_picker.open = false;
+                    cx.stop_propagation();
+                    cx.notify();
                     return;
                 }
                 if !event.keystroke.modifiers.control {

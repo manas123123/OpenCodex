@@ -1,5 +1,8 @@
 use gpui::{Context, Div, KeyDownEvent, div, prelude::*};
 
+mod model_picker;
+pub(super) use model_picker::ModelPicker;
+
 use super::AppPreview;
 use crate::ui::{
     chat_shell,
@@ -42,7 +45,20 @@ impl AppPreview {
                     }
                 }))
                 .child(self.draft.clone())
-                .child(div().flex().justify_end().child(action)),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .child(self.model_picker.view(
+                            self.selected_thread.as_deref(),
+                            self.can_send(),
+                            colors,
+                            cx,
+                        ))
+                        .child(action),
+                ),
         )
     }
 
