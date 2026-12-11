@@ -5,7 +5,7 @@ mod process;
 mod protocol;
 
 pub(crate) use process::Client;
-pub(crate) use protocol::append_display_delta;
+pub(crate) use protocol::{append_display_delta, summarize_work};
 
 const SUPPORTED_VERSION: &str = "codex-cli 0.172.0";
 // SHA-256 of the generated default v2 schema from the supported executable.
@@ -25,6 +25,8 @@ pub(crate) enum Role {
     User,
     Agent,
     Progress,
+    Work { duration_ms: Option<u64> },
+    Interrupted,
 }
 
 #[derive(Clone, Debug)]
@@ -69,6 +71,7 @@ pub(crate) enum Event {
         thread_id: String,
         turn_id: String,
         status: String,
+        duration_ms: Option<u64>,
     },
     InterruptAccepted {
         thread_id: String,

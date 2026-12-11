@@ -20,6 +20,7 @@ struct DisplayMessage {
     item_id: Option<String>,
     text: String,
     streaming: bool,
+    work_expanded: bool,
 }
 
 impl From<Message> for DisplayMessage {
@@ -29,6 +30,7 @@ impl From<Message> for DisplayMessage {
             item_id: None,
             text: message.text,
             streaming: false,
+            work_expanded: false,
         }
     }
 }
@@ -194,6 +196,7 @@ impl AppPreview {
                         role: Role::Progress,
                         item_id: Some(item_id),
                         streaming: true,
+                        work_expanded: false,
                         text,
                     };
                     self.push_message(message);
@@ -228,15 +231,10 @@ impl AppPreview {
                 thread_id,
                 turn_id,
                 status,
+                duration_ms,
             } if self.selected_thread.as_deref() == Some(&thread_id) => {
                 if !self.turn.finish(&turn_id) {
                     return;
-                }
-                if let Some((index, message)) = self.messages.iter_mut().enumerate().next_back()
-                    && message.streaming
-                {
-                    message.streaming = false;
-                    self.transcript.remeasure_items(index..index + 1);
                 }
                 self.status = if status == "completed" {
                     "Connected Â· read-only turns".into()
@@ -248,6 +246,7 @@ impl AppPreview {
                 {
                     self.status = "Turn completed without a text reply".into();
                 }
+                self.summarize_finished_turn(duration_ms, status == "interrupted");
                 let _ = self.client.list();
             }
             Event::TurnFinished { .. } => {}

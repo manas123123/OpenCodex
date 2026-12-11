@@ -154,6 +154,7 @@ pub(super) fn handle_wire(
                             thread_id: thread_id.into(),
                             turn_id: turn_id.into(),
                             status: status.into(),
+                            duration_ms: params["turn"]["durationMs"].as_u64(),
                         },
                     );
                 } else {
@@ -291,12 +292,23 @@ pub(super) fn handle_wire(
                 .iter()
                 .rev()
                 .flat_map(|turn| {
-                    turn.get("items")
+                    let messages = turn
+                        .get("items")
                         .and_then(Value::as_array)
                         .into_iter()
                         .flatten()
+                        .filter_map(parse_message);
+                    let status = field(turn, "status");
+                    if matches!(status, Some("completed" | "interrupted" | "failed")) {
+                        summarize_work(
+                            messages,
+                            turn["durationMs"].as_u64(),
+                            status == Some("interrupted"),
+                        )
+                    } else {
+                        messages.collect()
+                    }
                 })
-                .filter_map(parse_message)
                 .collect::<Vec<_>>();
             messages.splice(0..0, page);
             let older_cursor = result
@@ -342,20 +354,21 @@ pub(super) fn handle_wire(
             emit(events, Event::InterruptAccepted { thread_id, turn_id });
         }
         Pending::CheckInterruptedTurn { thread_id, turn_id } => {
-            let status = result
+            let turn = result
                 .get("data")
                 .and_then(Value::as_array)
                 .and_then(|turns| {
                     turns
                         .iter()
                         .find(|turn| field(turn, "id") == Some(&turn_id))
-                })
-                .and_then(|turn| field(turn, "status"));
+                });
+            let status = turn.and_then(|turn| field(turn, "status"));
             let event = match status {
                 Some(status @ ("completed" | "interrupted" | "failed")) => Event::TurnFinished {
                     thread_id,
                     turn_id,
                     status: status.into(),
+                    duration_ms: turn.and_then(|turn| turn["durationMs"].as_u64()),
                 },
                 _ => Event::InterruptFailed {
                     thread_id,
@@ -430,6 +443,37 @@ fn parse_message(item: &Value) -> Option<Message> {
         }),
         _ => None,
     }
+}
+
+pub(crate) fn summarize_work(
+    messages: impl IntoIterator<Item = Message>,
+    duration_ms: Option<u64>,
+    interrupted: bool,
+) -> Vec<Message> {
+    let mut result: Vec<Message> = Vec::new();
+    for message in messages {
+        if message.role != Role::Progress {
+            result.push(message);
+        } else if let Some(last) = result.last_mut().filter(|m| {
+            matches!(m.role, Role::Work { .. })
+                && m.text.len() + message.text.len() < MAX_DISPLAY_BYTES
+        }) {
+            last.text.push_str("\n\n");
+            last.text.push_str(&message.text);
+        } else {
+            result.push(Message {
+                role: Role::Work { duration_ms },
+                text: message.text,
+            });
+        }
+    }
+    if interrupted {
+        result.push(Message {
+            role: Role::Interrupted,
+            text: "Turn interrupted".into(),
+        });
+    }
+    result
 }
 
 fn agent_role(item: &Value) -> Role {
@@ -634,7 +678,7 @@ mod tests {
             let event = received.try_recv().unwrap();
             if finished {
                 assert!(
-                    matches!(event, Event::TurnFinished { thread_id, turn_id, status }
+                    matches!(event, Event::TurnFinished { thread_id, turn_id, status, .. }
                     if thread_id == "chat" && turn_id == "target" && status == "interrupted")
                 );
             } else {

@@ -6,8 +6,8 @@ use crate::{
     ui::{chat_shell, components::button, design::Colors},
 };
 use gpui::{
-    ClipboardItem, Context, Div, FollowMode, FontWeight, ListAlignment, ListState, MouseButton,
-    Stateful, div, list, prelude::*, rgb,
+    ClipboardItem, Context, Div, FollowMode, ListAlignment, ListState, MouseButton, Stateful, div,
+    list, prelude::*, rgb,
 };
 
 impl AppPreview {
@@ -88,10 +88,12 @@ impl AppPreview {
                             .w_full()
                             .px_6()
                             .py_3()
-                            .child(
-                                chat_shell::column()
-                                    .child(this.message_view(index, message, colors)),
-                            )
+                            .child(chat_shell::column().child(this.message_view(
+                                index,
+                                message,
+                                view.downgrade(),
+                                colors,
+                            )))
                             .into_any_element()
                     })
                     .size_full()
@@ -168,6 +170,9 @@ impl AppPreview {
         let text = indices
             .filter_map(|index| {
                 let message = self.messages.get(index)?;
+                if matches!(message.role, Role::Work { .. }) && !message.work_expanded {
+                    return None;
+                }
                 let blocks = self.formatted.get(index, &message.text, message.streaming);
                 let selected = markdown::selected_text(&blocks, index, &self.selection);
                 (!selected.is_empty()).then_some(selected)
@@ -179,9 +184,50 @@ impl AppPreview {
         }
     }
 
-    fn message_view(&self, index: usize, message: &DisplayMessage, colors: Colors) -> Div {
-        let blocks = self.formatted.get(index, &message.text, message.streaming);
+    pub(super) fn summarize_finished_turn(&mut self, duration_ms: Option<u64>, interrupted: bool) {
+        let Some(user) = self
+            .messages
+            .iter()
+            .rposition(|message| message.role == Role::User)
+        else {
+            return;
+        };
+        let start = user + 1;
+        let end = self.messages.len();
+        if !interrupted
+            && !self.messages[start..]
+                .iter()
+                .any(|message| message.role == Role::Progress)
+        {
+            return;
+        }
+        let messages = self
+            .messages
+            .drain(start..)
+            .map(|message| crate::codex::Message {
+                role: message.role,
+                text: message.text,
+            });
+        self.messages.extend(
+            crate::codex::summarize_work(messages, duration_ms, interrupted)
+                .into_iter()
+                .map(DisplayMessage::from),
+        );
+        self.formatted.clear();
+        self.selection.clear();
+        self.transcript
+            .splice(start..end, self.messages.len() - start);
+    }
+
+    fn message_view(
+        &self,
+        index: usize,
+        message: &DisplayMessage,
+        view: gpui::WeakEntity<Self>,
+        colors: Colors,
+    ) -> Div {
         let render = || {
+            let blocks = self.formatted.get(index, &message.text, message.streaming);
             markdown::render(
                 &blocks,
                 colors,
@@ -192,46 +238,51 @@ impl AppPreview {
         };
         match message.role {
             Role::User => chat_shell::user_bubble(colors).child(render()),
-            Role::Progress => div()
-                .w_full()
-                .pl_4()
-                .border_l_1()
-                .border_color(rgb(colors.border))
+            Role::Progress | Role::Agent => div().w_full().min_w_0().child(render()),
+            Role::Interrupted => div()
+                .text_size(ui_size(12.))
                 .text_color(rgb(colors.secondary_text))
-                .child(div().text_size(ui_size(11.)).child("Activity"))
-                .child(render()),
-            Role::Agent => div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .size(ui_size(22.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_md()
-                                .bg(rgb(colors.action))
-                                .text_size(ui_size(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(colors.action_text))
-                                .child("C"),
-                        )
-                        .child(
-                            div()
-                                .text_size(ui_size(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Codex"),
-                        ),
-                )
-                .child(div().w_full().min_w_0().child(render())),
+                .py_2()
+                .border_t_1()
+                .border_color(rgb(colors.border))
+                .child(message.text.clone()),
+            Role::Work { duration_ms } => {
+                let label = match duration_ms.map(|ms| ms / 1_000) {
+                    Some(seconds) if seconds >= 60 => {
+                        format!("Worked for {}m {}s", seconds / 60, seconds % 60)
+                    }
+                    Some(seconds) => format!("Worked for {seconds}s"),
+                    None => "Work details".into(),
+                };
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .id(("work-details", index))
+                            .text_size(ui_size(13.))
+                            .text_color(rgb(colors.secondary_text))
+                            .cursor_pointer()
+                            .child(format!(
+                                "{label} {}",
+                                if message.work_expanded { "⌄" } else { "›" }
+                            ))
+                            .on_click(move |_, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    if let Some(message) = this.messages.get_mut(index) {
+                                        message.work_expanded = !message.work_expanded;
+                                        this.selection.clear();
+                                        this.transcript.remeasure_items(index..index + 1);
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                    )
+                    .when(message.work_expanded, |view| view.child(render()))
+            }
         }
     }
 }
