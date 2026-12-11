@@ -1,3 +1,5 @@
+mod rail;
+
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -13,11 +15,19 @@ use crate::{
 };
 
 const JUMP_TIME: Duration = Duration::from_millis(330);
-const MAX_MARKERS: usize = 36;
+const MAX_MARKERS: usize = 64;
+
+struct Jump {
+    started: Instant,
+    origin: ListOffset,
+    pixel_origin: Pixels,
+    target: Option<usize>,
+}
 
 #[derive(Default)]
 pub(super) struct Navigation {
-    jump: Option<(Instant, ListOffset, Pixels)>,
+    jump: Option<Jump>,
+    rail: rail::Motion,
     thumb_grab: Option<Pixels>,
     prompts: Vec<(usize, gpui::SharedString)>,
 }
@@ -64,49 +74,80 @@ impl AppPreview {
     }
 
     pub(super) fn jump_to_latest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.navigation.jump.is_some() {
-            return;
-        }
-        self.navigation.jump = Some((
-            Instant::now(),
-            self.transcript.logical_scroll_top(),
-            -self.transcript.scroll_px_offset_for_scrollbar().y,
-        ));
-        self.animate_latest(window, cx);
+        self.jump_to(None, window, cx);
     }
 
-    fn animate_latest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((started, from, start_px)) = self.navigation.jump else {
+    fn jump_to(&mut self, target: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let already_animating = self.navigation.jump.is_some();
+        self.navigation.jump = Some(Jump {
+            started: Instant::now(),
+            origin: self.transcript.logical_scroll_top(),
+            pixel_origin: -self.transcript.scroll_px_offset_for_scrollbar().y,
+            target,
+        });
+        if !already_animating {
+            self.animate_jump(window, cx);
+        }
+    }
+
+    fn animate_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Jump {
+            started,
+            origin,
+            pixel_origin,
+            target,
+        }) = self.navigation.jump
+        else {
             return;
         };
         let progress = started.elapsed().as_secs_f32() / JUMP_TIME.as_secs_f32();
         if progress >= 1. {
             self.navigation.jump = None;
-            self.transcript.set_follow_mode(FollowMode::Tail);
+            if let Some(index) = target {
+                self.transcript.scroll_to(ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
+                if index == 0 {
+                    self.load_older(cx);
+                }
+            } else {
+                self.transcript.set_follow_mode(FollowMode::Tail);
+            }
         } else {
             self.transcript.pause_following_tail();
             let eased = progress * progress * (3. - 2. * progress);
-            let last = self.transcript.item_count().saturating_sub(1);
-            if last.saturating_sub(from.item_ix) <= 2
-                || self.transcript.is_scrolled_to_end().is_some()
-            {
-                let end = self.transcript.max_offset_for_scrollbar().y;
-                self.transcript.set_offset_from_scrollbar(point(
-                    px(0.),
-                    -(start_px + (end - start_px) * eased),
-                ));
+            let last = target.unwrap_or_else(|| self.transcript.item_count().saturating_sub(1));
+            let scroll = &self.transcript;
+            let pixel_end = if let Some(index) = target {
+                scroll.bounds_for_item(index).map(|bounds| {
+                    bounds.top()
+                        - scroll.viewport_bounds().top()
+                        - scroll.scroll_px_offset_for_scrollbar().y
+                })
+            } else if last.abs_diff(origin.item_ix) <= 2 || scroll.is_scrolled_to_end().is_some() {
+                Some(scroll.max_offset_for_scrollbar().y)
             } else {
-                let item = (from.item_ix as f32 + (last - from.item_ix) as f32 * eased) as usize;
-                self.transcript.scroll_to(ListOffset {
+                None
+            };
+            if let Some(end) = pixel_end {
+                let delta = pixel_origin
+                    + (end - pixel_origin) * eased
+                    + scroll.scroll_px_offset_for_scrollbar().y;
+                scroll.scroll_by(delta);
+            } else {
+                let item = (origin.item_ix as f32 + (last as f32 - origin.item_ix as f32) * eased)
+                    as usize;
+                scroll.scroll_to(ListOffset {
                     item_ix: item,
-                    offset_in_item: if item == from.item_ix {
-                        from.offset_in_item
+                    offset_in_item: if item == origin.item_ix {
+                        origin.offset_in_item
                     } else {
                         px(0.)
                     },
                 });
             }
-            cx.on_next_frame(window, Self::animate_latest);
+            cx.on_next_frame(window, Self::animate_jump);
         }
         cx.notify();
         window.refresh();
@@ -210,36 +251,28 @@ impl AppPreview {
             .partition_point(|(index, _)| *index <= top)
             .saturating_sub(1);
         let shown = prompts.len().min(MAX_MARKERS);
-        div()
-            .absolute()
-            .top_4()
-            .bottom_4()
-            .left_1()
-            .w(ui_size(22.))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .when(shown >= 2, |rail| {
-                rail.children((0..shown).map(|slot| {
-                    let offset = slot * (prompts.len() - 1) / (shown - 1);
-                    let next = (slot + 1) * (prompts.len() - 1) / (shown - 1);
-                    let active = current >= offset && (current < next || slot == shown - 1);
-                    let (index, detail) = &prompts[offset];
+        let dock = div().absolute().top_4().bottom_4().left_1().w(ui_size(27.));
+        if shown < 2 {
+            return dock;
+        }
+
+        let sample = |slot| slot * (prompts.len() - 1) / (shown - 1);
+        let active = (0..shown)
+            .rfind(|slot| sample(*slot) <= current)
+            .unwrap_or(0);
+        dock.child(
+            self.navigation
+                .rail
+                .view(shown, active, colors)
+                .children((0..shown).map(|slot| {
+                    let (index, detail) = &prompts[sample(slot)];
                     let (index, detail) = (*index, detail.clone());
                     div()
                         .id(("turn-marker", index))
                         .w_full()
                         .flex_1()
-                        .max_h(ui_size(14.))
-                        .flex()
-                        .items_center()
+                        .min_h_0()
                         .cursor_pointer()
-                        .child(
-                            div()
-                                .h(ui_size(2.))
-                                .w(ui_size(if active { 16. } else { 7. }))
-                                .bg(rgb(if active { colors.text } else { colors.border })),
-                        )
                         .tooltip(move |_, cx| {
                             cx.new(|_| TurnHint {
                                 text: detail.clone(),
@@ -247,20 +280,11 @@ impl AppPreview {
                             })
                             .into()
                         })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.navigation.cancel_jump();
-                            this.transcript.pause_following_tail();
-                            this.transcript.scroll_to(ListOffset {
-                                item_ix: index,
-                                offset_in_item: px(0.),
-                            });
-                            if index == 0 {
-                                this.load_older(cx);
-                            }
-                            cx.notify();
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.jump_to(Some(index), window, cx)
                         }))
-                }))
-            })
+                })),
+        )
     }
 }
 
