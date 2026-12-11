@@ -1,14 +1,110 @@
 use crate::ui::design::ui_size;
 
-use super::{AppPreview, DisplayMessage, markdown};
+use super::{AppPreview, markdown};
 use crate::{
-    codex::Role,
+    codex::{HistoryTurn, Message, Role},
     ui::{chat_shell, components::button, design::Colors},
 };
 use gpui::{
     ClipboardItem, Context, Div, FollowMode, ListAlignment, ListState, MouseButton, Stateful, div,
     list, prelude::*, rgb,
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DisplayRole {
+    Message(Role),
+    Work { duration_ms: Option<u64> },
+    Interrupted,
+}
+
+pub(super) struct DisplayMessage {
+    role: DisplayRole,
+    pub item_id: Option<String>,
+    pub text: String,
+    pub streaming: bool,
+    work_expanded: bool,
+}
+
+impl DisplayMessage {
+    pub(super) fn streaming(item_id: String, text: String) -> Self {
+        let mut message = Self::from(Message {
+            role: Role::Progress,
+            text,
+        });
+        message.item_id = Some(item_id);
+        message.streaming = true;
+        message
+    }
+
+    pub(super) fn is_user(&self) -> bool {
+        self.role == DisplayRole::Message(Role::User)
+    }
+
+    fn new(role: DisplayRole, text: String) -> Self {
+        Self {
+            role,
+            text,
+            item_id: None,
+            streaming: false,
+            work_expanded: false,
+        }
+    }
+}
+
+impl From<Message> for DisplayMessage {
+    fn from(message: Message) -> Self {
+        Self::new(DisplayRole::Message(message.role), message.text)
+    }
+}
+
+pub(super) fn history_messages(turns: Vec<HistoryTurn>) -> Vec<DisplayMessage> {
+    let mut transcript = Vec::new();
+    for turn in turns {
+        let messages = turn.messages.into_iter().map(DisplayMessage::from);
+        let status = turn.status.as_deref();
+        if matches!(status, Some("completed" | "interrupted" | "failed")) {
+            transcript.extend(summarize_work(
+                messages,
+                turn.duration_ms,
+                status == Some("interrupted"),
+            ));
+        } else {
+            transcript.extend(messages);
+        }
+    }
+    transcript
+}
+
+fn summarize_work(
+    messages: impl IntoIterator<Item = DisplayMessage>,
+    duration_ms: Option<u64>,
+    interrupted: bool,
+) -> Vec<DisplayMessage> {
+    let mut result: Vec<DisplayMessage> = Vec::new();
+    for message in messages {
+        if message.role != DisplayRole::Message(Role::Progress) {
+            result.push(DisplayMessage::new(message.role, message.text));
+        } else if let Some(last) = result
+            .last_mut()
+            .filter(|m| matches!(m.role, DisplayRole::Work { .. }))
+        {
+            last.text.push_str("\n\n");
+            last.text.push_str(&message.text);
+        } else {
+            result.push(DisplayMessage::new(
+                DisplayRole::Work { duration_ms },
+                message.text,
+            ));
+        }
+    }
+    if interrupted {
+        result.push(DisplayMessage::new(
+            DisplayRole::Interrupted,
+            "Turn interrupted".into(),
+        ));
+    }
+    result
+}
 
 impl AppPreview {
     pub(super) fn top_bar(&self, colors: Colors) -> Div {
@@ -182,12 +278,12 @@ impl AppPreview {
         let text = indices
             .filter_map(|index| {
                 let message = self.messages.get(index)?;
-                if matches!(message.role, Role::Work { .. }) && !message.work_expanded {
+                if matches!(message.role, DisplayRole::Work { .. }) && !message.work_expanded {
                     return None;
                 }
                 let blocks =
                     self.formatted
-                        .get(index, &message.text, message.role, message.streaming);
+                        .get(index, &message.text, message.is_user(), message.streaming);
                 let selected = markdown::selected_text(&blocks, index, &self.selection);
                 (!selected.is_empty()).then_some(selected)
             })
@@ -199,11 +295,7 @@ impl AppPreview {
     }
 
     pub(super) fn summarize_finished_turn(&mut self, duration_ms: Option<u64>, interrupted: bool) {
-        let Some(user) = self
-            .messages
-            .iter()
-            .rposition(|message| message.role == Role::User)
-        else {
+        let Some(user) = self.messages.iter().rposition(DisplayMessage::is_user) else {
             return;
         };
         let start = user + 1;
@@ -211,20 +303,12 @@ impl AppPreview {
         if !interrupted
             && !self.messages[start..]
                 .iter()
-                .any(|message| message.role == Role::Progress)
+                .any(|message| message.role == DisplayRole::Message(Role::Progress))
         {
             return;
         }
-        let messages = self
-            .messages
-            .drain(start..)
-            .map(|message| crate::codex::Message {
-                role: message.role,
-                text: message.text,
-            });
-        let summarized = crate::codex::summarize_work(messages, duration_ms, interrupted);
-        self.messages
-            .extend(summarized.into_iter().map(DisplayMessage::from));
+        let summarized = summarize_work(self.messages.drain(start..), duration_ms, interrupted);
+        self.messages.extend(summarized);
         self.formatted.clear();
         self.selection.clear();
         self.transcript
@@ -239,9 +323,9 @@ impl AppPreview {
         colors: Colors,
     ) -> Div {
         let render = || {
-            let blocks = self
-                .formatted
-                .get(index, &message.text, message.role, message.streaming);
+            let blocks =
+                self.formatted
+                    .get(index, &message.text, message.is_user(), message.streaming);
             div()
                 .child(markdown::render(
                     &blocks,
@@ -279,16 +363,16 @@ impl AppPreview {
                 })
         };
         match message.role {
-            Role::User => chat_shell::user_bubble(colors).child(render()),
-            Role::Progress | Role::Agent => div().w_full().min_w_0().child(render()),
-            Role::Interrupted => div()
+            DisplayRole::Message(Role::User) => chat_shell::user_bubble(colors).child(render()),
+            DisplayRole::Message(_) => div().w_full().min_w_0().child(render()),
+            DisplayRole::Interrupted => div()
                 .text_size(ui_size(12.))
                 .text_color(rgb(colors.secondary_text))
                 .py_2()
                 .border_t_1()
                 .border_color(rgb(colors.border))
                 .child(message.text.clone()),
-            Role::Work { duration_ms } => {
+            DisplayRole::Work { duration_ms } => {
                 let toggle_view = view.clone();
                 let label = match duration_ms.map(|ms| ms / 1_000) {
                     Some(seconds) if seconds >= 60 => {
@@ -332,8 +416,74 @@ impl AppPreview {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use gpui::{ListAlignment, ListOffset, ListState, px};
 
+    #[test]
+    fn history_keeps_turn_boundaries_and_live_work_uses_the_same_summary() {
+        let messages = [
+            (Role::Progress, "First update"),
+            (Role::Progress, "Second update"),
+            (Role::Agent, "Partial answer"),
+        ]
+        .map(|(role, text)| Message {
+            role,
+            text: text.into(),
+        });
+        let history = history_messages(vec![
+            HistoryTurn {
+                messages: vec![Message {
+                    role: Role::Progress,
+                    text: "Previous turn".into(),
+                }],
+                status: Some("completed".into()),
+                duration_ms: None,
+            },
+            HistoryTurn {
+                messages: messages.to_vec(),
+                status: Some("interrupted".into()),
+                duration_ms: Some(4_200),
+            },
+            HistoryTurn {
+                messages: vec![Message {
+                    role: Role::Progress,
+                    text: "Still running".into(),
+                }],
+                status: Some("inProgress".into()),
+                duration_ms: None,
+            },
+        ]);
+        let live = summarize_work(
+            messages.into_iter().map(DisplayMessage::from),
+            Some(4_200),
+            true,
+        );
+        let rows = |entries: &[DisplayMessage]| {
+            entries
+                .iter()
+                .map(|row| (row.role, row.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&history[1..4]), rows(&live));
+        assert_eq!(
+            rows(&history),
+            [
+                (
+                    DisplayRole::Work { duration_ms: None },
+                    "Previous turn".into()
+                ),
+                (
+                    DisplayRole::Work {
+                        duration_ms: Some(4_200)
+                    },
+                    "First update\n\nSecond update".into()
+                ),
+                (DisplayRole::Message(Role::Agent), "Partial answer".into()),
+                (DisplayRole::Interrupted, "Turn interrupted".into()),
+                (DisplayRole::Message(Role::Progress), "Still running".into()),
+            ]
+        );
+    }
     #[test]
     fn prepending_keeps_the_same_visible_message_and_offset() {
         let list = ListState::new(8, ListAlignment::Bottom, px(240.));

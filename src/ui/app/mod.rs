@@ -16,25 +16,7 @@ use super::composer_input::ComposerInput;
 use super::design::{BASE_REM, Colors, DARK, LIGHT};
 use crate::codex::{Client, Event, Message, Role, ThreadSummary};
 
-struct DisplayMessage {
-    role: Role,
-    item_id: Option<String>,
-    text: String,
-    streaming: bool,
-    work_expanded: bool,
-}
-
-impl From<Message> for DisplayMessage {
-    fn from(message: Message) -> Self {
-        Self {
-            role: message.role,
-            item_id: None,
-            text: message.text,
-            streaming: false,
-            work_expanded: false,
-        }
-    }
-}
+use conversation::DisplayMessage;
 
 pub(crate) struct AppPreview {
     dark: bool,
@@ -133,22 +115,22 @@ impl AppPreview {
             }
             Event::Models(models) => self.model_picker.catalog = Some(models),
             Event::WorkspaceSettings(settings) => self.model_picker.workspace = Some(settings),
-            Event::Messages {
+            Event::History {
                 thread_id,
-                messages,
+                turns,
                 older_cursor,
                 prepend,
             } if self.selected_thread.as_deref() == Some(&thread_id) => {
                 self.selection.clear();
                 self.formatted.clear();
-                let messages = messages.into_iter().map(DisplayMessage::from);
+                let messages = conversation::history_messages(turns);
                 if prepend {
                     let count = messages.len();
                     self.messages.splice(0..0, messages);
                     self.transcript.splice(0..0, count);
                     self.loading_older = false;
                 } else {
-                    self.messages = messages.collect();
+                    self.messages = messages;
                     self.loading = false;
                     self.transcript.reset(self.messages.len());
                     self.transcript.set_follow_mode(gpui::FollowMode::Tail);
@@ -157,7 +139,7 @@ impl AppPreview {
                 self.older_cursor = older_cursor;
                 self.status = "Connected Â· read-only turns".into();
             }
-            Event::Messages { .. } => {}
+            Event::History { .. } => {}
             Event::HistoryFailed {
                 thread_id,
                 prepend,
@@ -230,14 +212,7 @@ impl AppPreview {
                         }
                     }
                 } else {
-                    let message = DisplayMessage {
-                        role: Role::Progress,
-                        item_id: Some(item_id),
-                        streaming: true,
-                        work_expanded: false,
-                        text,
-                    };
-                    self.push_message(message);
+                    self.push_message(DisplayMessage::streaming(item_id, text));
                 }
             }
             Event::Delta { .. } => {}
@@ -280,7 +255,7 @@ impl AppPreview {
                     format!("Turn {status}")
                 };
                 if status == "completed"
-                    && self.messages.last().is_some_and(|m| m.role == Role::User)
+                    && self.messages.last().is_some_and(DisplayMessage::is_user)
                 {
                     self.status = "Turn completed without a text reply".into();
                 }
@@ -322,7 +297,7 @@ impl AppPreview {
 
     fn push_message(&mut self, message: DisplayMessage) {
         let index = self.messages.len();
-        let user = message.role == Role::User;
+        let user = message.is_user();
         self.messages.push(message);
         if user {
             self.record_prompt(index);

@@ -6,14 +6,13 @@ use gpui::{Div, FontStyle, FontWeight, HighlightStyle, StyledText, div, prelude:
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::{borrow::Cow, cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
-use crate::codex::Role;
 use crate::ui::design::Colors;
 
 pub(super) const MAX_PREVIEW_BYTES: usize = 64 * 1024;
 
-fn preview(text: &str, role: Role) -> Cow<'_, str> {
+fn preview(text: &str, is_user: bool) -> Cow<'_, str> {
     let bounded = &text[..text.floor_char_boundary(MAX_PREVIEW_BYTES)];
-    if role == Role::User && bounded.len() == text.len() {
+    if is_user && bounded.len() == text.len() {
         let payload = text
             .trim()
             .strip_prefix("<send_user_message_question_reply>")
@@ -69,10 +68,10 @@ pub(super) struct Block {
 pub(super) struct Cache(RefCell<VecDeque<(usize, Rc<[Block]>)>>);
 
 impl Cache {
-    pub fn get(&self, index: usize, text: &str, role: Role, streaming: bool) -> Rc<[Block]> {
+    pub fn get(&self, index: usize, text: &str, is_user: bool, streaming: bool) -> Rc<[Block]> {
         const CAPACITY: usize = 24;
         if streaming {
-            return Rc::from(parse_streaming(&preview(text, role)));
+            return Rc::from(parse_streaming(&preview(text, is_user)));
         }
         let mut entries = self.0.borrow_mut();
         if let Some(position) = entries.iter().position(|(key, _)| *key == index) {
@@ -81,7 +80,7 @@ impl Cache {
             entries.push_back(entry);
             return blocks;
         }
-        let blocks: Rc<[Block]> = Rc::from(parse(&preview(text, role)));
+        let blocks: Rc<[Block]> = Rc::from(parse(&preview(text, is_user)));
         if entries.len() == CAPACITY {
             entries.pop_front();
         }
@@ -559,18 +558,18 @@ mod tests {
     #[test]
     fn long_previews_are_bounded_at_a_utf8_boundary() {
         let source = format!("a{} remaining", "é".repeat(MAX_PREVIEW_BYTES));
-        let excerpt = preview(&source, Role::Agent);
+        let excerpt = preview(&source, false);
         assert!(excerpt.len() < MAX_PREVIEW_BYTES && source.starts_with(excerpt.as_ref()));
     }
 
     #[test]
     fn structured_replies_show_answers_without_changing_the_source() {
         let source = r#"<send_user_message_question_reply>[{"question":"Ready?","answer":"Yes"},{"answer":"Manually"}]</send_user_message_question_reply>"#;
-        assert_eq!(preview(source, Role::User), "Yes\n\nManually");
-        assert_eq!(preview(source, Role::Agent), source);
+        assert_eq!(preview(source, true), "Yes\n\nManually");
+        assert_eq!(preview(source, false), source);
         let malformed =
             "<send_user_message_question_reply>bad JSON</send_user_message_question_reply>";
-        assert_eq!(preview(malformed, Role::User), malformed);
+        assert_eq!(preview(malformed, true), malformed);
     }
     use super::*;
     #[test]

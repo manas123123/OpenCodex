@@ -9,10 +9,7 @@ use gpui::{
 };
 
 use super::AppPreview;
-use crate::{
-    codex::Role,
-    ui::design::{Colors, ui_size},
-};
+use crate::ui::design::{Colors, ui_size};
 
 const JUMP_TIME: Duration = Duration::from_millis(330);
 const MAX_MARKERS: usize = 64;
@@ -68,7 +65,7 @@ impl AppPreview {
             .messages
             .iter()
             .enumerate()
-            .filter(|(_, message)| message.role == Role::User)
+            .filter(|(_, message)| message.is_user())
             .map(|(index, message)| (index, prompt_hint(&message.text)))
             .collect();
     }

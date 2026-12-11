@@ -5,7 +5,6 @@ mod process;
 mod protocol;
 
 pub(crate) use process::Client;
-pub(crate) use protocol::summarize_work;
 
 const SUPPORTED_VERSION: &str = "codex-cli 0.172.0";
 // SHA-256 of the generated default v2 schema from the supported executable.
@@ -38,8 +37,6 @@ pub(crate) enum Role {
     User,
     Agent,
     Progress,
-    Work { duration_ms: Option<u64> },
-    Interrupted,
 }
 
 #[derive(Clone, Debug)]
@@ -48,14 +45,20 @@ pub(crate) struct Message {
     pub text: String,
 }
 
+pub(crate) struct HistoryTurn {
+    pub messages: Vec<Message>,
+    pub status: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
 pub(crate) enum Event {
     Connected,
     Threads(Vec<ThreadSummary>),
     Models(Result<Vec<Model>, String>),
     WorkspaceSettings(ModelSettings),
-    Messages {
+    History {
         thread_id: String,
-        messages: Vec<Message>,
+        turns: Vec<HistoryTurn>,
         older_cursor: Option<String>,
         prepend: bool,
     },

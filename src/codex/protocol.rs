@@ -8,7 +8,7 @@ use std::io::Write;
 use async_channel::Sender as EventSender;
 use serde_json::{Value, json};
 
-use super::{Event, Message, Model, ModelSettings, Role, ThreadSummary};
+use super::{Event, HistoryTurn, Message, Model, ModelSettings, Role, ThreadSummary};
 
 pub(super) enum Pending {
     Initialize,
@@ -244,26 +244,19 @@ pub(super) fn handle_wire(
                 .get("data")
                 .and_then(Value::as_array)
                 .ok_or("Invalid turn list")?;
-            let messages = data
+            let turns = data
                 .iter()
                 .rev()
-                .flat_map(|turn| {
-                    let messages = turn
+                .map(|turn| HistoryTurn {
+                    messages: turn
                         .get("items")
                         .and_then(Value::as_array)
                         .into_iter()
                         .flatten()
-                        .filter_map(parse_message);
-                    let status = field(turn, "status");
-                    if matches!(status, Some("completed" | "interrupted" | "failed")) {
-                        summarize_work(
-                            messages,
-                            turn["durationMs"].as_u64(),
-                            status == Some("interrupted"),
-                        )
-                    } else {
-                        messages.collect()
-                    }
+                        .filter_map(parse_message)
+                        .collect(),
+                    status: field(turn, "status").map(str::to_owned),
+                    duration_ms: turn["durationMs"].as_u64(),
                 })
                 .collect::<Vec<_>>();
             let older_cursor = result
@@ -272,9 +265,9 @@ pub(super) fn handle_wire(
                 .map(str::to_owned);
             emit(
                 events,
-                Event::Messages {
+                Event::History {
                     thread_id,
-                    messages,
+                    turns,
                     older_cursor,
                     prepend,
                 },
@@ -496,9 +489,9 @@ fn request_failed(
         Pending::Load { thread_id, prepend }
             if !timed_out && message.contains("not materialized yet") =>
         {
-            Event::Messages {
+            Event::History {
                 thread_id,
-                messages: Vec::new(),
+                turns: Vec::new(),
                 older_cursor: None,
                 prepend,
             }
@@ -581,37 +574,6 @@ fn parse_message(item: &Value) -> Option<Message> {
         }),
         _ => None,
     }
-}
-
-pub(crate) fn summarize_work(
-    messages: impl IntoIterator<Item = Message>,
-    duration_ms: Option<u64>,
-    interrupted: bool,
-) -> Vec<Message> {
-    let mut result: Vec<Message> = Vec::new();
-    for message in messages {
-        if message.role != Role::Progress {
-            result.push(message);
-        } else if let Some(last) = result
-            .last_mut()
-            .filter(|m| matches!(m.role, Role::Work { .. }))
-        {
-            last.text.push_str("\n\n");
-            last.text.push_str(&message.text);
-        } else {
-            result.push(Message {
-                role: Role::Work { duration_ms },
-                text: message.text,
-            });
-        }
-    }
-    if interrupted {
-        result.push(Message {
-            role: Role::Interrupted,
-            text: "Turn interrupted".into(),
-        });
-    }
-    result
 }
 
 fn agent_role(item: &Value) -> Role {
@@ -934,7 +896,7 @@ mod tests {
     }
 
     #[test]
-    fn history_groups_work_without_reordering_answers_and_marks_interruption() {
+    fn history_exposes_turn_status_duration_and_message_phase() {
         let (mut output, mut pending, events, received) = setup();
         pending.insert(
             1,
@@ -957,24 +919,24 @@ mod tests {
             &events,
         )
         .unwrap();
-        let Event::Messages { messages, .. } = received.try_recv().unwrap() else {
+        let Event::History { turns, .. } = received.try_recv().unwrap() else {
             panic!("expected chat history");
         };
+        let [turn] = turns.as_slice() else {
+            panic!("expected one turn");
+        };
+        assert_eq!(turn.status.as_deref(), Some("interrupted"));
+        assert_eq!(turn.duration_ms, Some(4_200));
         assert_eq!(
-            messages
+            turn.messages
                 .iter()
                 .map(|message| (message.role, message.text.as_str()))
                 .collect::<Vec<_>>(),
             [
                 (Role::User, "Question"),
-                (
-                    Role::Work {
-                        duration_ms: Some(4200)
-                    },
-                    "First update\n\nSecond update"
-                ),
+                (Role::Progress, "First update"),
+                (Role::Progress, "Second update"),
                 (Role::Agent, "Partial answer"),
-                (Role::Interrupted, "Turn interrupted"),
             ]
         );
     }
@@ -1020,8 +982,12 @@ mod tests {
         ]}});
         handle_wire(response, &mut output, &mut pending, &events).unwrap();
         match received.recv_blocking().unwrap() {
-            Event::Messages { messages, .. } => assert_eq!(
-                messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            Event::History { turns, .. } => assert_eq!(
+                turns
+                    .iter()
+                    .flat_map(|turn| &turn.messages)
+                    .map(|m| m.text.as_str())
+                    .collect::<Vec<_>>(),
                 vec!["old", "reply", "new"]
             ),
             _ => panic!("expected messages"),
@@ -1049,8 +1015,8 @@ mod tests {
             &events,
         )
         .unwrap();
-        let Event::Messages {
-            messages,
+        let Event::History {
+            turns,
             older_cursor,
             prepend,
             ..
@@ -1059,8 +1025,9 @@ mod tests {
             panic!("expected latest page");
         };
         assert_eq!(
-            messages
+            turns
                 .iter()
+                .flat_map(|turn| &turn.messages)
                 .map(|message| message.text.as_str())
                 .collect::<Vec<_>>(),
             ["new question one", "new question two", "new answer"]
@@ -1089,8 +1056,8 @@ mod tests {
             &events,
         )
         .unwrap();
-        let Event::Messages {
-            messages,
+        let Event::History {
+            turns,
             older_cursor,
             prepend,
             ..
@@ -1099,8 +1066,9 @@ mod tests {
             panic!("expected older page");
         };
         assert_eq!(
-            messages
+            turns
                 .iter()
+                .flat_map(|turn| &turn.messages)
                 .map(|message| message.text.as_str())
                 .collect::<Vec<_>>(),
             ["old question", "old answer"]
