@@ -3245,7 +3245,9 @@ dependencies = [
  "gpui_platform",
  "mermaid-rs-renderer",
  "pulldown-cmark",
+ "raw-window-handle",
  "serde_json",
+ "windows 0.62.2",
 ]
 
 [[package]]

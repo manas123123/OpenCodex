@@ -1,4 +1,6 @@
 mod codex;
+#[cfg(windows)]
+mod tray;
 mod ui;
 
 use gpui::{App, AppContext, Bounds, TaskExt, WindowBounds, WindowOptions, px, size};
@@ -46,6 +48,14 @@ fn main() {
         } else {
             cx.open_window(options, |window, cx| {
                 window.set_window_title("OpenCodex");
+                #[cfg(windows)]
+                if let Err(error) = tray::install(window) {
+                    eprintln!("Could not register OpenCodex in the notification area: {error}");
+                }
+                window.on_window_should_close(cx, |_, cx| {
+                    cx.defer(|cx| cx.quit());
+                    true
+                });
                 cx.new(ui::app::AppPreview::new)
             })
             .detach_and_log_err(cx);

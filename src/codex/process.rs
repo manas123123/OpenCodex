@@ -1,5 +1,8 @@
 //! Child lifecycle, bounded queues, and stdio I/O.
 
+#[cfg(windows)]
+mod job;
+
 use std::{
     io::{BufRead, BufReader, Read},
     process::{Command as ProcessCommand, Stdio},
@@ -109,7 +112,16 @@ fn run(
     workspace: String,
 ) {
     let binary = std::env::var_os("OPENCODEX_CODEX_BIN").unwrap_or_else(|| "codex".into());
-    let version = match ProcessCommand::new(&binary).arg("--version").output() {
+    let mut version_command = ProcessCommand::new(&binary);
+    let mut server_command = ProcessCommand::new(&binary);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+        version_command.creation_flags(CREATE_NO_WINDOW.0);
+        server_command.creation_flags(CREATE_NO_WINDOW.0);
+    }
+    let version = match version_command.arg("--version").output() {
         Ok(output) if output.status.success() => {
             String::from_utf8_lossy(&output.stdout).trim().to_owned()
         }
@@ -138,7 +150,7 @@ fn run(
         );
         return;
     }
-    let mut child = match ProcessCommand::new(&binary)
+    let mut child = match server_command
         .args(["app-server", "--stdio"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -150,6 +162,19 @@ fn run(
             emit(
                 &events,
                 Event::Disconnected(format!("Could not start App Server: {error}")),
+            );
+            return;
+        }
+    };
+    #[cfg(windows)]
+    let _job = match job::contain(&child) {
+        Ok(job) => job,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            emit(
+                &events,
+                Event::Disconnected(format!("Could not manage the App Server process: {error}")),
             );
             return;
         }

@@ -15,3 +15,13 @@ gpui_platform = { version = "=0.3.0", default-features = false }
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 serde_json = "1.0"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows = { version = "=0.62.2", features = [
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
