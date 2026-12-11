@@ -4,6 +4,7 @@ mod composer;
 mod conversation;
 mod diagram;
 mod markdown;
+mod navigation;
 mod selection;
 mod sidebar;
 mod turn;
@@ -39,6 +40,7 @@ pub(crate) struct AppPreview {
     dark: bool,
     zoom_percent: u16,
     transcript: gpui::ListState,
+    navigation: navigation::Navigation,
     formatted: markdown::Cache,
     diagram: Option<Entity<diagram::Viewer>>,
     selection: selection::Selection,
@@ -78,6 +80,7 @@ impl AppPreview {
             dark: true,
             zoom_percent: 100,
             transcript: Self::transcript_state(cx),
+            navigation: Default::default(),
             formatted: Default::default(),
             diagram: None,
             selection: selection::Selection::default(),
@@ -140,6 +143,7 @@ impl AppPreview {
                     self.transcript.reset(self.messages.len());
                     self.transcript.set_follow_mode(gpui::FollowMode::Tail);
                 }
+                self.rebuild_prompt_index();
                 self.older_cursor = older_cursor;
                 self.status = "Connected Â· read-only turns".into();
             }
@@ -288,6 +292,9 @@ impl AppPreview {
 
     fn push_message(&mut self, message: DisplayMessage) {
         let index = self.messages.len();
+        if message.role == Role::User {
+            self.record_prompt(index);
+        }
         self.messages.push(message);
         self.transcript.splice(index..index, 1);
     }
@@ -309,6 +316,7 @@ impl AppPreview {
             role: Role::User,
             text,
         }));
+        self.navigation.cancel_jump();
         self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         self.draft.update(cx, |input, cx| input.clear(window, cx));
         self.turn.begin();

@@ -113,6 +113,7 @@ impl AppPreview {
         self.selected_thread = target;
         self.messages.clear();
         self.formatted.clear();
+        self.reset_navigation();
         self.transcript.reset(0);
         self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         self.selection.clear();

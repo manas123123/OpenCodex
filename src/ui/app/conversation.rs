@@ -28,6 +28,7 @@ impl AppPreview {
             // GPUI holds a mutable list borrow while invoking the handler.
             cx.defer(move |cx| {
                 let _ = view.update(cx, |this, cx| {
+                    this.navigation.cancel_jump();
                     let top = this.transcript.logical_scroll_top();
                     if top.item_ix == 0
                         && top.offset_in_item <= gpui::px(2.)
@@ -51,14 +52,21 @@ impl AppPreview {
             .flex_1()
             .min_h(ui_size(0.))
             .track_focus(&self.transcript_focus)
-            .on_mouse_up(MouseButton::Left, {
-                let selection = self.selection.clone();
-                move |_, _, _| selection.finish()
-            })
-            .on_mouse_up_out(MouseButton::Left, {
-                let selection = self.selection.clone();
-                move |_, _, _| selection.finish()
-            })
+            .on_mouse_move(cx.listener(|this, event, _, cx| this.drag_scrollbar(event, cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.selection.finish();
+                    this.finish_scrollbar(cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.selection.finish();
+                    this.finish_scrollbar(cx);
+                }),
+            )
             .when(self.messages.is_empty(), |panel| {
                 panel.child(
                     div()
@@ -137,17 +145,21 @@ impl AppPreview {
                                     .size(ui_size(34.))
                                     .px_0()
                                     .rounded_full()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.transcript.set_follow_mode(FollowMode::Tail);
-                                        cx.notify();
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.jump_to_latest(window, cx);
                                     })),
                             ),
                     )
                 },
             )
+            .when(!self.messages.is_empty(), |panel| {
+                panel
+                    .child(self.turn_map(colors, cx))
+                    .child(self.transcript_scrollbar(colors, cx))
+            })
     }
 
-    fn load_older(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_older(&mut self, cx: &mut Context<Self>) {
         if self.loading_older {
             return;
         }
