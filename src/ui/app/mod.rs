@@ -46,6 +46,7 @@ pub(crate) struct AppPreview {
     chat_drafts: std::collections::HashMap<Option<String>, String>,
     loading_older: bool,
     busy: bool,
+    stopping: bool,
     threads: Vec<ThreadSummary>,
     selected_thread: Option<String>,
     active_turn: Option<String>,
@@ -84,6 +85,7 @@ impl AppPreview {
             chat_drafts: Default::default(),
             loading_older: false,
             busy: false,
+            stopping: false,
             threads: Vec::new(),
             selected_thread: None,
             active_turn: None,
@@ -220,6 +222,7 @@ impl AppPreview {
                 && self.active_turn.as_deref().is_none_or(|id| id == turn_id) =>
             {
                 self.busy = false;
+                self.stopping = false;
                 self.active_turn = None;
                 self.status = if status == "completed" {
                     "Connected Â· read-only turns".into()
@@ -234,9 +237,21 @@ impl AppPreview {
                 let _ = self.client.list();
             }
             Event::TurnFinished { .. } => {}
+            Event::InterruptFailed {
+                thread_id,
+                turn_id,
+                message,
+            } if self.selected_thread.as_ref() == Some(&thread_id)
+                && self.active_turn.as_ref() == Some(&turn_id) =>
+            {
+                self.stopping = false;
+                self.status = format!("Could not stop turn: {message}");
+            }
+            Event::InterruptFailed { .. } => {}
             Event::Error(error) => {
                 self.blocked = true;
                 self.busy = false;
+                self.stopping = false;
                 self.loading = false;
                 self.loading_older = false;
                 self.status = error;
@@ -245,6 +260,7 @@ impl AppPreview {
                 self.connected = false;
                 self.blocked = true;
                 self.busy = false;
+                self.stopping = false;
                 self.loading = false;
                 self.loading_older = false;
                 self.status = error;

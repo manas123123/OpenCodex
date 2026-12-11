@@ -21,6 +21,10 @@ pub(super) enum Pending {
         thread_id: String,
         text: String,
     },
+    Interrupt {
+        thread_id: String,
+        turn_id: String,
+    },
     StartTurn {
         thread_id: String,
     },
@@ -174,6 +178,19 @@ pub(super) fn handle_wire(
         .remove(&id)
         .ok_or("Unexpected App Server response ID")?;
     if let Some(error) = value.get("error") {
+        if let Pending::Interrupt { thread_id, turn_id } = kind {
+            emit(
+                events,
+                Event::InterruptFailed {
+                    thread_id,
+                    turn_id,
+                    message: display_text(
+                        field(error, "message").unwrap_or("Unknown App Server error"),
+                    ),
+                },
+            );
+            return Ok(());
+        }
         if let Pending::Load {
             ref thread_id,
             prepend,
@@ -315,6 +332,7 @@ pub(super) fn handle_wire(
         Pending::Resume { thread_id, text } => {
             start_turn(stdin, next_id, pending, thread_id, text)?
         }
+        Pending::Interrupt { .. } => {}
         Pending::StartTurn { thread_id } => {
             if field(&result["turn"], "id").is_none() {
                 return Err("Turn start missing ID".into());
