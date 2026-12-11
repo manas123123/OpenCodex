@@ -44,6 +44,8 @@ fn main() {
         if show_chat_preview {
             cx.open_window(options, |window, cx| {
                 window.set_window_title("OpenCodex · Chat design preview");
+                #[cfg(windows)]
+                ui::titlebar::install(window, cx);
                 cx.new(ui::preview::ChatPreview::new)
             })
             .detach_and_log_err(cx);
@@ -56,6 +58,8 @@ fn main() {
         } else {
             cx.open_window(options, |window, cx| {
                 window.set_window_title("OpenCodex");
+                #[cfg(windows)]
+                ui::titlebar::install(window, cx);
                 #[cfg(windows)]
                 if let Err(error) = tray::install(window) {
                     eprintln!("Could not register OpenCodex in the notification area: {error}");

@@ -4,8 +4,17 @@ use gpui::{Div, FontWeight, Window, WindowControlArea, div, prelude::*, rgb};
 
 use super::design::{Colors, ui_size};
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::install;
+
 pub(crate) fn bar(window: &Window, colors: Colors) -> Div {
     let maximized = window.is_maximized();
+    #[cfg(windows)]
+    let hovered = windows::hovered(window);
+    #[cfg(not(windows))]
+    let hovered = true;
     div()
         .h(ui_size(38.))
         .flex_shrink_0()
@@ -43,16 +52,17 @@ pub(crate) fn bar(window: &Window, colors: Colors) -> Div {
                         .child("OpenCodex"),
                 ),
         )
-        .child(control("−", WindowControlArea::Min, colors))
+        .child(control("−", WindowControlArea::Min, hovered, colors))
         .child(control(
             if maximized { "❐" } else { "□" },
             WindowControlArea::Max,
+            hovered,
             colors,
         ))
-        .child(control("×", WindowControlArea::Close, colors))
+        .child(control("×", WindowControlArea::Close, hovered, colors))
 }
 
-fn control(label: &'static str, area: WindowControlArea, colors: Colors) -> Div {
+fn control(label: &'static str, area: WindowControlArea, hovered: bool, colors: Colors) -> Div {
     div()
         .w(ui_size(42.))
         .h_full()
@@ -63,14 +73,16 @@ fn control(label: &'static str, area: WindowControlArea, colors: Colors) -> Div 
         .text_size(ui_size(16.))
         .text_color(rgb(colors.secondary_text))
         .window_control_area(area)
-        .hover(move |style| {
-            style
-                .bg(rgb(if area == WindowControlArea::Close {
-                    0xA42E3C
-                } else {
-                    colors.hover
-                }))
-                .text_color(rgb(colors.text))
+        .when(hovered, |control| {
+            control.hover(move |style| {
+                style
+                    .bg(rgb(if area == WindowControlArea::Close {
+                        0xA42E3C
+                    } else {
+                        colors.hover
+                    }))
+                    .text_color(rgb(colors.text))
+            })
         })
         .child(label)
 }
