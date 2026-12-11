@@ -1,193 +1,124 @@
-use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, Div, SharedString, Window, div, prelude::*, px, rgb};
 
 use super::AppPreview;
-use crate::{
-    codex::ThreadSummary,
-    ui::{components::button, design::Colors},
-};
+use crate::ui::{chat_sidebar, components::button, design::Colors};
 
 impl AppPreview {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
+        let can_navigate = !self.busy && !self.loading && !self.loading_older;
         let theme_label = if self.dark {
             "Light theme"
         } else {
             "Dark theme"
         };
-        div()
-            .w(px(278.0))
-            .h_full()
-            .flex()
-            .flex_col()
-            .border_r_1()
-            .border_color(rgb(colors.border))
-            .bg(rgb(colors.chrome))
+        chat_sidebar::frame(colors)
             .child(
-                div()
-                    .px_5()
-                    .pt_5()
-                    .pb_4()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("OpenCodex"),
-                    )
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(colors.selected))
-                            .text_size(px(10.))
-                            .text_color(rgb(colors.secondary_text))
-                            .child("LIVE"),
-                    ),
-            )
-            .child(
-                div().px_4().pb_5().child(
-                    button("new-chat", "New chat", colors, true)
-                        .w_full()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.busy {
-                                return;
-                            }
-                            this.selected_thread = None;
-                            this.messages.clear();
-                            this.selection.clear();
-                            this.loading = false;
-                            this.loading_older = false;
-                            this.older_cursor = None;
-                            cx.notify();
-                        })),
+                chat_sidebar::row("new-chat", "+  New chat", false, can_navigate, colors).on_click(
+                    cx.listener(|this, _, window, cx| this.select_chat(None, window, cx)),
                 ),
             )
-            .child(
-                div()
-                    .px_5()
-                    .pb_2()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(colors.secondary_text))
-                    .child("RECENT CHATS"),
-            )
+            .child(chat_sidebar::heading(colors))
             .child(
                 div()
                     .id("chat-list-scroll")
+                    .min_h(px(0.))
                     .flex_1()
                     .overflow_y_scroll()
-                    .px_3()
-                    .when(self.threads.is_empty(), |view| {
+                    .when(self.threads.is_empty() && self.connected, |view| {
                         view.child(
                             div()
-                                .p_3()
+                                .px_2()
+                                .py_2()
                                 .text_size(px(12.))
                                 .text_color(rgb(colors.secondary_text))
-                                .child(if self.connected {
-                                    "No chats found"
-                                } else {
-                                    "Waiting for Codex…"
-                                }),
+                                .child("No recent chats"),
                         )
                     })
-                    .children(
-                        self.threads
-                            .iter()
-                            .enumerate()
-                            .map(|(index, chat)| self.chat_row(index, chat, cx, colors)),
-                    ),
+                    .children(self.threads.iter().map(|chat| {
+                        let id = chat.id.clone();
+                        chat_sidebar::row(
+                            SharedString::from(format!("chat-{id}")),
+                            chat.title.clone(),
+                            self.selected_thread.as_deref() == Some(&id),
+                            can_navigate && self.connected,
+                            colors,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.select_chat(Some(id.clone()), window, cx);
+                            },
+                        ))
+                    })),
             )
             .child(
                 div()
-                    .mt_auto()
-                    .px_4()
-                    .py_4()
+                    .flex_shrink_0()
+                    .py_3()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap_2()
                     .border_t_1()
                     .border_color(rgb(colors.border))
                     .child(
                         div()
+                            .px_2()
                             .text_size(px(11.))
                             .text_color(rgb(colors.secondary_text))
                             .child(self.status.clone()),
                     )
-                    .child(
-                        button("theme-toggle", theme_label, colors, false)
-                            .w_full()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.dark = !this.dark;
-                                let colors = this.colors();
-                                this.draft
-                                    .update(cx, |input, cx| input.set_colors(colors, cx));
-                                cx.notify();
-                            })),
-                    ),
+                    .child(button("theme-toggle", theme_label, colors, false).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.dark = !this.dark;
+                            let colors = this.colors();
+                            this.draft
+                                .update(cx, |input, cx| input.set_colors(colors, cx));
+                            cx.notify();
+                        }),
+                    )),
             )
     }
 
-    fn chat_row(
-        &self,
-        index: usize,
-        chat: &ThreadSummary,
-        cx: &mut Context<Self>,
-        colors: Colors,
-    ) -> Stateful<Div> {
-        let selected = self.selected_thread.as_deref() == Some(&chat.id);
-        let id = chat.id.clone();
-        div()
-            .id(("chat", index))
-            .w_full()
-            .p_3()
-            .mb_1()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .rounded_md()
-            .bg(rgb(if selected {
-                colors.selected
-            } else {
-                colors.chrome
-            }))
-            .hover(move |style| style.bg(rgb(colors.hover)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.busy {
-                    return;
-                }
-                this.selected_thread = Some(id.clone());
-                this.messages.clear();
-                this.selection.clear();
-                this.loading = true;
-                this.loading_older = false;
-                this.older_cursor = None;
-                this.status = "Loading conversation…".into();
-                if let Err(error) = this.client.load(id.clone()) {
-                    this.loading = false;
-                    this.status = error;
-                }
+    fn select_chat(&mut self, target: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy
+            || self.loading
+            || self.loading_older
+            || (self.selected_thread == target && !self.history_failed)
+        {
+            return;
+        }
+
+        if let Some(id) = &target {
+            if !self.connected {
+                return;
+            }
+            if let Err(error) = self.client.load(id.clone()) {
+                self.status = error;
                 cx.notify();
-            }))
-            .child(
-                div()
-                    .overflow_hidden()
-                    .text_size(px(13.))
-                    .font_weight(if selected {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .child(chat.title.clone()),
-            )
-            .child(
-                div()
-                    .overflow_hidden()
-                    .text_size(px(11.))
-                    .text_color(rgb(colors.secondary_text))
-                    .child(chat.cwd.clone()),
-            )
+                return;
+            }
+        }
+
+        if self.selected_thread != target {
+            let outgoing = self.selected_thread.take();
+            let incoming_draft = self.chat_drafts.remove(&target).unwrap_or_default();
+            let outgoing_draft = self.draft.read(cx).text.clone();
+            if !outgoing_draft.is_empty() {
+                self.chat_drafts.insert(outgoing, outgoing_draft);
+            }
+            self.draft
+                .update(cx, |draft, cx| draft.set_text(incoming_draft, window, cx));
+        }
+        self.selected_thread = target;
+        self.messages.clear();
+        self.selection.clear();
+        self.older_cursor = None;
+        self.loading = self.selected_thread.is_some();
+        self.history_failed = false;
+        if self.loading {
+            self.status = "Loading conversation…".into();
+        } else if self.connected && !self.blocked {
+            self.status = "Connected · read-only turns".into();
+        }
+        cx.notify();
     }
 }

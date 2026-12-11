@@ -39,18 +39,18 @@ pub(crate) const LIGHT: Colors = Colors {
 
 pub(crate) const DARK: Colors = Colors {
     window: 0x111113,
-    chrome: 0x131315,
+    chrome: 0x16191F,
     content: 0x111113,
     chat_bubble: 0x1D1D1F,
-    raised: 0x252528,
+    raised: 0x2C2D2F,
     text: 0xE9E9E7,
     secondary_text: 0xA0A0A7,
-    border: 0x3A3A3E,
+    border: 0x393A3E,
     action: 0xE7E7E4,
     action_hover: 0xFFFFFF,
     action_text: 0x242426,
-    hover: 0x303033,
-    selected: 0x3A3A3E,
+    hover: 0x212328,
+    selected: 0x282A2F,
     focus: 0x7F97FF,
     code: 0x19191B,
 };

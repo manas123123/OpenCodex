@@ -6,7 +6,7 @@ OpenCodex is a personal, open-source, Windows-first native desktop client for th
 
 Use the real Codex desktop app as the observable product baseline for workflows, controls, interaction behavior, and responsiveness. Create a comprehensive inventory, including less obvious capabilities, and map each feature to a verified upstream capability, a client-owned responsibility, or an explicit gap. Record representative baseline scenarios and deliberate differences before implementing the corresponding OpenCodex behavior. Baseline observations do not establish that a capability is available through the supported App Server contract; verify that separately.
 
-The supplied Codex Desktop screenshot is the visual reference for the v1 redesign. Use its dark surface hierarchy, quiet chat list, centered transcript, and anchored composer as direction for a distinct OpenCodex interface. Review the native `--chat-preview` shell before integrating it into the live app. The preview reuses the native composer input and simulates the Send and Stop states locally. The earlier component gallery and design research are historical references.
+The supplied Codex Desktop screenshot is the visual reference for the v1 redesign. Use its dark surface hierarchy, quiet chat list, centered transcript, and anchored composer as direction for a distinct OpenCodex interface. The live app and the approved `--chat-preview` share the native shell, sidebar styling, and composer input. The preview simulates Send and Stop locally. Integrate live behavior one feature at a time, starting with the title-only sidebar. The earlier component gallery and design research are historical references.
 
 ## Requirements and acceptance
 

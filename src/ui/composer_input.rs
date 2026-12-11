@@ -34,8 +34,13 @@ impl ComposerInput {
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.text.clear();
-        self.selection = 0..0;
+        self.set_text(String::new(), window, cx);
+    }
+
+    pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.text = text;
+        let end = self.text.len();
+        self.selection = end..end;
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }

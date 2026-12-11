@@ -36,7 +36,7 @@ pub(super) enum Input {
 pub(crate) struct Client {
     commands: SyncSender<Input>,
     pub events: EventReceiver<Event>,
-    pub workspace: String,
+    workspace: String,
 }
 
 impl Client {

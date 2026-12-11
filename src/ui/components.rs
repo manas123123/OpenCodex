@@ -49,11 +49,3 @@ pub(crate) fn inactive_button(text: &'static str, colors: Colors) -> Div {
         .text_color(rgb(colors.secondary_text))
         .child(text)
 }
-
-pub(crate) fn card(colors: Colors) -> Div {
-    div()
-        .rounded_lg()
-        .border_1()
-        .border_color(rgb(colors.border))
-        .bg(rgb(colors.raised))
-}

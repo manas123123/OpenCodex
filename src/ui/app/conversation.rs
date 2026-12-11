@@ -1,10 +1,7 @@
 use super::{AppPreview, DisplayMessage, markdown};
 use crate::{
     codex::Role,
-    ui::{
-        components::{button, inactive_button},
-        design::Colors,
-    },
+    ui::{chat_shell, components::button, design::Colors},
 };
 use gpui::{ClipboardItem, Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
 
@@ -15,56 +12,7 @@ impl AppPreview {
             .as_ref()
             .and_then(|id| self.threads.iter().find(|t| &t.id == id));
         let title = thread.map_or("New chat", |t| t.title.as_str());
-        let project = thread.map_or_else(|| self.client.workspace.clone(), |t| t.cwd.clone());
-        div()
-            .h(px(68.))
-            .px_7()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .border_b_1()
-            .border_color(rgb(colors.border))
-            .bg(rgb(colors.content))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .text_size(px(11.))
-                            .text_color(rgb(colors.secondary_text))
-                            .child(project),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(colors.selected))
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(colors.secondary_text))
-                            .child("READ ONLY"),
-                    )
-                    .child(inactive_button("Model from Codex", colors)),
-            )
+        chat_shell::header(title.to_owned(), "Read only", colors)
     }
 
     pub(super) fn conversation(&self, cx: &mut Context<Self>, colors: Colors) -> Stateful<Div> {
@@ -98,12 +46,9 @@ impl AppPreview {
                         }),
                 )
         } else {
-            div()
-                .w_full()
-                .max_w(px(790.))
-                .mx_auto()
-                .px_6()
-                .py_7()
+            chat_shell::column()
+                .pt_8()
+                .pb_8()
                 .flex()
                 .flex_col()
                 .gap_6()
@@ -145,6 +90,7 @@ impl AppPreview {
             .min_h(px(0.))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .px_6()
             .track_focus(&self.transcript_focus)
             .child(content)
     }
@@ -227,14 +173,7 @@ impl AppPreview {
             )
         };
         match message.role {
-            Role::User => div()
-                .ml_auto()
-                .max_w(px(650.))
-                .p_4()
-                .rounded_lg()
-                .bg(rgb(colors.chat_bubble))
-                .child(render())
-                .child(copy),
+            Role::User => chat_shell::user_bubble(colors).child(render()).child(copy),
             Role::Progress => div()
                 .w_full()
                 .pl_4()

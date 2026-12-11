@@ -196,6 +196,15 @@ pub(super) fn handle_wire(
                 );
                 return Ok(());
             }
+            emit(
+                events,
+                Event::HistoryFailed {
+                    thread_id: thread_id.clone(),
+                    prepend,
+                    message: display_text(message),
+                },
+            );
+            return Ok(());
         }
         emit(
             events,
@@ -235,10 +244,14 @@ pub(super) fn handle_wire(
                 .get("data")
                 .and_then(Value::as_array)
                 .ok_or("Invalid thread list")?;
-            let threads = data
-                .iter()
-                .map(parse_thread)
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut seen = std::collections::HashSet::with_capacity(data.len());
+            let mut threads = Vec::with_capacity(data.len());
+            for entry in data {
+                let id = field(entry, "id").ok_or("Thread missing ID")?;
+                if seen.insert(id) {
+                    threads.push(parse_thread(entry)?);
+                }
+            }
             emit(events, Event::Threads(threads));
         }
         Pending::Load {
@@ -336,15 +349,12 @@ fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
 
 fn parse_thread(value: &Value) -> Result<ThreadSummary, String> {
     let id = field(value, "id").ok_or("Thread missing ID")?.to_owned();
-    let cwd = field(value, "cwd")
-        .ok_or("Thread missing directory")?
-        .to_owned();
     let title = field(value, "name")
         .filter(|s| !s.is_empty())
         .or_else(|| field(value, "preview").filter(|s| !s.is_empty()))
         .unwrap_or("Untitled chat");
     let title = display_text(title);
-    Ok(ThreadSummary { id, title, cwd })
+    Ok(ThreadSummary { id, title })
 }
 
 fn parse_message(item: &Value) -> Option<Message> {
@@ -486,6 +496,62 @@ mod tests {
         let response: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(response["result"]["decision"], "cancel");
         assert!(matches!(received.recv_blocking().unwrap(), Event::Error(_)));
+    }
+
+    #[test]
+    fn sidebar_list_keeps_first_entry_for_each_chat_id() {
+        let (mut output, mut next_id, mut pending, events, received) = setup();
+        pending.insert(1, Pending::List);
+        handle_wire(
+            json!({"id":1,"result":{"data":[
+                {"id":"a","name":"Newest title","cwd":"C:/example"},
+                {"id":"b","name":"Another chat","cwd":"C:/other"},
+                {"id":"a","name":"Older title","cwd":"C:/example"}
+            ]}}),
+            &mut output,
+            &mut next_id,
+            &mut pending,
+            &events,
+        )
+        .unwrap();
+        let Event::Threads(chats) = received.try_recv().unwrap() else {
+            panic!("expected sidebar chats");
+        };
+        assert_eq!(
+            chats
+                .iter()
+                .map(|chat| (chat.id.as_str(), chat.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("a", "Newest title"), ("b", "Another chat")]
+        );
+    }
+
+    #[test]
+    fn history_failure_identifies_the_chat_without_disconnect() {
+        let (mut output, mut next_id, mut pending, events, received) = setup();
+        pending.insert(
+            1,
+            Pending::Load {
+                thread_id: "chat-a".into(),
+                messages: Vec::new(),
+                pages_left: 1,
+                prepend: false,
+            },
+        );
+        handle_wire(
+            json!({"id":1,"error":{"code":-32602,"message":"History unavailable"}}),
+            &mut output,
+            &mut next_id,
+            &mut pending,
+            &events,
+        )
+        .unwrap();
+        assert!(
+            matches!(received.try_recv().unwrap(), Event::HistoryFailed {
+            thread_id, prepend: false, message,
+        } if thread_id == "chat-a" && message == "History unavailable")
+        );
+        assert!(received.is_empty());
     }
 
     #[test]

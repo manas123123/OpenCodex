@@ -8,6 +8,7 @@ mod sidebar;
 
 use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 
+use super::chat_shell;
 use super::composer_input::ComposerInput;
 use super::design::{Colors, DARK, LIGHT};
 use crate::codex::{Client, Event, Message, Role, ThreadSummary, append_display_delta};
@@ -41,6 +42,8 @@ pub(crate) struct AppPreview {
     connected: bool,
     blocked: bool,
     loading: bool,
+    history_failed: bool,
+    chat_drafts: std::collections::HashMap<Option<String>, String>,
     loading_older: bool,
     busy: bool,
     threads: Vec<ThreadSummary>,
@@ -77,6 +80,8 @@ impl AppPreview {
             connected: false,
             blocked: false,
             loading: false,
+            history_failed: false,
+            chat_drafts: Default::default(),
             loading_older: false,
             busy: false,
             threads: Vec::new(),
@@ -130,9 +135,25 @@ impl AppPreview {
                 self.status = "Connected Â· read-only turns".into();
             }
             Event::Messages { .. } => {}
+            Event::HistoryFailed {
+                thread_id,
+                prepend,
+                message,
+            } if self.selected_thread.as_deref() == Some(&thread_id) => {
+                if prepend {
+                    self.loading_older = false;
+                } else {
+                    self.loading = false;
+                    self.history_failed = true;
+                }
+                self.status = format!("Could not load chat history: {message}");
+            }
+            Event::HistoryFailed { .. } => {}
             Event::ThreadCreated(thread) => {
                 self.selected_thread = Some(thread.id.clone());
+                self.threads.retain(|existing| existing.id != thread.id);
                 self.threads.insert(0, thread);
+                self.threads.truncate(50);
             }
             Event::TurnStarted { thread_id, turn_id }
                 if self.busy && self.selected_thread.as_deref() == Some(&thread_id) =>
@@ -233,7 +254,7 @@ impl AppPreview {
     }
 
     fn send_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.connected || self.blocked || self.loading || self.busy {
+        if !self.connected || self.blocked || self.loading || self.history_failed || self.busy {
             return;
         }
         let text = self.draft.read(cx).text.trim().to_owned();
@@ -262,7 +283,7 @@ impl Render for AppPreview {
         div()
             .size_full()
             .flex()
-            .bg(rgb(colors.window))
+            .bg(rgb(colors.chrome))
             .text_color(rgb(colors.text))
             .font_family("Inter")
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -280,13 +301,7 @@ impl Render for AppPreview {
             }))
             .child(self.sidebar(cx, colors))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .bg(rgb(colors.content))
+                chat_shell::panel(colors)
                     .child(self.top_bar(colors))
                     .child(self.conversation(cx, colors))
                     .child(self.reading_controls(cx, colors))

@@ -36,6 +36,8 @@ On 2026-12-09, the GPUI 0.3.0 gallery built in Rust **release** mode on this Win
 
 ## First live-client checkpoint
 
+The live sidebar release measured **20.55 MiB** on disk. One snapshot about four seconds after launch measured **88.4 MiB private bytes** for the frontend and **118.5 MiB** across the frontend, App Server, and console host. This was a startup observation. A matched long-chat run is still needed to compare memory use as users switch chats.
+
 The 2026-12-11 reading-controls build measured **20.46 MiB** on disk, up from **15.53 MiB** in the preceding release build after adding the Rust Mermaid renderer. A single startup snapshot measured **74.4 MiB private bytes** for the frontend and **106.3 MiB** across the frontend, App Server, and console host. It was taken before exercising history or diagrams. Measuring diagram layout and scrolling on a matched transcript remains necessary.
 
 On 2026-12-10, the release UI executable was about **15.1 MiB**. One startup observation, roughly four seconds after launching from the project folder, reported **94.2 MiB working set** and **79.1 MiB private bytes** for the frontend process. The process tree also contained the official `codex.exe` child and a Windows console host. This was a single uncontrolled startup check, before a controlled idle period or comparable official-app run. It is not an idle benchmark or a whole-tree memory figure. The user manually confirmed a text prompt produced a Codex answer; input-to-first-update, streaming latency, CPU, and disk I/O were not timed in that check.

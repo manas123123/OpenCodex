@@ -18,7 +18,6 @@ const MAX_DISPLAY_BYTES: usize = 64 * 1024;
 pub(crate) struct ThreadSummary {
     pub id: String,
     pub title: String,
-    pub cwd: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,6 +41,11 @@ pub(crate) enum Event {
         messages: Vec<Message>,
         older_cursor: Option<String>,
         prepend: bool,
+    },
+    HistoryFailed {
+        thread_id: String,
+        prepend: bool,
+        message: String,
     },
     ThreadCreated(ThreadSummary),
     TurnStarted {
