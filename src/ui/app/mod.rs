@@ -14,7 +14,7 @@ use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 use super::chat_shell;
 use super::composer_input::ComposerInput;
 use super::design::{BASE_REM, Colors, DARK, LIGHT};
-use crate::codex::{Client, Event, Message, Role, ThreadSummary};
+use crate::codex::{Client, Event, Message, Role, ThreadSummary, TurnStatus};
 
 use conversation::DisplayMessage;
 
@@ -249,17 +249,17 @@ impl AppPreview {
                 if !self.turn.finish(&turn_id) {
                     return;
                 }
-                self.status = if status == "completed" {
+                self.status = if status == TurnStatus::Completed {
                     "Connected Â· read-only turns".into()
                 } else {
-                    format!("Turn {status}")
+                    format!("Turn {}", status.label())
                 };
-                if status == "completed"
+                if status == TurnStatus::Completed
                     && self.messages.last().is_some_and(DisplayMessage::is_user)
                 {
                     self.status = "Turn completed without a text reply".into();
                 }
-                self.summarize_finished_turn(duration_ms, status == "interrupted");
+                self.summarize_finished_turn(duration_ms, status == TurnStatus::Interrupted);
                 let _ = self.client.list();
             }
             Event::TurnFinished { .. } => {}

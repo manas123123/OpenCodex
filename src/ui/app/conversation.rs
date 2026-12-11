@@ -2,7 +2,7 @@ use crate::ui::design::ui_size;
 
 use super::{AppPreview, markdown};
 use crate::{
-    codex::{HistoryTurn, Message, Role},
+    codex::{HistoryTurn, Message, Role, TurnStatus},
     ui::{chat_shell, components::button, design::Colors},
 };
 use gpui::{
@@ -61,12 +61,11 @@ pub(super) fn history_messages(turns: Vec<HistoryTurn>) -> Vec<DisplayMessage> {
     let mut transcript = Vec::new();
     for turn in turns {
         let messages = turn.messages.into_iter().map(DisplayMessage::from);
-        let status = turn.status.as_deref();
-        if matches!(status, Some("completed" | "interrupted" | "failed")) {
+        if let Some(status) = turn.status.filter(TurnStatus::is_terminal) {
             transcript.extend(summarize_work(
                 messages,
                 turn.duration_ms,
-                status == Some("interrupted"),
+                status == TurnStatus::Interrupted,
             ));
         } else {
             transcript.extend(messages);
@@ -436,12 +435,12 @@ mod tests {
                     role: Role::Progress,
                     text: "Previous turn".into(),
                 }],
-                status: Some("completed".into()),
+                status: Some(TurnStatus::Completed),
                 duration_ms: None,
             },
             HistoryTurn {
                 messages: messages.to_vec(),
-                status: Some("interrupted".into()),
+                status: Some(TurnStatus::Interrupted),
                 duration_ms: Some(4_200),
             },
             HistoryTurn {
@@ -449,7 +448,7 @@ mod tests {
                     role: Role::Progress,
                     text: "Still running".into(),
                 }],
-                status: Some("inProgress".into()),
+                status: Some(TurnStatus::InProgress),
                 duration_ms: None,
             },
         ]);

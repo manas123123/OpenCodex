@@ -8,7 +8,7 @@ use std::io::Write;
 use async_channel::Sender as EventSender;
 use serde_json::{Value, json};
 
-use super::{Event, HistoryTurn, Message, Model, ModelSettings, Role, ThreadSummary};
+use super::{Event, HistoryTurn, Message, Model, ModelSettings, Role, ThreadSummary, TurnStatus};
 
 pub(super) enum Pending {
     Initialize,
@@ -139,7 +139,7 @@ pub(super) fn handle_wire(
                         Event::TurnFinished {
                             thread_id: thread_id.into(),
                             turn_id: turn_id.into(),
-                            status: status.into(),
+                            status: parse_turn_status(status),
                             duration_ms: params["turn"]["durationMs"].as_u64(),
                         },
                     )?;
@@ -255,7 +255,7 @@ pub(super) fn handle_wire(
                         .flatten()
                         .filter_map(parse_message)
                         .collect(),
-                    status: field(turn, "status").map(str::to_owned),
+                    status: field(turn, "status").map(parse_turn_status),
                     duration_ms: turn["durationMs"].as_u64(),
                 })
                 .collect::<Vec<_>>();
@@ -315,12 +315,14 @@ pub(super) fn handle_wire(
                         .iter()
                         .find(|turn| field(turn, "id") == Some(&turn_id))
                 });
-            let status = turn.and_then(|turn| field(turn, "status"));
+            let status = turn
+                .and_then(|turn| field(turn, "status"))
+                .map(parse_turn_status);
             let event = match status {
-                Some(status @ ("completed" | "interrupted" | "failed")) => Event::TurnFinished {
+                Some(status) if status.is_terminal() => Event::TurnFinished {
                     thread_id,
                     turn_id,
-                    status: status.into(),
+                    status,
                     duration_ms: turn.and_then(|turn| turn["durationMs"].as_u64()),
                 },
                 _ => Event::InterruptFailed {
@@ -430,7 +432,7 @@ fn turn_scope(event: &Event) -> Option<(&str, &str, usize)> {
         } => Some((
             thread_id,
             turn_id,
-            thread_id.len() + turn_id.len() + status.len(),
+            thread_id.len() + turn_id.len() + status.label().len(),
         )),
         _ => None,
     }
@@ -540,6 +542,16 @@ fn parse_model(value: &Value) -> Option<Model> {
 
 fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
     value.get(name).and_then(Value::as_str)
+}
+
+fn parse_turn_status(status: &str) -> TurnStatus {
+    match status {
+        "completed" => TurnStatus::Completed,
+        "interrupted" => TurnStatus::Interrupted,
+        "failed" => TurnStatus::Failed,
+        "inProgress" => TurnStatus::InProgress,
+        other => TurnStatus::Other(other.to_owned()),
+    }
 }
 
 fn parse_thread(value: &Value) -> Result<ThreadSummary, String> {
@@ -864,7 +876,8 @@ mod tests {
         for (id, turns, finished) in [
             (1, json!([{"id":"different","status":"completed"}]), false),
             (2, json!([{"id":"target","status":"inProgress"}]), false),
-            (3, json!([{"id":"target","status":"interrupted"}]), true),
+            (3, json!([{"id":"target","status":"unknown"}]), false),
+            (4, json!([{"id":"target","status":"interrupted"}]), true),
         ] {
             pending.insert(
                 id,
@@ -884,7 +897,7 @@ mod tests {
             if finished {
                 assert!(
                     matches!(event, Event::TurnFinished { thread_id, turn_id, status, .. }
-                    if thread_id == "chat" && turn_id == "target" && status == "interrupted")
+                    if thread_id == "chat" && turn_id == "target" && status == TurnStatus::Interrupted)
                 );
             } else {
                 assert!(
@@ -893,6 +906,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn live_completion_preserves_an_unrecognized_status() {
+        let (mut output, mut pending, events, received) = setup();
+        handle_wire(
+            json!({"method":"turn/completed","params":{
+                "threadId":"chat","turn":{"id":"turn","status":"futureStatus"}
+            }}),
+            &mut output,
+            &mut pending,
+            &events,
+        )
+        .unwrap();
+        assert!(matches!(received.try_recv().unwrap(),
+            Event::TurnFinished { status: TurnStatus::Other(status), .. } if status == "futureStatus"));
     }
 
     #[test]
@@ -925,7 +954,7 @@ mod tests {
         let [turn] = turns.as_slice() else {
             panic!("expected one turn");
         };
-        assert_eq!(turn.status.as_deref(), Some("interrupted"));
+        assert_eq!(turn.status, Some(TurnStatus::Interrupted));
         assert_eq!(turn.duration_ms, Some(4_200));
         assert_eq!(
             turn.messages

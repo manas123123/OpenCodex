@@ -47,8 +47,33 @@ pub(crate) struct Message {
 
 pub(crate) struct HistoryTurn {
     pub messages: Vec<Message>,
-    pub status: Option<String>,
+    pub status: Option<TurnStatus>,
     pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum TurnStatus {
+    Completed,
+    Interrupted,
+    Failed,
+    InProgress,
+    Other(String),
+}
+
+impl TurnStatus {
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::Completed | Self::Interrupted | Self::Failed)
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Completed => "completed",
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+            Self::InProgress => "inProgress",
+            Self::Other(status) => status,
+        }
+    }
 }
 
 pub(crate) enum Event {
@@ -90,7 +115,7 @@ pub(crate) enum Event {
     TurnFinished {
         thread_id: String,
         turn_id: String,
-        status: String,
+        status: TurnStatus,
         duration_ms: Option<u64>,
     },
     InterruptAccepted {
