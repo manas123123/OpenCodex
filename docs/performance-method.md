@@ -16,6 +16,8 @@ Use Windows process counters and timestamps recorded by a small benchmark harnes
 
 ## Scenario set
 
+For a repeatable sidebar/transcript run, select the same chat with at least 20 turns in both OpenCodex builds and in Codex Desktop. Sample 10 seconds with the latest messages visible, then sample 30 seconds while loading the first older batch, jumping back to the latest message, and switching to a short chat. Repeat three times. Record time to visible history, whether the scroll anchor moves, and whether memory returns toward the short-chat baseline. Use the main window's PID with `scripts/measure-process-tree.ps1 -RootProcessId <pid> -Seconds 30 -Scenario 'load older and switch'`. It emits a JSON counter sample for the frontend and descendants. Treat I/O as Windows process transfer counts, which can include pipes and devices. If processes enter or leave the tree during the interval, the deltas only cover the processes sampled at both endpoints.
+
 1. **Cold and warm launch:** first usable window and first navigable chat list.
 2. **Idle:** no active turn, stable window for a fixed period; measure CPU, RAM, wakeups if available, and writes.
 3. **Navigation:** switch among short and long chats, search, open a project, and return.
@@ -35,6 +37,10 @@ On 2026-12-09 the installed Microsoft Store package reported version `26.1201.50
 On 2026-12-09, the GPUI 0.3.0 gallery built in Rust **release** mode on this Windows machine (Intel Core i5-11260H, 6 cores/12 logical processors, 15.7 GiB RAM). Its executable was **15,332,352 bytes (14.62 MiB)**, including the two bundled OFL font files. A single foreground, no-interaction sample after launch measured the **frontend process only** for 12.11 seconds: working set **99.4 MiB**, private bytes **84.3 MiB**, CPU delta below the process counter's displayed resolution (**0% of one logical core**), and zero reported read/write transfer deltas. This is a first diagnostic checkpoint, not a stable idle distribution or an official-app comparison. It excludes App Server, startup latency, UI interactions, and shared Codex data; future checkpoints will use repeated controlled samples and full process-tree accounting.
 
 ## First live-client checkpoint
+
+The v1 review binary measured **20.79 MiB** on disk. A **10.12 s** open-window sample shortly after launch measured **78.34 MiB private bytes / 107.23 MiB working set** for the frontend and **109.15 MiB private bytes / 187.63 MiB working set** for the process tree. CPU was **0.36% of machine capacity** for both scopes. The frontend reported zero read and write transfer bytes during that interval. The full tree reported **102,400 read bytes and 172,640 written bytes**. This is a startup checkpoint with a fresh window. The matched long-chat, streaming, and hidden-tray measurements still require a manual run.
+
+A separate read-only check against Codex CLI 0.172.0 measured a 49-chat deduplicated list in about **244 ms** and consecutive recent/older pages in about **25 ms** and **52 ms**. Both pages contained 10 turns and had disjoint turn IDs. These numbers measure local App Server round trips and exclude UI layout and painting. Windows also confirmed the review build had registered its notification icon.
 
 The live sidebar release measured **20.55 MiB** on disk. One snapshot about four seconds after launch measured **88.4 MiB private bytes** for the frontend and **118.5 MiB** across the frontend, App Server, and console host. This was a startup observation. A matched long-chat run is still needed to compare memory use as users switch chats.
 
