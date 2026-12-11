@@ -145,36 +145,46 @@ impl ChatPreview {
 }
 
 impl Render for ChatPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
+            .flex_col()
             .font_family("Inter")
             .text_color(rgb(DARK.text))
             .bg(rgb(DARK.chrome))
-            .child(self.sidebar(cx))
+            .when(cfg!(windows), |view| {
+                view.child(super::titlebar::bar(window, DARK))
+            })
             .child(
-                chat_shell::panel(DARK)
-                    .child(chat_shell::header(
-                        if self.sample_selected {
-                            SAMPLE_TITLE
-                        } else {
-                            "New chat"
-                        },
-                        "Design preview",
-                        DARK,
-                    ))
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(gpui::px(0.))
+                    .child(self.sidebar(cx))
                     .child(
-                        div()
-                            .id("preview-transcript")
-                            .flex_1()
-                            .min_h(ui_size(0.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .px_6()
-                            .child(self.transcript()),
-                    )
-                    .child(self.composer(cx)),
+                        chat_shell::panel(DARK)
+                            .child(chat_shell::header(
+                                if self.sample_selected {
+                                    SAMPLE_TITLE
+                                } else {
+                                    "New chat"
+                                },
+                                "Design preview",
+                                DARK,
+                            ))
+                            .child(
+                                div()
+                                    .id("preview-transcript")
+                                    .flex_1()
+                                    .min_h(ui_size(0.))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .px_6()
+                                    .child(self.transcript()),
+                            )
+                            .child(self.composer(cx)),
+                    ),
             )
     }
 }

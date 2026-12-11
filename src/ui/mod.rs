@@ -6,3 +6,4 @@ mod composer_input;
 pub(crate) mod design;
 pub(crate) mod gallery;
 pub(crate) mod preview;
+pub(crate) mod titlebar;

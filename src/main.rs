@@ -5,7 +5,9 @@ mod codex;
 mod tray;
 mod ui;
 
-use gpui::{App, AppContext, Bounds, TaskExt, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+};
 use gpui_platform::application;
 use std::borrow::Cow;
 
@@ -33,6 +35,10 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1240.0), px(860.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                appears_transparent: cfg!(windows) && !show_gallery,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         if show_chat_preview {

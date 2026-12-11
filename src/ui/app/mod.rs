@@ -342,6 +342,7 @@ impl Render for AppPreview {
             .size_full()
             .relative()
             .flex()
+            .flex_col()
             .bg(rgb(colors.chrome))
             .text_color(rgb(colors.text))
             .font_family("Inter")
@@ -377,12 +378,21 @@ impl Render for AppPreview {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(self.sidebar(cx, colors))
+            .when(cfg!(windows), |view| {
+                view.child(super::titlebar::bar(window, colors))
+            })
             .child(
-                chat_shell::panel(colors)
-                    .child(self.top_bar(colors))
-                    .child(self.conversation(cx, colors))
-                    .child(self.composer(cx, colors)),
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(gpui::px(0.))
+                    .child(self.sidebar(cx, colors))
+                    .child(
+                        chat_shell::panel(colors)
+                            .child(self.top_bar(colors))
+                            .child(self.conversation(cx, colors))
+                            .child(self.composer(cx, colors)),
+                    ),
             )
             .children(self.diagram.iter().cloned())
     }
