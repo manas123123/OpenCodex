@@ -1,6 +1,8 @@
 //! Shared visual controls used by the gallery and the first application shell.
 
-use gpui::{Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use crate::ui::design::ui_size;
+
+use gpui::{Div, ElementId, Stateful, div, prelude::*, rgb};
 
 use super::design::Colors;
 
@@ -17,7 +19,7 @@ pub(crate) fn button(
     };
     div()
         .id(id)
-        .h(px(32.0))
+        .h(ui_size(32.0))
         .px_3()
         .flex()
         .items_center()
@@ -26,7 +28,7 @@ pub(crate) fn button(
         .border_1()
         .border_color(rgb(if primary { background } else { colors.border }))
         .bg(rgb(background))
-        .text_size(px(13.0))
+        .text_size(ui_size(13.0))
         .text_color(rgb(foreground))
         .cursor_pointer()
         .hover(move |style| style.bg(rgb(hover)))
@@ -36,7 +38,7 @@ pub(crate) fn button(
 
 pub(crate) fn inactive_button(text: &'static str, colors: Colors) -> Div {
     div()
-        .h(px(32.0))
+        .h(ui_size(32.0))
         .px_3()
         .flex()
         .items_center()
@@ -45,7 +47,7 @@ pub(crate) fn inactive_button(text: &'static str, colors: Colors) -> Div {
         .border_1()
         .border_color(rgb(colors.border))
         .bg(rgb(colors.chrome))
-        .text_size(px(13.0))
+        .text_size(ui_size(13.0))
         .text_color(rgb(colors.secondary_text))
         .child(text)
 }

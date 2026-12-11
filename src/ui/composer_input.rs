@@ -1,12 +1,14 @@
 //! Small single-line GPUI text field for the first text-only pipeline.
 
+use crate::ui::design::ui_size;
+
 use std::ops::Range;
 
 use gpui::{
     App, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyDownEvent, LayoutId,
     MouseButton, PaintQuad, Pixels, ShapedLine, Style, TextRun, UTF16Selection, Window, div, fill,
-    point, prelude::*, px, relative, rgb, size,
+    point, prelude::*, relative, rgb, size,
 };
 
 use crate::ui::design::Colors;
@@ -269,14 +271,14 @@ impl Element for TextElement {
         );
         let cursor = if input.focus.is_focused(window) {
             let x = if input.text.is_empty() {
-                px(0.)
+                gpui::px(0.)
             } else {
                 line.x_for_index(input.selection.end)
             };
             Some(fill(
                 Bounds::new(
                     point(bounds.left() + x, bounds.top()),
-                    size(px(1.), bounds.bottom() - bounds.top()),
+                    size(gpui::px(1.), bounds.bottom() - bounds.top()),
                 ),
                 rgb(input.colors.text),
             ))
@@ -319,7 +321,7 @@ impl gpui::Render for ComposerInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w_full()
-            .h(px(30.))
+            .h(ui_size(30.))
             .flex()
             .items_center()
             .track_focus(&self.focus)
@@ -329,7 +331,7 @@ impl gpui::Render for ComposerInput {
                 cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
             )
             .on_key_down(cx.listener(Self::on_key))
-            .text_size(px(13.))
+            .text_size(ui_size(13.))
             .child(TextElement { input: cx.entity() })
     }
 }

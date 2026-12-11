@@ -1,8 +1,10 @@
 //! Bounded message Markdown presentation. Parsing is cached per message in UI state.
 
+use crate::ui::design::ui_size;
+
 use gpui::{
     Div, FontStyle, FontWeight, HighlightStyle, Image, ImageFormat, StyledText, div, img,
-    prelude::*, px, rgb,
+    prelude::*, rgb,
 };
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::sync::Arc;
@@ -358,11 +360,11 @@ pub(super) fn selected_text(
 pub(super) fn render(
     blocks: &[Block],
     colors: Colors,
-    font_size: f32,
     message: usize,
     selection: &super::selection::Selection,
     focus: &gpui::FocusHandle,
 ) -> Div {
+    let font_size = 14.;
     let mut part = 0;
     let mut selectable = |spans: &[Span]| {
         let key = (message, part);
@@ -382,15 +384,15 @@ pub(super) fn render(
                 BlockKind::Paragraph => div()
                     .w_full()
                     .min_w_0()
-                    .text_size(px(font_size))
-                    .line_height(px(font_size * 1.57))
+                    .text_size(ui_size(font_size))
+                    .line_height(ui_size(font_size * 1.57))
                     .child(selectable(&block.spans))
                     .into_any_element(),
                 BlockKind::Heading(level) => div()
                     .w_full()
                     .min_w_0()
                     .pt_2()
-                    .text_size(px(font_size + if *level <= 2 { 4. } else { 1. }))
+                    .text_size(ui_size(font_size + if *level <= 2 { 4. } else { 1. }))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(selectable(&block.spans))
                     .into_any_element(),
@@ -399,9 +401,9 @@ pub(super) fn render(
                     .min_w_0()
                     .flex()
                     .gap_2()
-                    .text_size(px(font_size))
-                    .line_height(px(font_size * 1.57))
-                    .child(div().w(px(20.)).flex_shrink_0().child(marker.clone()))
+                    .text_size(ui_size(font_size))
+                    .line_height(ui_size(font_size * 1.57))
+                    .child(div().w(ui_size(20.)).flex_shrink_0().child(marker.clone()))
                     .child(div().flex_1().min_w_0().child(selectable(&block.spans)))
                     .into_any_element(),
                 BlockKind::Quote => div()
@@ -410,7 +412,7 @@ pub(super) fn render(
                     .pl_4()
                     .border_l_1()
                     .border_color(rgb(colors.border))
-                    .text_size(px(font_size))
+                    .text_size(ui_size(font_size))
                     .text_color(rgb(colors.secondary_text))
                     .child(selectable(&block.spans))
                     .into_any_element(),
@@ -422,35 +424,37 @@ pub(super) fn render(
                         .rounded_lg()
                         .border_1()
                         .border_color(rgb(colors.border))
-                        .child(div().min_w(px((columns.min(12) * 100) as f32)).children(
-                            rows.iter().map(|row| {
-                                div()
-                                    .w_full()
-                                    .flex()
-                                    .border_b_1()
-                                    .border_color(rgb(colors.border))
-                                    .when(row.header, |view| view.bg(rgb(colors.raised)))
-                                    .children(row.cells.iter().map(|cell| {
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(100.))
-                                            .px_3()
-                                            .py_2()
-                                            .border_r_1()
-                                            .border_color(rgb(colors.border))
-                                            .text_size(px(font_size - 2.))
-                                            .when(row.header, |view| {
-                                                view.font_weight(FontWeight::SEMIBOLD)
-                                            })
-                                            .child(selectable(cell))
-                                    }))
-                            }),
-                        ))
+                        .child(
+                            div()
+                                .min_w(ui_size((columns.min(12) * 100) as f32))
+                                .children(rows.iter().map(|row| {
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .border_b_1()
+                                        .border_color(rgb(colors.border))
+                                        .when(row.header, |view| view.bg(rgb(colors.raised)))
+                                        .children(row.cells.iter().map(|cell| {
+                                            div()
+                                                .flex_1()
+                                                .min_w(ui_size(100.))
+                                                .px_3()
+                                                .py_2()
+                                                .border_r_1()
+                                                .border_color(rgb(colors.border))
+                                                .text_size(ui_size(font_size - 2.))
+                                                .when(row.header, |view| {
+                                                    view.font_weight(FontWeight::SEMIBOLD)
+                                                })
+                                                .child(selectable(cell))
+                                        }))
+                                })),
+                        )
                         .into_any_element()
                 }
                 BlockKind::Diagram(image) => img(image.clone())
                     .w_full()
-                    .max_h(px(600.))
+                    .max_h(ui_size(600.))
                     .into_any_element(),
                 BlockKind::Code(language) => div()
                     .w_full()
@@ -466,7 +470,7 @@ pub(super) fn render(
                                 .py_2()
                                 .border_b_1()
                                 .border_color(rgb(colors.border))
-                                .text_size(px(10.))
+                                .text_size(ui_size(10.))
                                 .text_color(rgb(colors.secondary_text))
                                 .child(language.clone()),
                         )
@@ -475,14 +479,14 @@ pub(super) fn render(
                         div()
                             .p_4()
                             .font_family("Ioskeley Mono")
-                            .text_size(px(font_size - 2.))
-                            .line_height(px(font_size + 4.))
+                            .text_size(ui_size(font_size - 2.))
+                            .line_height(ui_size(font_size + 4.))
                             .child(selectable(&block.spans)),
                     )
                     .into_any_element(),
                 BlockKind::Rule => div()
                     .w_full()
-                    .h(px(1.))
+                    .h(ui_size(1.))
                     .bg(rgb(colors.border))
                     .into_any_element(),
             }

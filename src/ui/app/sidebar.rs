@@ -1,4 +1,6 @@
-use gpui::{Context, Div, SharedString, Window, div, prelude::*, px, rgb};
+use crate::ui::design::ui_size;
+
+use gpui::{Context, Div, SharedString, Window, div, prelude::*, rgb};
 
 use super::AppPreview;
 use crate::ui::{chat_sidebar, components::button, design::Colors};
@@ -21,7 +23,7 @@ impl AppPreview {
             .child(
                 div()
                     .id("chat-list-scroll")
-                    .min_h(px(0.))
+                    .min_h(ui_size(0.))
                     .flex_1()
                     .overflow_y_scroll()
                     .when(self.threads.is_empty() && self.connected, |view| {
@@ -29,7 +31,7 @@ impl AppPreview {
                             div()
                                 .px_2()
                                 .py_2()
-                                .text_size(px(12.))
+                                .text_size(ui_size(12.))
                                 .text_color(rgb(colors.secondary_text))
                                 .child("No recent chats"),
                         )
@@ -62,7 +64,7 @@ impl AppPreview {
                     .child(
                         div()
                             .px_2()
-                            .text_size(px(11.))
+                            .text_size(ui_size(11.))
                             .text_color(rgb(colors.secondary_text))
                             .child(self.status.clone()),
                     )

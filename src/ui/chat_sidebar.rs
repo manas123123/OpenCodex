@@ -1,12 +1,14 @@
 //! Shared layout and row styling for the live sidebar and design preview.
 
-use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb};
+use crate::ui::design::ui_size;
+
+use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, rgb};
 
 use super::design::Colors;
 
 pub(super) fn frame(colors: Colors) -> Div {
     div()
-        .w(px(256.))
+        .w(ui_size(256.))
         .flex_shrink_0()
         .h_full()
         .bg(rgb(colors.chrome))
@@ -19,7 +21,7 @@ pub(super) fn frame(colors: Colors) -> Div {
             div()
                 .px_2()
                 .pb_2()
-                .text_size(px(19.))
+                .text_size(ui_size(19.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("OpenCodex"),
         )
@@ -29,7 +31,7 @@ pub(super) fn heading(colors: Colors) -> Div {
     div()
         .px_2()
         .pt_4()
-        .text_size(px(11.))
+        .text_size(ui_size(11.))
         .text_color(rgb(colors.secondary_text))
         .child("Chats")
 }
@@ -47,8 +49,8 @@ pub(super) fn row(
         .w_full()
         .px_2()
         .py_2()
-        .rounded(px(9.))
-        .text_size(px(13.))
+        .rounded(ui_size(9.))
+        .text_size(ui_size(13.))
         .when(selected, |row| row.bg(rgb(colors.selected)))
         .when(enabled, |row| {
             row.cursor_pointer()

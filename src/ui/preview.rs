@@ -1,8 +1,8 @@
 //! Local review surface for the proposed chat layout.
 
-use gpui::{
-    Context, Div, Entity, FontWeight, KeyDownEvent, Render, Window, div, prelude::*, px, rgb,
-};
+use crate::ui::design::ui_size;
+
+use gpui::{Context, Div, Entity, FontWeight, KeyDownEvent, Render, Window, div, prelude::*, rgb};
 
 use super::{
     chat_shell, chat_sidebar, components::button, composer_input::ComposerInput, design::DARK,
@@ -88,9 +88,9 @@ impl ChatPreview {
     fn transcript(&self) -> Div {
         let empty = !self.sample_selected && self.submitted.is_none();
         chat_shell::column().pt_8().pb_8()
-            .flex().flex_col().gap_6().text_size(px(14.)).line_height(px(23.))
+            .flex().flex_col().gap_6().text_size(ui_size(14.)).line_height(ui_size(23.))
             .when(empty, |view| view.pt_12().child(
-                div().text_center().text_size(px(21.)).font_weight(FontWeight::SEMIBOLD).child("Start a chat"),
+                div().text_center().text_size(ui_size(21.)).font_weight(FontWeight::SEMIBOLD).child("Start a chat"),
             ))
             .when(self.sample_selected, |view| view
                 .child(Self::user_message("What should we verify in the first working version?"))
@@ -99,7 +99,7 @@ impl ChatPreview {
                     .child("Use the same long chat before and after the interface changes to compare scrolling and memory.")))
             .when_some(self.submitted.as_ref(), |view, text| view.child(Self::user_message(text.clone())))
             .when(!matches!(self.turn, TurnPreview::Ready), |view| view.child(
-                div().mt_1().text_size(px(12.)).text_color(rgb(DARK.secondary_text))
+                div().mt_1().text_size(ui_size(12.)).text_color(rgb(DARK.secondary_text))
                     .child(if matches!(self.turn, TurnPreview::Running) { "Working · simulated" } else { "Stopped" }),
             ))
     }
@@ -168,7 +168,7 @@ impl Render for ChatPreview {
                         div()
                             .id("preview-transcript")
                             .flex_1()
-                            .min_h(px(0.))
+                            .min_h(ui_size(0.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
                             .px_6()

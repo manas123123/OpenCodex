@@ -1,3 +1,5 @@
+use crate::ui::design::ui_size;
+
 use super::{AppPreview, DisplayMessage, markdown};
 use crate::{
     codex::Role,
@@ -5,7 +7,7 @@ use crate::{
 };
 use gpui::{
     ClipboardItem, Context, Div, FollowMode, FontWeight, ListAlignment, ListState, MouseButton,
-    div, list, prelude::*, px, rgb,
+    div, list, prelude::*, rgb,
 };
 
 impl AppPreview {
@@ -19,7 +21,7 @@ impl AppPreview {
     }
 
     pub(super) fn transcript_state(cx: &Context<Self>) -> ListState {
-        let state = ListState::new(0, ListAlignment::Bottom, px(240.));
+        let state = ListState::new(0, ListAlignment::Bottom, gpui::px(240.));
         let view = cx.weak_entity();
         state.set_scroll_handler(move |_, _, cx| {
             let view = view.clone();
@@ -45,7 +47,7 @@ impl AppPreview {
             .id("transcript")
             .relative()
             .flex_1()
-            .min_h(px(0.))
+            .min_h(ui_size(0.))
             .track_focus(&self.transcript_focus)
             .on_mouse_up(MouseButton::Left, {
                 let selection = self.selection.clone();
@@ -108,7 +110,7 @@ impl AppPreview {
                                 .py_1()
                                 .rounded_full()
                                 .bg(rgb(colors.raised))
-                                .text_size(px(11.))
+                                .text_size(ui_size(11.))
                                 .child("Loading older messages…"),
                         ),
                 )
@@ -125,7 +127,7 @@ impl AppPreview {
                             .justify_center()
                             .child(
                                 button("scroll-bottom", "↓", colors, false)
-                                    .size(px(34.))
+                                    .size(ui_size(34.))
                                     .px_0()
                                     .rounded_full()
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -135,36 +137,6 @@ impl AppPreview {
                             ),
                     )
                 },
-            )
-    }
-
-    pub(super) fn reading_controls(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
-        div()
-            .flex()
-            .justify_center()
-            .items_center()
-            .gap_3()
-            .py_2()
-            .child(
-                button("font-smaller", "A−", colors, false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.font_size = (this.font_size - 1.).max(10.);
-                        cx.notify();
-                    },
-                )),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .child(format!("{} px", self.font_size)),
-            )
-            .child(
-                button("font-larger", "A+", colors, false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.font_size = (this.font_size + 1.).min(28.);
-                        cx.notify();
-                    },
-                )),
             )
     }
 
@@ -206,7 +178,6 @@ impl AppPreview {
             markdown::render(
                 &message.blocks,
                 colors,
-                self.font_size,
                 index,
                 &self.selection,
                 &self.transcript_focus,
@@ -220,7 +191,7 @@ impl AppPreview {
                 .border_l_1()
                 .border_color(rgb(colors.border))
                 .text_color(rgb(colors.secondary_text))
-                .child(div().text_size(px(11.)).child("Activity"))
+                .child(div().text_size(ui_size(11.)).child("Activity"))
                 .child(render()),
             Role::Agent => div()
                 .w_full()
@@ -235,20 +206,20 @@ impl AppPreview {
                         .gap_2()
                         .child(
                             div()
-                                .size(px(22.))
+                                .size(ui_size(22.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .rounded_md()
                                 .bg(rgb(colors.action))
-                                .text_size(px(12.))
+                                .text_size(ui_size(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(colors.action_text))
                                 .child("C"),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(ui_size(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("Codex"),
                         ),

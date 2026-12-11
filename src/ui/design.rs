@@ -1,5 +1,12 @@
 //! Semantic visual tokens for the gallery. Values remain provisional until visual approval.
 
+pub(super) const BASE_REM: f32 = 16.;
+
+/// A design length expressed at 100% zoom.
+pub(super) const fn ui_size(at_default_zoom: f32) -> gpui::Rems {
+    gpui::rems(at_default_zoom / BASE_REM)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Colors {
     pub window: u32,

@@ -10,7 +10,7 @@ use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 
 use super::chat_shell;
 use super::composer_input::ComposerInput;
-use super::design::{Colors, DARK, LIGHT};
+use super::design::{BASE_REM, Colors, DARK, LIGHT};
 use crate::codex::{Client, Event, Message, Role, ThreadSummary, append_display_delta};
 
 struct DisplayMessage {
@@ -34,7 +34,7 @@ impl From<Message> for DisplayMessage {
 
 pub(crate) struct AppPreview {
     dark: bool,
-    font_size: f32,
+    zoom_percent: u16,
     transcript: gpui::ListState,
     selection: selection::Selection,
     transcript_focus: gpui::FocusHandle,
@@ -73,7 +73,7 @@ impl AppPreview {
         .detach();
         Self {
             dark: true,
-            font_size: 14.,
+            zoom_percent: 100,
             transcript: Self::transcript_state(cx),
             selection: selection::Selection::default(),
             transcript_focus: cx.focus_handle(),
@@ -305,8 +305,9 @@ impl AppPreview {
 }
 
 impl Render for AppPreview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.colors();
+        window.set_rem_size(gpui::px(BASE_REM * f32::from(self.zoom_percent) / 100.));
         div()
             .size_full()
             .flex()
@@ -318,8 +319,17 @@ impl Render for AppPreview {
                     return;
                 }
                 match event.keystroke.key.as_str() {
-                    "+" | "=" => this.font_size = (this.font_size + 1.).min(28.),
-                    "-" | "_" => this.font_size = (this.font_size - 1.).max(10.),
+                    "+" | "=" | "-" | "_" | "0" => {
+                        let next = match event.keystroke.key.as_str() {
+                            "+" | "=" => (this.zoom_percent + 10).min(160),
+                            "-" | "_" => (this.zoom_percent - 10).max(80),
+                            _ => 100,
+                        };
+                        if next != this.zoom_percent {
+                            this.zoom_percent = next;
+                            this.transcript.remeasure();
+                        }
+                    }
                     "c" if this.transcript_focus.is_focused(window) => {
                         this.copy_transcript_selection(cx)
                     }
@@ -333,7 +343,6 @@ impl Render for AppPreview {
                 chat_shell::panel(colors)
                     .child(self.top_bar(colors))
                     .child(self.conversation(cx, colors))
-                    .child(self.reading_controls(cx, colors))
                     .child(self.composer(cx, colors)),
             )
     }
