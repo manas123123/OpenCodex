@@ -6,7 +6,15 @@ use gpui_platform::application;
 use std::borrow::Cow;
 
 fn main() {
-    let show_gallery = std::env::args().any(|arg| arg == "--gallery");
+    let mut show_gallery = false;
+    let mut show_chat_preview = false;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--gallery" => show_gallery = true,
+            "--chat-preview" => show_chat_preview = true,
+            _ => {}
+        }
+    }
     application().run(move |cx: &mut App| {
         let fonts = vec![
             Cow::Borrowed(include_bytes!("../assets/fonts/inter/Inter.ttf").as_slice()),
@@ -23,7 +31,13 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        if show_gallery {
+        if show_chat_preview {
+            cx.open_window(options, |window, cx| {
+                window.set_window_title("OpenCodex · Chat design preview");
+                cx.new(ui::preview::ChatPreview::new)
+            })
+            .detach_and_log_err(cx);
+        } else if show_gallery {
             cx.open_window(options, |window, cx| {
                 window.set_window_title("OpenCodex component gallery");
                 cx.new(|_| ui::gallery::Gallery::default())

@@ -2,16 +2,15 @@
 
 mod composer;
 mod conversation;
-mod input;
 mod markdown;
 mod selection;
 mod sidebar;
 
 use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 
+use super::composer_input::ComposerInput;
 use super::design::{Colors, DARK, LIGHT};
 use crate::codex::{Client, Event, Message, Role, ThreadSummary, append_display_delta};
-use input::ComposerInput;
 
 struct DisplayMessage {
     role: Role,

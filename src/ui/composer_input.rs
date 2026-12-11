@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::ui::design::Colors;
 
-pub(super) struct ComposerInput {
+pub(in crate::ui) struct ComposerInput {
     focus: FocusHandle,
     pub text: String,
     selection: Range<usize>,

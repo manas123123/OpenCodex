@@ -1,6 +1,6 @@
 # OpenCodex
 
-OpenCodex is a Windows-first, native desktop frontend for the official Codex agent. It is written in Rust with GPUI. The official Codex desktop app is the reference for functionality and behavior; [Lattice](https://github.com/lattice-writer/lattice) is a visual design reference. OpenCodex does not include or replace the Codex harness.
+OpenCodex is a Windows-first, native desktop frontend for the official Codex agent. It is written in Rust with GPUI. Codex Desktop is the reference for behavior and the visual direction of the v1 redesign. OpenCodex does not include or replace the Codex harness.
 
 ## Current status
 
@@ -16,13 +16,19 @@ On Windows, install [Rust](https://rustup.rs/), the Visual Studio 2022 C++ build
 cargo run --release --bin opencodex-ui-preview
 ```
 
-To open the component gallery instead:
+To review the proposed chat layout with sample data and simulated Send and Stop controls:
+
+```powershell
+cargo run --release --bin opencodex-ui-preview -- --chat-preview
+```
+
+To open the earlier component gallery:
 
 ```powershell
 cargo run --release --bin opencodex-ui-preview -- --gallery
 ```
 
-The live UI uses your existing Codex configuration and sign-in through the official App Server. You can set `OPENCODEX_CODEX_BIN` to the executable path if `codex` is not on `PATH`. The gallery does not launch Codex. The separate `examples/app_server_smoke.rs` is a disposable-home research probe.
+The live UI uses your existing Codex configuration and sign-in through the official App Server. You can set `OPENCODEX_CODEX_BIN` to the executable path if `codex` is not on `PATH`. Both review modes run without launching Codex. The separate `examples/app_server_smoke.rs` is a disposable-home research probe.
 
 ## Architecture direction
 
@@ -51,6 +57,6 @@ We favor cohesive modules with clear ownership, minimal dependencies, and measur
 
 ## References and licensing
 
-The official [Codex repository](https://github.com/openai/codex) and desktop application are the functional and behavioral references. Lattice informs the visual system, not OpenCodex's layout or functionality; its source is not bundled here. The design research and source-license cautions are documented in [docs/design-system-proposal.md](docs/design-system-proposal.md).
+The official [Codex repository](https://github.com/openai/codex) and desktop application are the functional and behavioral references. The earlier design research and source license notes are preserved in [docs/design-system-proposal.md](docs/design-system-proposal.md).
 
 Bundled Inter and Ioskeley Mono fonts have license notices in their respective `assets/fonts/` directories. **A project-wide license has not been added yet.** Do not assume that the absence of a license grants permission to reuse this repository's source.
