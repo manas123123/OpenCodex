@@ -1,0 +1,6 @@
+interface:
+  display_name: "Verification Review"
+  short_description: "Audit test and verification adequacy"
+  default_prompt: "Review whether the current verification evidence would detect plausible defects. Do not edit or run tests."
+policy:
+  allow_implicit_invocation: false

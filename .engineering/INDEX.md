@@ -1,6 +1,6 @@
 # Project knowledge index
 
-Core knowledge is always included. Consult only relevant complete sections. `Requires` means inclusion, not reading. Full philosophy: [PHILOSOPHY.md](PHILOSOPHY.md).
+Core knowledge is always included. Consult relevant complete sections; follow linked topic files only as needed. `Requires` means inclusion, not reading. Full philosophy: [PHILOSOPHY.md](PHILOSOPHY.md).
 
 | Path | Scope | Sections / consultation triggers | Requires |
 |---|---|---|---|

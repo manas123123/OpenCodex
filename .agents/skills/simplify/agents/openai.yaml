@@ -1,0 +1,6 @@
+interface:
+  display_name: "Simplify"
+  short_description: "Simplify scoped code without changing behavior"
+  default_prompt: "Simplify the requested code while preserving contracts and safeguards; verify the result."
+policy:
+  allow_implicit_invocation: false

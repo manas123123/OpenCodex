@@ -1,0 +1,6 @@
+interface:
+  display_name: "Engineering Review"
+  short_description: "Review code against project engineering rules"
+  default_prompt: "Review the current changes against the engineering philosophy. Do not edit or run tests."
+policy:
+  allow_implicit_invocation: false

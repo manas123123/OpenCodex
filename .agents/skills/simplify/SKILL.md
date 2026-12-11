@@ -1,0 +1,14 @@
+---
+name: simplify
+description: Perform a scoped, behavior-preserving simplification of existing code when explicitly requested. Remove unnecessary mechanisms and entanglement while preserving contracts, safeguards, and meaningful modular boundaries. Not a general review or rewrite.
+---
+# Scoped simplification
+
+Follow applicable AGENTS.md and PROJECT.md constraints. Read relevant knowledge through .engineering/INDEX.md (especially design, contracts, evolution and verification; follow deeper topics only when needed). Scope the work to the requested module, feature or changes. If no scope is identifiable, ask for a target or offer a read-only review rather than editing the whole repository.
+
+1. Establish the behavior, public contracts, invariants and compatibility that must remain. Inspect relevant owners, callers and representative flows; establish an appropriate behavioral baseline before edits. Preserve unrelated work. Do not treat a defect fix or feature addition as behavior-preserving simplification.
+2. Identify evidenced complexity: duplicate policies, competing owners, bypassed encapsulation, unused code, speculative abstractions, unnecessary forwarding, entangled state or dependencies. Look for accidentally divergent conventions among comparable modules and duplicated shared policies; preserve genuinely distinct semantics. Consider direct modification, consolidation, removal or a meaningful boundary split. Prefer the smallest coherent intervention; leave sound complexity and simple leaf modules alone. Do not optimize file count or line count alone. If no material simplification is justified, leave the code unchanged and explain why.
+3. Implement only the authorized behavior-preserving changes. Preserve public contracts, error semantics, security, resource ownership and required compatibility. Do not delete apparently unused code without checking relevant consumers and dynamic entry points. Escalate unexpected breaking changes, broad migrations or unresolved behavior decisions before editing outside scope. No speculative replacement architecture or additional features.
+4. Verify independent expectations and the actual integration path with proportionate checks. Preserve meaningful tests; never weaken them merely to pass. Inspect changed boundaries, dependency direction, ownership and navigation. Correct introduced problems; if a required check cannot run, report the limitation and avoid claiming equivalence. Update durable project decisions only when necessary.
+
+Report the concrete complexity removed, resulting responsibilities, changed paths, behavior preserved, checks performed, remaining risks and intentionally untouched debt. Do not claim reduced latency, credits or complexity from line counts alone. This skill performs scoped changes; use engineering-review instead for a read-only compliance assessment, and verification-review for a read-only audit of test adequacy.

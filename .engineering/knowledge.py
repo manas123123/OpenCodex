@@ -2,6 +2,7 @@
 from pathlib import Path, PurePosixPath
 from dataclasses import dataclass
 import re
+import posixpath
 import sys
 import stat
 
@@ -115,6 +116,45 @@ def catalog(root, verify_content=True):
     return rows
 
 
+def core_details(root):
+    """Discover reachable core topic files without enlarging the routing catalog.
+
+    Root guides own their linked topics. Local Markdown links must resolve to
+    core Markdown files; external references are not fetched. Legacy snapshots
+    with only the six root guides remain valid.
+    """
+    seen = set()
+    pending = sorted(CORE, reverse=True)
+    while pending:
+        rel = pending.pop()
+        if rel in seen:
+            continue
+        text = safe_file(root, rel).read_text(encoding='utf-8')
+        seen.add(rel)
+        for link in re.findall(r'\]\(([^)\s]+)\)', text):
+            if re.match(r'https?://', link) or link.startswith('#'):
+                continue
+            if link.startswith('/') or '\\' in link or not link.endswith('.md'):
+                raise ValueError(f'Invalid local knowledge link: {rel} -> {link}')
+            dest = posixpath.normpath(posixpath.join(posixpath.dirname(rel), link))
+            parts = dest.split('/')
+            if dest not in CORE and not (len(parts) >= 3 and parts[0] == 'core'
+                                         and f'core/{parts[1]}.md' in CORE):
+                raise ValueError(f'Core link outside topic tree: {rel} -> {link}')
+            safe_file(root, dest)
+            if dest not in seen:
+                pending.append(dest)
+    actual = set()
+    for path in (root/'core').rglob('*'):
+        if is_link(path):
+            raise ValueError(f'Linked core topic entry: {path}')
+        if path.is_file():
+            actual.add(path.relative_to(root).as_posix())
+    if actual != seen:
+        raise ValueError('Unreachable or unexpected core files: ' + ', '.join(sorted(actual-seen)))
+    return sorted(seen-CORE)
+
+
 def closure(rows, selected):
     done, visiting = set(CORE), set()
     def visit(path):
@@ -134,7 +174,7 @@ def closure(rows, selected):
 
 
 def render_index(rows, paths):
-    body = ['# Project knowledge index', '', 'Core knowledge is always included. Consult only relevant complete sections. `Requires` means inclusion, not reading. Full philosophy: [PHILOSOPHY.md](PHILOSOPHY.md).', '', HEADER, DIVIDER]
+    body = ['# Project knowledge index', '', 'Core knowledge is always included. Consult relevant complete sections; follow linked topic files only as needed. `Requires` means inclusion, not reading. Full philosophy: [PHILOSOPHY.md](PHILOSOPHY.md).', '', HEADER, DIVIDER]
     for p in paths:
         r = rows[p]
         body.append(f'| {p} | {r.scope} | {r.triggers} | {"; ".join(r.requires) or "—"} |')

@@ -6,7 +6,10 @@ Scope: behavior at module and application boundaries, interface/API design, stat
 
 Start with the consumer's operation, not the provider's implementation. Identify accepted inputs, result meaning, observable effects, preconditions and guarantees. Specify defaults, units, limits, ordering or timing only where they affect consumers; distinguish absent, empty and invalid values when their meanings differ. Keep the public surface tied to actual use cases. Avoid exposing storage shapes or sequence-of-calls requirements merely because the current implementation uses them.
 
-Prefer distinct named operations over a mode parameter when modes have different guarantees or authorization rules. Use a common operation when semantics genuinely match. A small internal function may need only types and a brief contract; a shared or public interface may warrant examples or a machine-readable schema. Make the easy use correct, and the invalid use difficult. Check whether an independent consumer can perform the task and interpret outcomes without reading provider internals. Do not promise implementation details as stable behavior unless consumers need that guarantee.
+Prefer distinct named operations over a mode parameter when modes have different guarantees or authorization rules. Use a common operation when semantics genuinely match. A small internal function may need only types and a brief contract; a shared or public interface may warrant examples or a machine-readable schema. Make the easy use correct, and the invalid use difficult. Use consistent interface and error semantics for equivalent operations; differences should reflect real guarantees. Check whether an independent consumer can perform the task and interpret outcomes without reading provider internals. Do not promise implementation details as stable behavior unless consumers need that guarantee.
+
+Further detail, only if needed:
+- [Interface contracts](contracts/interfaces/contract-design.md) — new public operation or boundary
 
 ## C2 Ownership, types and invariants
 
@@ -16,6 +19,11 @@ Identify which updates must be atomic to preserve invariants. If two operations 
 
 Check legal and illegal transitions, concurrent writers where applicable, and loss of information at conversions. Security enforcement is covered by S1–S3; verify expected behavior with V1–V2.
 
+Further detail, only if needed:
+- [Domain types and invariants](contracts/data/domain-types.md) — units, identity or impossible values
+- [Data modeling and storage constraints](contracts/data/storage-modeling.md) — durable state and relational integrity
+- [Transactions and isolation](contracts/data/transactions.md) — multi-write invariants or concurrent updates
+
 ## C3 API organization and failures
 
 Organize APIs around coherent resources or capabilities; align module/file responsibilities where meaningful (D4). Choose operation semantics first, then the protocol's conventions. Distinguish structural validity from whether an operation is allowed in the current state. Define absent, invalid, forbidden, conflicting, transient and successful outcomes only as applicable; map them consistently to the chosen interface. A violated internal invariant is not automatically a recoverable user error. Preserve useful error context without exposing sensitive internals.
@@ -24,11 +32,20 @@ For a potentially large collection, define limits, filtering, ordering and pagin
 
 Test representative requests against the actual boundary, including edge cases in documented guarantees. Use current protocol-specific guidance; HTTP conventions are not universal.
 
+Further detail, only if needed:
+- [Resource and operation API design](contracts/api/resource-design.md) — resource-oriented or command interfaces
+- [Error taxonomy and recovery](contracts/api/errors.md) — failures across boundaries
+- [Idempotency and ambiguous outcomes](contracts/api/idempotency.md) — retries of side-effecting operations
+- [Pagination, filtering and ordering](contracts/api/pagination.md) — bounded collection queries
+
 ## C4 Compatibility and contract evolution
 
 Identify actual consumers, stability commitments and deployment constraints before modifying an interface. Compatibility includes source/build, wire/schema and observable behavior. A field addition can break strict consumers; a changed default, new limit or changed ordering may break behavior without changing a schema. Distinguish guarantees from incidental behavior, but investigate actual reliance before removing the latter.
 
 If consumers can be updated together, direct replacement may be simpler than supporting two versions. If they cannot, compare additive change, a versioned contract or a deliberate transition with deprecation and removal conditions (M3). Do not retain unused paths merely because compatibility is theoretically possible. Check representative old-client/new-provider combinations, error meanings and semantic expectations, not schema compilation alone. Document deliberate breaking changes, and keep tests tied to the approved contract rather than automatically accepting new outputs.
+
+Further detail, only if needed:
+- [Schema and API compatibility](contracts/api/schema-compatibility.md) — changing published interfaces
 
 ## References
 
