@@ -35,7 +35,7 @@ impl From<Message> for DisplayMessage {
 pub(crate) struct AppPreview {
     dark: bool,
     font_size: f32,
-    scroll: gpui::ScrollHandle,
+    transcript: gpui::ListState,
     selection: selection::Selection,
     transcript_focus: gpui::FocusHandle,
     client: Client,
@@ -74,7 +74,7 @@ impl AppPreview {
         Self {
             dark: true,
             font_size: 14.,
-            scroll: gpui::ScrollHandle::new(),
+            transcript: Self::transcript_state(cx),
             selection: selection::Selection::default(),
             transcript_focus: cx.focus_handle(),
             client,
@@ -126,12 +126,15 @@ impl AppPreview {
                 self.selection.clear();
                 let messages = messages.into_iter().map(DisplayMessage::from);
                 if prepend {
+                    let count = messages.len();
                     self.messages.splice(0..0, messages);
+                    self.transcript.splice(0..0, count);
                     self.loading_older = false;
                 } else {
                     self.messages = messages.collect();
                     self.loading = false;
-                    self.scroll.scroll_to_bottom();
+                    self.transcript.reset(self.messages.len());
+                    self.transcript.set_follow_mode(gpui::FollowMode::Tail);
                 }
                 self.older_cursor = older_cursor;
                 self.status = "Connected Â· read-only turns".into();
@@ -180,13 +183,15 @@ impl AppPreview {
                 {
                     append_display_delta(&mut last.text, &text);
                     last.blocks = markdown::parse(&last.text);
+                    let len = self.messages.len();
+                    self.transcript.remeasure_items(len - 1..len);
                 } else {
                     let mut message = DisplayMessage::from(Message {
                         role: Role::Progress,
                         text,
                     });
                     message.item_id = Some(item_id);
-                    self.messages.push(message);
+                    self.push_message(message);
                 }
             }
             Event::Delta { .. } => {}
@@ -201,15 +206,15 @@ impl AppPreview {
             {
                 let mut message = DisplayMessage::from(Message { role, text });
                 message.item_id = Some(item_id);
-                if let Some(last) = self
+                if let Some(index) = self
                     .messages
-                    .iter_mut()
-                    .rev()
-                    .find(|m| m.item_id == message.item_id)
+                    .iter()
+                    .rposition(|m| m.item_id == message.item_id)
                 {
-                    *last = message;
+                    self.messages[index] = message;
+                    self.transcript.remeasure_items(index..index + 1);
                 } else {
-                    self.messages.push(message);
+                    self.push_message(message);
                 }
             }
             Event::AgentMessage { .. } => {}
@@ -269,6 +274,12 @@ impl AppPreview {
         cx.notify();
     }
 
+    fn push_message(&mut self, message: DisplayMessage) {
+        let index = self.messages.len();
+        self.messages.push(message);
+        self.transcript.splice(index..index, 1);
+    }
+
     fn send_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.connected || self.blocked || self.loading || self.history_failed || self.busy {
             return;
@@ -282,7 +293,7 @@ impl AppPreview {
             cx.notify();
             return;
         }
-        self.messages.push(DisplayMessage::from(Message {
+        self.push_message(DisplayMessage::from(Message {
             role: Role::User,
             text,
         }));

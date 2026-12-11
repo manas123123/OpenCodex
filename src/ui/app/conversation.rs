@@ -3,7 +3,10 @@ use crate::{
     codex::Role,
     ui::{chat_shell, components::button, design::Colors},
 };
-use gpui::{ClipboardItem, Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
+use gpui::{
+    ClipboardItem, Context, Div, FollowMode, FontWeight, ListAlignment, ListState, div, list,
+    prelude::*, px, rgb,
+};
 
 impl AppPreview {
     pub(super) fn top_bar(&self, colors: Colors) -> Div {
@@ -15,84 +18,116 @@ impl AppPreview {
         chat_shell::header(title.to_owned(), "Read only", colors)
     }
 
-    pub(super) fn conversation(&self, cx: &mut Context<Self>, colors: Colors) -> Stateful<Div> {
-        let content = if self.messages.is_empty() && self.older_cursor.is_none() {
-            div()
-                .w_full()
-                .h_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(
+    pub(super) fn transcript_state(cx: &Context<Self>) -> ListState {
+        let state = ListState::new(0, ListAlignment::Bottom, px(240.));
+        let view = cx.weak_entity();
+        state.set_scroll_handler(move |_, _, cx| {
+            let view = view.clone();
+            // GPUI holds a mutable list borrow while invoking the handler.
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if !this.transcript.is_following_tail()
+                        && this.transcript.logical_scroll_top().item_ix == 0
+                    {
+                        this.load_older(cx);
+                    }
+                    cx.notify();
+                });
+            });
+        });
+        state.set_follow_mode(FollowMode::Tail);
+        state
+    }
+
+    pub(super) fn conversation(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
+        let view = cx.weak_entity();
+        div()
+            .id("transcript")
+            .relative()
+            .flex_1()
+            .min_h(px(0.))
+            .track_focus(&self.transcript_focus)
+            .when(self.messages.is_empty(), |panel| {
+                panel.child(
                     div()
-                        .text_size(px(22.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(rgb(colors.secondary_text))
                         .child(if self.loading {
-                            "Loading conversation"
+                            "Loading conversation…"
                         } else {
                             "Start a conversation"
                         }),
                 )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(colors.secondary_text))
-                        .child(if self.connected {
-                            "Codex is connected. Send a text message to begin."
-                        } else {
-                            "Waiting for the official Codex App Server."
-                        }),
-                )
-        } else {
-            chat_shell::column()
-                .pt_8()
-                .pb_8()
-                .flex()
-                .flex_col()
-                .gap_6()
-                .when(self.older_cursor.is_some(), |view| {
-                    view.child(
-                        div().flex().justify_center().child(
-                            button(
-                                "load-older",
-                                if self.loading_older {
-                                    "Loading older messages…"
-                                } else {
-                                    "Load older messages"
-                                },
-                                colors,
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.load_older(cx))),
-                        ),
-                    )
-                })
-                .children(
-                    self.messages
-                        .iter()
-                        .enumerate()
-                        .map(|(index, message)| self.message_view(index, message, cx, colors)),
-                )
-                .when(self.busy, |view| {
-                    view.child(
+            })
+            .when(!self.messages.is_empty(), |panel| {
+                panel.child(
+                    list(self.transcript.clone(), move |index, _, cx| {
+                        let Some(view) = view.upgrade() else {
+                            return div().into_any_element();
+                        };
+                        let this = view.read(cx);
+                        let Some(message) = this.messages.get(index) else {
+                            return div().into_any_element();
+                        };
                         div()
-                            .text_size(px(12.))
-                            .text_color(rgb(colors.secondary_text))
-                            .child("Codex is working…"),
+                            .w_full()
+                            .px_6()
+                            .py_3()
+                            .child(
+                                chat_shell::column()
+                                    .child(this.message_view(index, message, colors)),
+                            )
+                            .into_any_element()
+                    })
+                    .size_full()
+                    .py_5(),
+                )
+            })
+            .when(self.loading_older, |panel| {
+                panel.child(
+                    div()
+                        .absolute()
+                        .top_1()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(rgb(colors.raised))
+                                .text_size(px(11.))
+                                .child("Loading older messages…"),
+                        ),
+                )
+            })
+            .when(
+                !self.messages.is_empty() && !self.transcript.is_following_tail(),
+                |panel| {
+                    panel.child(
+                        div()
+                            .absolute()
+                            .bottom_2()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                button("scroll-bottom", "↓", colors, false)
+                                    .size(px(34.))
+                                    .px_0()
+                                    .rounded_full()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.transcript.set_follow_mode(FollowMode::Tail);
+                                        cx.notify();
+                                    })),
+                            ),
                     )
-                })
-        };
-        div()
-            .id("conversation-scroll")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .px_6()
-            .track_focus(&self.transcript_focus)
-            .child(content)
+                },
+            )
     }
 
     pub(super) fn reading_controls(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
@@ -123,14 +158,6 @@ impl AppPreview {
                     },
                 )),
             )
-            .child(
-                button("scroll-bottom", "↓ Latest", colors, false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.scroll.scroll_to_bottom();
-                        cx.notify();
-                    },
-                )),
-            )
     }
 
     fn load_older(&mut self, cx: &mut Context<Self>) {
@@ -149,19 +176,12 @@ impl AppPreview {
         cx.notify();
     }
 
-    fn message_view(
-        &self,
-        index: usize,
-        message: &DisplayMessage,
-        cx: &mut Context<Self>,
-        colors: Colors,
-    ) -> Div {
+    fn message_view(&self, index: usize, message: &DisplayMessage, colors: Colors) -> Div {
         let text = message.text.clone();
-        let copy = button(("copy-message", index), "Copy", colors, false).on_click(cx.listener(
-            move |_, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            },
-        ));
+        let copy =
+            button(("copy-message", index), "Copy", colors, false).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+            });
         let render = || {
             markdown::render(
                 &message.blocks,

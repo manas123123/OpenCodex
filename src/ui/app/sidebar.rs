@@ -110,6 +110,7 @@ impl AppPreview {
         }
         self.selected_thread = target;
         self.messages.clear();
+        self.transcript.reset(0);
         self.selection.clear();
         self.older_cursor = None;
         self.loading = self.selected_thread.is_some();
