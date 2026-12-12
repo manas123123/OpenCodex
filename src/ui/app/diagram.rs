@@ -2,12 +2,12 @@ use std::{collections::VecDeque, sync::Arc};
 
 use gpui::{
     App, ClipboardItem, Context, CursorStyle, Global, MouseButton, Pixels, Point, Render,
-    RenderImage, ScrollHandle, Stateful, StyledImage, WeakEntity, Window, div, img, prelude::*, px,
-    rgb, rgba,
+    RenderImage, Role, ScrollHandle, Stateful, StyledImage, WeakEntity, Window, div, img,
+    prelude::*, px, rgb, rgba,
 };
 
 use crate::ui::{
-    components::button,
+    components::{button, on_activate},
     design::{Colors, ui_size},
 };
 
@@ -103,10 +103,15 @@ pub(super) fn inline(
         .rounded_lg()
         .bg(rgb(colors.code))
         .child(
-            div()
-                .id("open-diagram")
-                .cursor_pointer()
-                .on_click(move |_, window, cx| {
+            on_activate(
+                div()
+                    .id("open-diagram")
+                    .role(Role::Button)
+                    .aria_label("Open Mermaid diagram")
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer(),
+                move |_, window, cx| {
                     let owner = view.clone();
                     let source = viewer_source.clone();
                     let _ = view.update(cx, |this, cx| {
@@ -114,24 +119,25 @@ pub(super) fn inline(
                         this.transcript_focus.focus(window, cx);
                         cx.notify();
                     });
-                })
-                .child(
-                    image(source.clone())
-                        .w_full()
-                        .max_h(ui_size(500.))
-                        .with_fallback(move || {
-                            div()
-                                .w_full()
-                                .h(ui_size(38.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .text_size(ui_size(12.))
-                                .text_color(rgb(colors.secondary_text))
-                                .child("Diagram unavailable · Open source")
-                                .into_any_element()
-                        }),
-                ),
+                },
+            )
+            .child(
+                image(source.clone())
+                    .w_full()
+                    .max_h(ui_size(500.))
+                    .with_fallback(move || {
+                        div()
+                            .w_full()
+                            .h(ui_size(38.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .text_size(ui_size(12.))
+                            .text_color(rgb(colors.secondary_text))
+                            .child("Diagram unavailable · Open source")
+                            .into_any_element()
+                    }),
+            ),
         )
         .child(copy_source(source, colors).absolute().top_1().right_1())
         .into_any_element()
@@ -146,22 +152,26 @@ fn copy_source(source: Arc<str>, colors: Colors) -> Stateful<gpui::Div> {
             .border_1()
             .border_color(rgb(colors.secondary_text))
     };
-    button("copy-diagram-source", "", colors, false)
-        .occlude()
-        .size(ui_size(30.))
-        .px_0()
-        .child(
-            div()
-                .relative()
-                .size(ui_size(14.))
-                .child(sheet().top_0().right_0())
-                .child(sheet().bottom_0().left_0().bg(rgb(colors.raised))),
-        )
-        .tooltip(move |_, cx| cx.new(|_| CopySourceHint(colors)).into())
-        .on_click(move |_, _, cx| {
+    on_activate(
+        button("copy-diagram-source", "", colors, false)
+            .aria_label("Copy Mermaid source")
+            .debug_selector(|| "copy-mermaid-source".into())
+            .occlude()
+            .size(ui_size(30.))
+            .px_0()
+            .child(
+                div()
+                    .relative()
+                    .size(ui_size(14.))
+                    .child(sheet().top_0().right_0())
+                    .child(sheet().bottom_0().left_0().bg(rgb(colors.raised))),
+            )
+            .tooltip(move |_, cx| cx.new(|_| CopySourceHint(colors)).into()),
+        move |_, _, cx| {
             cx.stop_propagation();
             cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()));
-        })
+        },
+    )
 }
 
 struct CopySourceHint(Colors);
@@ -210,38 +220,45 @@ impl Render for Viewer {
         let source = self.source.clone();
         let colors = self.colors;
         let owner = self.owner.clone();
-        div().id("diagram-overlay").occlude().absolute().inset_0().p_6()
+        div().id("diagram-overlay").role(Role::Dialog).aria_label("Mermaid diagram")
+            .occlude().absolute().inset_0().p_6()
             .flex().items_center().justify_center().bg(rgba(0x000000aa))
             .child(div().size_full().max_w(ui_size(1100.)).max_h(ui_size(820.))
             .rounded_lg().border_1().border_color(rgb(colors.border)).overflow_hidden()
             .flex().flex_col().font_family("Inter").text_color(rgb(colors.text)).bg(rgb(colors.content))
             .child(div().flex().items_center().gap_2().p_3()
-                .child(button("diagram-fit", "Fit", colors, false).on_click(cx.listener(|this, _, _, cx| {
+                .child(on_activate(button("diagram-fit", "Fit", colors, false), cx.listener(|this, _, _, cx| {
                     this.zoom = 1.;
                     this.scroll.set_offset(gpui::point(px(0.), px(0.)));
                     cx.notify();
                 })))
-                .child(button("diagram-smaller", "−", colors, false).on_click(cx.listener(|this, _, _, cx| {
+                .child(on_activate(button("diagram-smaller", "−", colors, false).aria_label("Zoom diagram out"), cx.listener(|this, _, _, cx| {
                     this.zoom = (this.zoom / 1.25).max(1.);
                     cx.notify();
                 })))
-                .child(button("diagram-larger", "+", colors, false).on_click(cx.listener(|this, _, _, cx| {
+                .child(on_activate(button("diagram-larger", "+", colors, false).aria_label("Zoom diagram in"), cx.listener(|this, _, _, cx| {
                     this.zoom = (this.zoom * 1.25).min(4.);
                     cx.notify();
                 })))
-                .child(button("diagram-source", if self.show_source { "Diagram" } else { "Source" }, colors, false)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                .child(on_activate(button("diagram-source", if self.show_source { "Diagram" } else { "Source" }, colors, false),
+                    cx.listener(|this, _, _, cx| {
                         this.show_source = !this.show_source;
                         this.scroll.set_offset(gpui::point(px(0.), px(0.)));
                         cx.notify();
                     })))
                 .child(copy_source(source.clone(), colors))
                 .child(div().flex_1())
-                .child(button("close-diagram", "Close", colors, false)
-                    .on_click(move |_, _, cx| {
+                .child(on_activate(button("close-diagram", "Close", colors, false)
+                    .aria_label("Close diagram"), move |_, _, cx| {
                         let _ = owner.update(cx, |this, cx| { this.diagram = None; cx.notify(); });
                     })))
-            .child(div().id("diagram-viewport").flex_1().min_h(px(0.)).overflow_scroll()
+            .child(div().id("diagram-viewport").role(Role::Group)
+                .aria_label(if self.show_source {
+                    "Mermaid source".to_owned()
+                } else {
+                    format!("Diagram zoom {} percent", (self.zoom * 100.).round())
+                })
+                .flex_1().min_h(px(0.)).overflow_scroll()
                 .track_scroll(&self.scroll)
                 .when(!self.show_source, |area| area.cursor(CursorStyle::OpenHand)
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
@@ -259,7 +276,43 @@ impl Render for Viewer {
                         .w((viewport.width.min(px(1100.) * scale) - px(52.) * scale).max(px(1.)) * self.zoom)
                         .h((viewport.height.min(px(820.) * scale) - px(100.) * scale).max(px(1.)) * self.zoom)
                         .with_fallback(|| div().p_4().child("This diagram could not be rendered. Open Source to inspect it.").into_any_element())))
-                .when(self.show_source, |area| area.child(div().p_4().font_family("Ioskeley Mono")
-                    .child(gpui::SharedString::from(source.as_ref()))))))
+                .when(self.show_source, |area| {
+                    let source = gpui::SharedString::from(source.as_ref());
+                    area.child(div().id("diagram-source-text").role(Role::Label)
+                        .aria_value(source.clone()).p_4().font_family("Ioskeley Mono")
+                        .child(source))
+                })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{codex::Client, ui::design::DARK};
+
+    #[gpui::test]
+    fn diagram_raster_copy_and_escape_use_the_existing_viewer(cx: &mut gpui::TestAppContext) {
+        const SOURCE: &str = "flowchart LR\n    A --> B";
+        cx.read(|cx| {
+            assert!(raster(SOURCE, cx).is_ok());
+            assert!(raster("invalid diagram", cx).is_err());
+        });
+        let (app, cx) = cx.add_window_view(|window, cx| {
+            let mut app = super::super::AppPreview::with_client(window, Client::disconnected(), cx);
+            let owner = cx.weak_entity();
+            app.diagram = Some(cx.new(|_| Viewer::new(SOURCE.into(), owner, DARK)));
+            window.focus(&app.transcript_focus, cx);
+            app
+        });
+        let copy = cx.debug_bounds("copy-mermaid-source").unwrap().center();
+        cx.simulate_click(copy, gpui::Modifiers::default());
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(SOURCE)
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(cx.read(|cx| app.read(cx).diagram.is_none()));
     }
 }
