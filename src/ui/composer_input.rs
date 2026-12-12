@@ -12,6 +12,23 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::ui::design::{Colors, ui_size};
 
+mod history;
+use history::History;
+
+#[derive(Default)]
+pub(in crate::ui) struct Draft {
+    text: String,
+    anchor: usize,
+    cursor: usize,
+    history: History,
+}
+
+impl Draft {
+    pub fn is_pristine(&self) -> bool {
+        self.text.is_empty() && self.history.is_empty()
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::ui) enum PastedImages {
     Bitmap(Arc<Image>),
@@ -29,6 +46,7 @@ pub(in crate::ui) struct ComposerInput {
     scroll: ScrollHandle,
     follow_caret: bool,
     colors: Colors,
+    history: History,
 }
 
 impl EventEmitter<PastedImages> for ComposerInput {}
@@ -46,6 +64,7 @@ impl ComposerInput {
             scroll: ScrollHandle::new(),
             follow_caret: false,
             colors,
+            history: History::default(),
         }
     }
 
@@ -55,22 +74,32 @@ impl ComposerInput {
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_text(String::new(), window, cx);
+        self.swap_draft(Draft::default(), window, cx);
     }
 
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
 
-    pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.text = text;
-        self.cursor = self.text.len();
-        self.anchor = self.cursor;
+    pub fn swap_draft(
+        &mut self,
+        draft: Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Draft {
+        self.history.break_typing();
+        let outgoing = Draft {
+            text: std::mem::replace(&mut self.text, draft.text),
+            anchor: std::mem::replace(&mut self.anchor, draft.anchor),
+            cursor: std::mem::replace(&mut self.cursor, draft.cursor),
+            history: std::mem::replace(&mut self.history, draft.history),
+        };
         self.marked = None;
         self.dragging = false;
         self.follow_caret = true;
         window.notify_text_input_changed(&self.focus);
         cx.notify();
+        outgoing
     }
 
     fn selection(&self) -> Range<usize> {
@@ -78,6 +107,7 @@ impl ComposerInput {
     }
 
     fn move_to(&mut self, index: usize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.history.break_typing();
         self.cursor = index;
         if !extend {
             self.anchor = index;
@@ -101,6 +131,20 @@ impl ComposerInput {
         let key = event.keystroke.key.as_str();
         let control = modifiers.control || modifiers.platform;
         match key {
+            "z" | "y" if control => {
+                if self.marked.is_none()
+                    && self.history.restore(
+                        key == "y" || modifiers.shift,
+                        &mut self.text,
+                        &mut self.anchor,
+                        &mut self.cursor,
+                    )
+                {
+                    self.follow_caret = true;
+                    window.notify_text_input_changed(&self.focus);
+                    cx.notify();
+                }
+            }
             "a" if control => {
                 self.anchor = 0;
                 self.move_to(self.text.len(), true, window, cx);
@@ -136,15 +180,18 @@ impl ComposerInput {
                             cx.emit(PastedImages::Bitmap(Arc::new(image)));
                         }
                     } else if let Some(text) = clipboard.text() {
+                        self.history.break_typing();
                         self.replace_text_in_range(None, &text, window, cx);
+                        self.history.break_typing();
                     }
                 }
             }
             "backspace" | "delete" => {
-                if self.selection().is_empty() {
-                    self.anchor = edge(&self.text, self.cursor, key == "delete", control);
-                }
-                self.replace_text_in_range(None, "", window, cx);
+                let range = self.selection().is_empty().then(|| {
+                    let next = edge(&self.text, self.cursor, key == "delete", control);
+                    self.to_utf16(self.cursor.min(next))..self.to_utf16(self.cursor.max(next))
+                });
+                self.replace_text_in_range(range, "", window, cx);
             }
             "left" | "right" => {
                 let right = key == "right";
@@ -202,14 +249,33 @@ impl ComposerInput {
         self.text[..offset].encode_utf16().count()
     }
 
-    fn replace(&mut self, range: Option<Range<usize>>, text: &str) -> Option<Range<usize>> {
+    fn replace(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        composing: bool,
+    ) -> Option<Range<usize>> {
+        let implicit_range = range.is_none();
         let range = range
             .map(|r| self.byte_offset(r.start)..self.byte_offset(r.end))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection());
-        if range.start > range.end {
+        if range.start > range.end || (range.is_empty() && text.is_empty()) {
             return None;
         }
+        let typing = !composing
+            && self.marked.is_none()
+            && implicit_range
+            && range.is_empty()
+            && !text.contains(['\r', '\n'])
+            && text.graphemes(true).count() == 1;
+        self.history.record(
+            &self.text,
+            self.anchor,
+            self.cursor,
+            typing,
+            self.marked.is_some(),
+        );
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         self.text.replace_range(range.clone(), &text);
         self.cursor = range.start + text.len();
@@ -307,7 +373,7 @@ impl EntityInputHandler for ComposerInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.replace(range, text).is_some() {
+        if self.replace(range, text, false).is_some() {
             window.notify_text_input_changed(&self.focus);
             cx.notify();
         }
@@ -321,7 +387,7 @@ impl EntityInputHandler for ComposerInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(marked) = self.replace(range, text) {
+        if let Some(marked) = self.replace(range, text, true) {
             if let Some(selected) = selected {
                 let text = &self.text[marked.clone()];
                 self.anchor = marked.start + utf16_offset(text, selected.start);
@@ -419,7 +485,8 @@ impl gpui::Render for ComposerInput {
             .on_a11y_action(gpui::AccessibleAction::SetValue, move |data, window, cx| {
                 if let Some(gpui::accesskit::ActionData::Value(value)) = data {
                     let _ = semantic_input.update(cx, |input, cx| {
-                        input.set_text(value.to_string(), window, cx)
+                        let end = input.to_utf16(input.text.len());
+                        input.replace_text_in_range(Some(0..end), value, window, cx);
                     });
                 }
             })

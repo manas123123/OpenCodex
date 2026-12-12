@@ -32,7 +32,7 @@ pub(crate) struct AppPreview {
     connected: bool,
     loading: bool,
     history_failed: bool,
-    chat_drafts: std::collections::HashMap<Option<String>, String>,
+    chat_drafts: std::collections::HashMap<Option<String>, super::composer_input::Draft>,
     loading_older: bool,
     turn: turn::Turn,
     model_picker: composer::ModelPicker,

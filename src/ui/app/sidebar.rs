@@ -121,12 +121,12 @@ impl AppPreview {
             self.model_picker.dismiss();
             let outgoing = self.selected_thread.take();
             let incoming_draft = self.chat_drafts.remove(&target).unwrap_or_default();
-            let outgoing_draft = self.draft.read(cx).text.clone();
-            if !outgoing_draft.is_empty() {
+            let outgoing_draft = self
+                .draft
+                .update(cx, |draft, cx| draft.swap_draft(incoming_draft, window, cx));
+            if !outgoing_draft.is_pristine() {
                 self.chat_drafts.insert(outgoing, outgoing_draft);
             }
-            self.draft
-                .update(cx, |draft, cx| draft.set_text(incoming_draft, window, cx));
         }
         self.selected_thread = target;
         self.messages.clear();
