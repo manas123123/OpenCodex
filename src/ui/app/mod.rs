@@ -47,7 +47,10 @@ pub(crate) struct AppPreview {
 
 impl AppPreview {
     pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
-        let client = Client::launch();
+        Self::with_client(window, Client::launch(), cx)
+    }
+
+    fn with_client(window: &Window, client: Client, cx: &mut Context<Self>) -> Self {
         let events = client.events.clone();
         let this = cx.weak_entity();
         let draft = cx.new(|cx| ComposerInput::new(DARK, cx));

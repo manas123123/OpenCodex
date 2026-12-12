@@ -56,6 +56,17 @@ pub(crate) struct Client {
 }
 
 impl Client {
+    #[cfg(test)]
+    pub(crate) fn disconnected() -> Self {
+        let (commands, _) = mpsc::sync_channel(1);
+        let (_, events) = async_channel::bounded(1);
+        Self {
+            commands,
+            events,
+            workspace: String::new(),
+        }
+    }
+
     pub fn launch() -> Self {
         let workspace = std::env::var_os("OPENCODEX_WORKSPACE")
             .map(std::path::PathBuf::from)

@@ -585,6 +585,37 @@ impl gpui::Render for ComposerInput {
 mod tests {
     use super::*;
 
+    #[gpui::test]
+    fn keyboard_edits_the_draft_and_uses_the_clipboard(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|window, cx| {
+            let composer = ComposerInput::new(crate::ui::design::DARK, cx);
+            window.focus(&composer.focus, cx);
+            composer
+        });
+        let handle: gpui::AnyWindowHandle = window.into();
+        cx.run_until_parked();
+        cx.write_to_clipboard(ClipboardItem::new_string("first\r\nsecond".into()));
+        cx.simulate_keystrokes(handle, "ctrl-v ctrl-end shift-home ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("second")
+        );
+        cx.simulate_keystrokes(handle, "ctrl-x");
+        window
+            .read_with(cx, |editor, _| assert_eq!(editor.text, "first\n"))
+            .unwrap();
+        cx.simulate_keystrokes(handle, "ctrl-z");
+        window
+            .read_with(cx, |editor, _| assert_eq!(editor.text, "first\nsecond"))
+            .unwrap();
+        cx.simulate_keystrokes(handle, "ctrl-y ctrl-a ctrl-v shift-enter");
+        window
+            .read_with(cx, |editor, _| assert_eq!(editor.text, "second\n"))
+            .unwrap();
+    }
+
     #[test]
     fn movement_respects_graphemes_and_utf16_offsets() {
         let text = "a👩‍💻 café";

@@ -8,7 +8,7 @@ use super::AppPreview;
 use crate::{
     codex::{ImageAttachment, MAX_IMAGE_BYTES},
     ui::{
-        components::button,
+        components::{button, on_activate},
         composer_controls::ComposerIcon,
         composer_input::PastedImages,
         design::{Colors, ui_size},
@@ -142,7 +142,7 @@ impl AppPreview {
         ComposerIcon::Attach
             .button(colors, enabled)
             .when(enabled, |button| {
-                button.on_click(cx.listener(|this, _, _, cx| this.pick_images(cx)))
+                on_activate(button, cx.listener(|this, _, _, cx| this.pick_images(cx)))
             })
     }
 
@@ -164,28 +164,25 @@ impl AppPreview {
                         .text_size(ui_size(12.))
                         .child(div().truncate().child(image.name().to_owned()))
                         .when(!self.turn.is_busy(), |chip| {
-                            chip.child(
+                            chip.child(on_activate(
                                 button(("remove-image", index), "×", colors, false)
+                                    .aria_label(format!("Remove image: {}", image.name()))
                                     .size(ui_size(23.))
-                                    .px_0()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !this.turn.is_busy()
-                                            && let Some(images) = this
-                                                .attachments
-                                                .drafts
-                                                .get_mut(&this.selected_thread)
-                                            && index < images.len()
-                                        {
-                                            images.remove(index);
-                                            if images.is_empty() {
-                                                this.attachments
-                                                    .drafts
-                                                    .remove(&this.selected_thread);
-                                            }
-                                            cx.notify();
+                                    .px_0(),
+                                cx.listener(move |this, _, _, cx| {
+                                    if !this.turn.is_busy()
+                                        && let Some(images) =
+                                            this.attachments.drafts.get_mut(&this.selected_thread)
+                                        && index < images.len()
+                                    {
+                                        images.remove(index);
+                                        if images.is_empty() {
+                                            this.attachments.drafts.remove(&this.selected_thread);
                                         }
-                                    })),
-                            )
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
                         })
                 }),
         )
@@ -214,5 +211,67 @@ fn stage(
                 })
                 .collect()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{ClipboardItem, Focusable, Image, ImageFormat, TestAppContext};
+
+    #[gpui::test]
+    fn picker_and_paste_stage_images_for_the_current_draft(cx: &mut TestAppContext) {
+        // Image snapshots are checked by signature. Decoding happens in the App Server.
+        let png = b"\x89PNG\r\n\x1a\n";
+        let fixture = tempfile::tempdir().unwrap();
+        let file = fixture.path().join("fixture.png");
+        std::fs::write(&file, png).unwrap();
+        let window = cx.add_window(|window, cx| {
+            AppPreview::with_client(window, crate::codex::Client::disconnected(), cx)
+        });
+
+        window.update(cx, |app, _, cx| app.pick_images(cx)).unwrap();
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.files && options.multiple && !options.directories);
+            None
+        });
+        cx.run_until_parked();
+        window
+            .read_with(cx, |app, _| {
+                assert!(!app.attachments.loading);
+                assert!(app.attachments.draft(&None).is_empty());
+            })
+            .unwrap();
+
+        window.update(cx, |app, _, cx| app.pick_images(cx)).unwrap();
+        cx.simulate_path_prompt_response(|_| Some(vec![file]));
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                let draft = app.draft.read(cx);
+                let focus = draft.focus_handle(cx);
+                window.focus(&focus, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+            ImageFormat::Png,
+            png.to_vec(),
+        )));
+        cx.simulate_keystrokes(window.into(), "ctrl-v");
+        window
+            .read_with(cx, |app, cx| {
+                let names: Vec<_> = app
+                    .attachments
+                    .draft(&None)
+                    .iter()
+                    .map(ImageAttachment::name)
+                    .collect();
+                assert_eq!(names, ["fixture.png", "Pasted image"]);
+                assert!(!app.attachments.loading);
+                assert!(app.draft.read(cx).text.is_empty());
+            })
+            .unwrap();
     }
 }
