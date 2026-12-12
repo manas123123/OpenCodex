@@ -8,7 +8,9 @@ The live interface opens up to 50 recent chats by title and loads history 10 tur
 
 **Enter** sends the draft. A rejected send leaves the draft available to edit and retry. **Stop** applies to the selected chat's current turn, and the transcript marks confirmed interruptions. Long messages have a bounded preview with a **Copy full text** action. On Windows, closing the live window hides it when the notification icon is available. Use **Open** to restore it or **Quit** to exit. Windows controls whether the icon appears in the overflow area. Drafts stay with each chat while the app is running.
 
-This early build pins `codex-cli 0.172.0`. Choose the model and reasoning effort beside **Send**. Turns use the read-only sandbox with approvals disabled. Image attachments and tool details remain outside this slice.
+The composer supports text selection, copy, cut, paste, and **Shift+Enter** for a new line. Paste a screenshot or use **+** to attach PNG, JPEG, WebP, GIF, or BMP images. Drafts support up to four images, each up to 16 MiB.
+
+This early build pins `codex-cli 0.172.0`. Choose the model and reasoning effort beside **Send**. Turns use the read-only sandbox with approvals disabled. Detailed tool output remains outside this slice.
 
 ## Build and run
 
