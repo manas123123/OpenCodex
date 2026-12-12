@@ -104,37 +104,39 @@ impl Track {
                 };
                 let apply_drag = apply.clone();
                 let apply_click = apply.clone();
-                div()
-                    .id(("effort-stop", index))
-                    .role(gpui::Role::Button)
-                    .aria_label(name.clone())
-                    .aria_selected(selected)
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(move |style| style.bg(rgb(colors.hover)))
-                    .flex_1()
-                    .h_full()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            start.set(true);
-                            apply(this, cx);
+                crate::ui::components::on_activate(
+                    div()
+                        .id(("effort-stop", index))
+                        .role(gpui::Role::Button)
+                        .aria_label(name.clone())
+                        .when(selected, |stop| stop.aria_description("Selected"))
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |style| style.bg(rgb(colors.hover)))
+                        .flex_1()
+                        .h_full()
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                start.set(true);
+                                apply(this, cx);
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                            if drag.get() && event.pressed_button == Some(MouseButton::Left) {
+                                apply_drag(this, cx);
+                            }
+                        }))
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| Hint {
+                                name: name.clone(),
+                                colors,
+                            })
+                            .into()
                         }),
-                    )
-                    .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                        if drag.get() && event.pressed_button == Some(MouseButton::Left) {
-                            apply_drag(this, cx);
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| apply_click(this, cx)))
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| Hint {
-                            name: name.clone(),
-                            colors,
-                        })
-                        .into()
-                    })
+                    cx.listener(move |this, _, _, cx| apply_click(this, cx)),
+                )
             }))
     }
 }

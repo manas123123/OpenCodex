@@ -8,7 +8,10 @@ use gpui::{
 use super::AppPreview;
 use crate::{
     codex::{Model, ModelSettings},
-    ui::design::{Colors, ui_size},
+    ui::{
+        components::on_activate,
+        design::{Colors, ui_size},
+    },
 };
 
 mod effort;
@@ -110,8 +113,15 @@ impl ModelPicker {
                     .id("model-and-effort")
                     .role(gpui::Role::Button)
                     .aria_label("Model and effort")
-                    .aria_description(label.to_owned())
-                    .aria_expanded(page.is_some())
+                    .aria_description(match effort {
+                        Some(effort) => format!("{label}, {}", effort_label(effort)),
+                        None => label.to_owned(),
+                    })
+                    .aria_toggled(if page.is_some() {
+                        gpui::accesskit::Toggled::True
+                    } else {
+                        gpui::accesskit::Toggled::False
+                    })
                     .h(ui_size(32.))
                     .px_3()
                     .min_w_0()
@@ -234,18 +244,19 @@ impl ModelPicker {
                             .child(effort_label(effort))
                     })),
             )
-            .child(
+            .child(on_activate(
                 row(
                     "picker-model",
                     SharedString::from(label.to_owned()),
                     "›",
                     colors,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .aria_label("Select model"),
+                cx.listener(|this, _, _, cx| {
                     this.model_picker.show(Page::Models);
                     cx.notify();
-                })),
-            )
+                }),
+            ))
             .when_some(
                 model.filter(|model| !model.efforts.is_empty()),
                 |panel, model| panel.child(self.track.view(model, effort, colors, cx)),
@@ -269,14 +280,13 @@ impl ModelPicker {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        row("picker-back", "‹".into(), "", colors).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.model_picker.show(Page::Effort);
-                                cx.notify();
-                            },
-                        )),
-                    )
+                    .child(on_activate(
+                        row("picker-back", "‹".into(), "", colors),
+                        cx.listener(|this, _, _, cx| {
+                            this.model_picker.show(Page::Effort);
+                            cx.notify();
+                        }),
+                    ))
                     .child(
                         div()
                             .text_color(rgb(colors.secondary_text))
@@ -290,19 +300,19 @@ impl ModelPicker {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .child(
+                    .child(on_activate(
                         row(
                             "inherit-model",
                             "Use chat settings".into(),
                             if use_settings { "✓" } else { "" },
                             colors,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        ),
+                        cx.listener(|this, _, _, cx| {
                             this.model_picker.choice = Default::default();
                             this.model_picker.show(Page::Effort);
                             cx.notify();
-                        })),
-                    )
+                        }),
+                    ))
                     .when(models.is_empty(), |list| {
                         let label = match &self.catalog {
                             None => "Loading models…",
@@ -325,19 +335,21 @@ impl ModelPicker {
                                 .contains(&model.default_effort)
                                 .then(|| model.default_effort.clone()),
                         };
-                        row(
-                            ("choose-model", index),
-                            model.name.clone().into(),
-                            if selected && !use_settings { "✓" } else { "" },
-                            colors,
+                        on_activate(
+                            row(
+                                ("choose-model", index),
+                                model.name.clone().into(),
+                                if selected && !use_settings { "✓" } else { "" },
+                                colors,
+                            ),
+                            cx.listener(move |this, _, _, cx| {
+                                if !selected || use_settings {
+                                    this.model_picker.choice = choice.clone();
+                                }
+                                this.model_picker.show(Page::Effort);
+                                cx.notify();
+                            }),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !selected || use_settings {
-                                this.model_picker.choice = choice.clone();
-                            }
-                            this.model_picker.show(Page::Effort);
-                            cx.notify();
-                        }))
                     })),
             )
     }
@@ -357,7 +369,7 @@ fn row(
         } else {
             text.clone()
         })
-        .aria_selected(trailing == "✓")
+        .when(trailing == "✓", |row| row.aria_description("Selected"))
         .focusable()
         .tab_stop(true)
         .focus_visible(move |style| style.bg(rgb(colors.hover)).text_color(rgb(colors.focus)))
