@@ -81,7 +81,13 @@ fn summarize_work(
 ) -> Vec<DisplayMessage> {
     let mut result: Vec<DisplayMessage> = Vec::new();
     for message in messages {
-        if message.role != DisplayRole::Message(Role::Progress) {
+        if message.streaming {
+            // A stopped stream may never receive the item that identifies its final phase.
+            result.push(DisplayMessage::new(
+                DisplayRole::Message(Role::Agent),
+                message.text,
+            ));
+        } else if message.role != DisplayRole::Message(Role::Progress) {
             result.push(DisplayMessage::new(message.role, message.text));
         } else if let Some(last) = result
             .last_mut()
@@ -152,6 +158,8 @@ impl AppPreview {
         let view = cx.weak_entity();
         div()
             .id("transcript")
+            .role(gpui::Role::Document)
+            .aria_label("Conversation")
             .relative()
             .flex_1()
             .min_h(ui_size(0.))
@@ -197,6 +205,7 @@ impl AppPreview {
                             return div().into_any_element();
                         };
                         div()
+                            .id(("transcript-row", index))
                             .w_full()
                             .font_weight(gpui::FontWeight::NORMAL)
                             .px_6()
@@ -374,13 +383,18 @@ impl AppPreview {
         match message.role {
             DisplayRole::Message(Role::User) => chat_shell::user_bubble(colors).child(render()),
             DisplayRole::Message(_) => div().w_full().min_w_0().child(render()),
-            DisplayRole::Interrupted => div()
-                .text_size(ui_size(12.))
-                .text_color(rgb(colors.secondary_text))
-                .py_2()
-                .border_t_1()
-                .border_color(rgb(colors.border))
-                .child(message.text.clone()),
+            DisplayRole::Interrupted => div().child(
+                div()
+                    .id("interrupted")
+                    .role(gpui::Role::Label)
+                    .aria_value(message.text.clone())
+                    .text_size(ui_size(12.))
+                    .text_color(rgb(colors.secondary_text))
+                    .py_2()
+                    .border_t_1()
+                    .border_color(rgb(colors.border))
+                    .child(message.text.clone()),
+            ),
             DisplayRole::Work { duration_ms } => {
                 let toggle_view = view.clone();
                 let label = match duration_ms.map(|ms| ms / 1_000) {
@@ -493,6 +507,23 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn an_interrupted_stream_keeps_unfinalized_text_in_the_transcript() {
+        let rows = summarize_work(
+            [DisplayMessage::streaming(
+                "item".into(),
+                "Partial reply".into(),
+            )],
+            None,
+            true,
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].role, DisplayRole::Message(Role::Agent));
+        assert_eq!(rows[0].text, "Partial reply");
+        assert!(!rows[0].streaming);
+        assert_eq!(rows[1].role, DisplayRole::Interrupted);
+    }
+
     #[test]
     fn prepending_keeps_the_same_visible_message_and_offset() {
         let list = ListState::new(8, ListAlignment::Bottom, px(240.));

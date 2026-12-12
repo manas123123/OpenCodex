@@ -424,8 +424,13 @@ pub(super) fn render(
         let key = (message, part);
         part += 1;
         let (text, highlights) = inline(spans, colors, selection.range(key));
-        let styled = StyledText::new(text).with_highlights(highlights);
-        selection.render(key, styled, focus)
+        let text = gpui::SharedString::from(text);
+        let styled = StyledText::new(text.clone()).with_highlights(highlights);
+        selection
+            .render(key, styled, focus)
+            .id(("transcript-text", key.1))
+            .role(gpui::Role::Label)
+            .aria_value(text)
     };
     div()
         .w_full()
