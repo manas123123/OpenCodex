@@ -84,7 +84,8 @@ impl AppPreview {
                             .text_color(rgb(colors.secondary_text))
                             .child(self.status.clone()),
                     )
-                    .child(button("theme-toggle", theme_label, colors, false).on_click(
+                    .child(on_activate(
+                        button("theme-toggle", theme_label, colors, false),
                         cx.listener(|this, _, _, cx| {
                             this.dark = !this.dark;
                             let colors = this.colors();
@@ -96,7 +97,12 @@ impl AppPreview {
             )
     }
 
-    fn select_chat(&mut self, target: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_chat(
+        &mut self,
+        target: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.turn.is_busy()
             || self.loading
             || self.loading_older

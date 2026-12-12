@@ -3,11 +3,15 @@ use crate::ui::design::ui_size;
 use super::{AppPreview, markdown};
 use crate::{
     codex::{HistoryTurn, Message, Role, TurnStatus},
-    ui::{chat_shell, components::button, design::Colors},
+    ui::{
+        chat_shell,
+        components::{button, on_activate},
+        design::Colors,
+    },
 };
 use gpui::{
-    ClipboardItem, Context, Div, FollowMode, ListAlignment, ListState, MouseButton, Stateful, div,
-    list, prelude::*, rgb,
+    ClipboardItem, Context, Div, FollowMode, ListAlignment, ListOffset, ListState, MouseButton,
+    Stateful, div, list, prelude::*, rgb,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -139,13 +143,7 @@ impl AppPreview {
             cx.defer(move |cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.navigation.cancel_jump();
-                    let top = this.transcript.logical_scroll_top();
-                    if top.item_ix == 0
-                        && top.offset_in_item <= gpui::px(2.)
-                        && !this.transcript.is_following_tail()
-                    {
-                        this.load_older(cx);
-                    }
+                    this.load_older_at_top(cx);
                     cx.notify();
                 });
             });
@@ -164,6 +162,32 @@ impl AppPreview {
             .flex_1()
             .min_h(ui_size(0.))
             .track_focus(&self.transcript_focus)
+            .tab_stop(true)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.diagram.is_some()
+                    || !this.transcript_focus.is_focused(window)
+                    || event.keystroke.modifiers.modified()
+                {
+                    return;
+                }
+                let viewport = this.transcript.viewport_bounds().size.height;
+                match event.keystroke.key.as_str() {
+                    "home" => this.transcript.scroll_to(ListOffset {
+                        item_ix: 0,
+                        offset_in_item: gpui::px(0.),
+                    }),
+                    "end" => this.transcript.set_follow_mode(FollowMode::Tail),
+                    "pageup" => this.transcript.scroll_by(-viewport),
+                    "pagedown" => this.transcript.scroll_by(viewport),
+                    "up" => this.transcript.scroll_by(-gpui::px(40.)),
+                    "down" => this.transcript.scroll_by(gpui::px(40.)),
+                    _ => return,
+                }
+                this.navigation.cancel_jump();
+                this.load_older_at_top(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .on_mouse_move(cx.listener(|this, event, _, cx| this.drag_scrollbar(event, cx)))
             .on_mouse_up(
                 MouseButton::Left,
@@ -180,6 +204,13 @@ impl AppPreview {
                 }),
             )
             .when(self.messages.is_empty(), |panel| {
+                let notice = if self.loading {
+                    "Loading conversation…"
+                } else if self.history_failed {
+                    "Could not load this conversation"
+                } else {
+                    "Start a conversation"
+                };
                 panel.child(
                     div()
                         .size_full()
@@ -187,10 +218,22 @@ impl AppPreview {
                         .items_center()
                         .justify_center()
                         .text_color(rgb(colors.secondary_text))
-                        .child(if self.loading {
-                            "Loading conversation…"
-                        } else {
-                            "Start a conversation"
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("conversation-empty-state")
+                                .role(gpui::Role::Status)
+                                .aria_label(notice)
+                                .child(notice),
+                        )
+                        .when(self.history_failed && self.connected, |state| {
+                            state.child(on_activate(
+                                button("retry-chat-history", "Retry loading chat", colors, false),
+                                cx.listener(|this, _, window, cx| {
+                                    this.select_chat(this.selected_thread.clone(), window, cx);
+                                }),
+                            ))
                         }),
                 )
             })
@@ -254,15 +297,16 @@ impl AppPreview {
                             .w_full()
                             .flex()
                             .justify_center()
-                            .child(
+                            .child(on_activate(
                                 button("scroll-bottom", "↓", colors, false)
+                                    .aria_label("Jump to latest")
                                     .size(ui_size(34.))
                                     .px_0()
-                                    .rounded_full()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.jump_to_latest(window, cx);
-                                    })),
-                            ),
+                                    .rounded_full(),
+                                cx.listener(|this, _, window, cx| {
+                                    this.jump_to_latest(window, cx);
+                                }),
+                            )),
                     )
                 },
             )
@@ -271,6 +315,16 @@ impl AppPreview {
                     .child(self.turn_map(colors, cx))
                     .child(self.transcript_scrollbar(colors, cx))
             })
+    }
+
+    fn load_older_at_top(&mut self, cx: &mut Context<Self>) {
+        let top = self.transcript.logical_scroll_top();
+        if top.item_ix == 0
+            && top.offset_in_item <= gpui::px(2.)
+            && !self.transcript.is_following_tail()
+        {
+            self.load_older(cx);
+        }
     }
 
     pub(super) fn load_older(&mut self, cx: &mut Context<Self>) {
@@ -441,6 +495,103 @@ impl AppPreview {
 mod tests {
     use super::*;
     use gpui::{ListAlignment, ListOffset, ListState, px};
+
+    #[gpui::test]
+    fn keyboard_history_requests_older_pages_retries_and_keeps_the_anchor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::codex::{Client, Event};
+        let (client, request) = Client::capture_history_requests();
+        let window = cx.open_window(gpui::size(px(900.), px(420.)), |window, cx| {
+            let mut app = AppPreview::with_client(window, client, cx);
+            app.selected_thread = Some("fixture".into());
+            window.focus(&app.transcript_focus, cx);
+            app
+        });
+        let deliver = |cx: &mut gpui::TestAppContext, from, to, cursor: Option<&str>, prepend| {
+            window
+                .update(cx, |app, window, cx| {
+                    let turns = (from..to)
+                        .map(|number| HistoryTurn {
+                            messages: vec![Message {
+                                role: Role::User,
+                                text: format!("Prompt {number}"),
+                            }],
+                            status: Some(TurnStatus::Completed),
+                            duration_ms: None,
+                        })
+                        .collect();
+                    app.on_event(
+                        Event::History {
+                            thread_id: "fixture".into(),
+                            turns,
+                            older_cursor: cursor.map(str::to_owned),
+                            prepend,
+                        },
+                        window,
+                        cx,
+                    );
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        deliver(cx, 13, 23, Some("page-two"), false);
+        cx.simulate_keystrokes(window.into(), "home home");
+        assert_eq!(request(), Some(("fixture".into(), "page-two".into())));
+        assert_eq!(request(), None);
+        window
+            .update(cx, |app, window, cx| {
+                app.on_event(
+                    Event::HistoryFailed {
+                        thread_id: "fixture".into(),
+                        prepend: true,
+                        message: "Fixture timeout".into(),
+                    },
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.simulate_keystrokes(window.into(), "home");
+        assert_eq!(request(), Some(("fixture".into(), "page-two".into())));
+
+        deliver(cx, 3, 13, Some("page-three"), true);
+        window
+            .read_with(cx, |app, _| {
+                assert_eq!(
+                    app.messages[app.transcript.logical_scroll_top().item_ix].text,
+                    "Prompt 13"
+                );
+            })
+            .unwrap();
+        cx.simulate_keystrokes(window.into(), "home");
+        assert_eq!(request(), Some(("fixture".into(), "page-three".into())));
+        deliver(cx, 1, 3, None, true);
+        cx.simulate_keystrokes(window.into(), "home");
+        assert_eq!(request(), None);
+        window
+            .read_with(cx, |app, _| {
+                assert_eq!(app.messages.len(), 22);
+                assert_eq!(app.messages[0].text, "Prompt 1");
+                assert_eq!(app.messages[21].text, "Prompt 22");
+            })
+            .unwrap();
+        cx.simulate_keystrokes(window.into(), "end ctrl-= ctrl--");
+        window
+            .read_with(cx, |app, _| {
+                assert!(app.transcript.is_following_tail());
+                assert_eq!(app.zoom_percent, 100);
+            })
+            .unwrap();
+        cx.simulate_keystrokes(window.into(), "ctrl-=");
+        window
+            .read_with(cx, |app, _| assert_eq!(app.zoom_percent, 110))
+            .unwrap();
+        cx.simulate_keystrokes(window.into(), "ctrl-0");
+        window
+            .read_with(cx, |app, _| assert_eq!(app.zoom_percent, 100))
+            .unwrap();
+    }
 
     #[test]
     fn history_keeps_turn_boundaries_and_live_work_uses_the_same_summary() {

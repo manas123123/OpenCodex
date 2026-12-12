@@ -67,6 +67,24 @@ impl Client {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn capture_history_requests() -> (Self, impl Fn() -> Option<(String, String)>) {
+        let (commands, input) = mpsc::sync_channel(8);
+        let (_, events) = async_channel::bounded(1);
+        let read_request = move || match input.try_recv().ok()? {
+            Input::Command(Command::LoadOlder { thread_id, cursor }) => Some((thread_id, cursor)),
+            _ => panic!("Unexpected request in the history fixture"),
+        };
+        (
+            Self {
+                commands,
+                events,
+                workspace: String::new(),
+            },
+            read_request,
+        )
+    }
+
     pub fn launch() -> Self {
         let workspace = std::env::var_os("OPENCODEX_WORKSPACE")
             .map(std::path::PathBuf::from)

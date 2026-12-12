@@ -66,6 +66,7 @@ impl Selection {
         let drag = self.clone();
         let focus = focus.clone();
         div()
+            .debug_selector(move || format!("transcript-selectable-{}-{}", key.0, key.1))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 let byte = layout
@@ -104,6 +105,8 @@ impl Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codex::{Client, Event, HistoryTurn, Message, Role, TurnStatus};
+    use crate::ui::app::AppPreview;
     use crate::ui::app::markdown::{parse, selected_text};
 
     #[test]
@@ -125,5 +128,52 @@ mod tests {
         assert_eq!(selection.messages(), Some(0..=1));
         assert_eq!(selected_text(&first, 0, &selection), "one\n\nTwo");
         assert_eq!(selected_text(&second, 1, &selection), "Next");
+    }
+
+    #[gpui::test]
+    fn dragging_across_messages_copies_only_selected_text(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let mut app = AppPreview::with_client(window, Client::disconnected(), cx);
+            app.selected_thread = Some("fixture".into());
+            app.on_event(
+                Event::History {
+                    thread_id: "fixture".into(),
+                    turns: vec![HistoryTurn {
+                        messages: vec![
+                            Message {
+                                role: Role::User,
+                                text: "First line".into(),
+                            },
+                            Message {
+                                role: Role::Agent,
+                                text: "Second line".into(),
+                            },
+                        ],
+                        status: Some(TurnStatus::Completed),
+                        duration_ms: None,
+                    }],
+                    older_cursor: None,
+                    prepend: false,
+                },
+                window,
+                cx,
+            );
+            app
+        });
+        let first = cx.debug_bounds("transcript-selectable-0-0").unwrap();
+        let last = cx.debug_bounds("transcript-selectable-1-0").unwrap();
+        let start = gpui::point(first.left() + gpui::px(1.), first.center().y);
+        let end = gpui::point(last.right() - gpui::px(1.), last.center().y);
+        let modifiers = gpui::Modifiers::default();
+        cx.simulate_mouse_down(start, MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(end, MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(end, MouseButton::Left, modifiers);
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("First line\n\nSecond line")
+        );
     }
 }
