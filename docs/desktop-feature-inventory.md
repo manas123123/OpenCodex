@@ -80,7 +80,7 @@ Evidence: [desktop changelog](https://learn.chatgpt.com/docs/changelog), [projec
 
 ## Next verification pass
 
-1. Walk the installed desktop app's visible menus, settings, composer, transcript, sidebar, review pane, and background views; record version, screenshots or notes, and exact interactions. The current computer-use skill forbids automating the ChatGPT desktop app UI, so this requires an allowed direct observation path or a user-supplied walkthrough. Published documentation and first-party app tools provide useful evidence but do not replace that walkthrough.
+1. Walk the installed desktop app's visible menus, settings, composer, transcript, sidebar, review pane, and background views using Agent Desktop's headless UI Automation. Record versions and observed behavior in the [desktop parity checklist](desktop-parity-checklist.md). Use screenshots where visual details matter. When headless policy blocks an interaction, record the limit. Never submit prompts to the official desktop app.
 2. Probe the locally installed App Server with harmless read-only requests and inspect response semantics. For effectful operations, use a disposable test home and controlled fixture before recording support.
 3. Mark each row `verified`, `conditional`, `unsupported`, or `deferred`, and record the lowest-cost owner. Revisit the module design only after this map has stable ownership.
 

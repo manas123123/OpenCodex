@@ -30,6 +30,10 @@ Run the relevant scenarios at each UI or protocol milestone and after any change
 
 ## Environment observations, not benchmark results
 
+A 3.16-second sample of the release preview during the accessibility and composer work reported 80.5 MiB private bytes, 60.1 MiB working set, 0.289% average machine CPU, and no reported read/write transfer bytes. The executable was 22,527,488 bytes. This sample excludes App Server and provides no matched comparison against Codex Desktop.
+
+During startup of the live loopback fixture, a 2.30-second sample reported 79.8 MiB private bytes and 0.226% average machine CPU for the frontend. The full process tree reported 216.8 MiB and 0.396%, with 4.68 MB read and 7.03 MB written in Windows transfer counts. Several Git helper processes were active in that tree, so this is an initialization sample. It does not establish idle footprint or interaction latency.
+
 The audit repair check used the installed App Server to read the same recent and older 10-turn pages three times. The pages had disjoint turn IDs on every run. Median round trips were 54.5 ms for the recent page and 48.5 ms for the older page. The largest response was 1,081,203 bytes. These measurements include request, server processing, pipe transfer, and client JSON decoding. The matched desktop scrolling and streaming scenarios still require manual interaction in both apps.
 
 The audit repair release executable was 22,187,520 bytes. In one 5.2-second startup sample, private bytes were 84.6 MiB for the frontend and 117.4 MiB for the process tree. CPU averaged 0.925% and 2.700% of machine capacity, respectively. Windows reported approximately 0.28 MB read and 0.02 MB written for the frontend, and 30.02 MB read and 2.79 MB written for the tree. This sample includes initialization and is a startup observation.
