@@ -45,11 +45,13 @@ The user reported passing the manual checks in an isolated Windows review build 
 | Theme and accessibility | Agent Desktop verifies theme switches and named actions in both directions. Verify visual contrast, focus order, visible focus, selected and disabled states across the app. |
 | Performance and failure recovery | Run matched desktop trials for startup, sidebar navigation, long history and streaming. Verify raw-text retention, deadlines under blocked I/O, and recovery after uncertain sends. [Performance method](performance-method.md) |
 
-## Remaining V1 work
+## V1 approvals, review and usage
 
-Begin implementation here after reviewing the existing workflows. The broader inventory records upstream mappings and later capabilities.
+| Workflow | Implementation and verification |
+| --- | --- |
+| Sandbox and approvals | Read-only is the default. The composer exposes read-only with approvals and workspace write with approvals. The live loopback fixture exercised one denied and one explicitly approved command, and read back the resulting tool output. Protocol tests cover single-use response IDs, expiry on turn completion, validator behavior, and turn-scoped grants. File and permission prompts use one-time decisions. |
+| Questions and MCP forms | Tool questions support choices and scoped free-text answers. MCP forms support primitive text, number, boolean and single-choice fields with validation and optional omissions. Protocol tests verify reply formatting and refusal of secret questions without a secure input. Advanced MCP forms and URL elicitation are declined. Live tool-question and MCP provider round trips still need fixtures. |
+| Structured activity and review | The transcript renders bounded command output, file diffs, tool activity and review cards using the same parser for live items and loaded history. Agent Desktop read a real command output and a file change that App Server applied in a disposable workspace. It also started a custom inline review and read its completed card. The review picker also offers uncommitted changes, base branch and commit targets. Those three target modes have wire-format tests. |
+| Usage and context | The sidebar displays reported account windows, lifetime tokens, the model context window and per-chat token breakdown. The loopback provider supplied a 300-minute window at 11% used and a request with 16 total tokens. Agent Desktop verified both values in the live sidebar. Parser tests distinguish unavailable values from reported zero. A signed-in account's quota and lifetime readings are outside this fixture. |
 
-- [ ] Add chat search, pagination, rename, archive, pins and project grouping. The verified schema candidate for search is title-only. Establish how the official app treats content matches before claiming search parity.
-- [ ] Implement supported approvals, user input and sandbox selection. The current adapter declines supported approval requests and rejects other incoming request types.
-- [ ] Add structured tool/progress and review workflows with server events and paged history. Verify ownership of workspace, Git, worktree, terminal and file preview actions.
-- [ ] Display authoritative usage, context and rate-limit data, including unavailable and stale states.
+The remaining V1 verification work is tracked above. Chat search, chat-list pagination, rename, archive, pins and project management are deferred to V2. The broader inventory records protocol candidates and later capabilities.

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from queue import Queue
 import subprocess
+import time
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -80,7 +81,10 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         return any(value in (node.get("name"), node.get("value")) for node in tree)
 
     def click(name):
-        desktop("click", control(snapshot(), name, "Click", "button"))
+        tree = wait_for(lambda tree: any(node.get("name") == name and node.get("role") == "button"
+                                        and "Click" in (node.get("available_actions") or ())
+                                        for node in tree), f"the {name} action")
+        desktop("click", control(tree, name, "Click", "button"))
 
     def set_draft(text):
         update = desktop("set-value", control(snapshot(), "Message", "SetValue"), text,
@@ -224,7 +228,72 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         ):
             raise RuntimeError("The resumed request did not keep the diagram chat's context")
         wait_for(lambda tree: has_text(tree, COMPLETE), "the resumed chat reply")
-        print("Agent Desktop passed: streaming, model and reset, live sidebar, theme, diagram viewer, per-chat drafts, history and resume, and native picker cancellation.")
+        click("Usage and context")
+        wait_for(lambda tree: has_text(tree, "Latest request tokens · 16"), "authoritative chat token totals")
+        wait_for(lambda tree: any("300 min · 11.0% used" in (node.get("name") or "") for node in tree),
+                 "the rate-limit window reported by the fixture")
+        click("Refresh usage")
+        click("Hide usage details")
+
+        click("Sandbox permissions")
+        click("Read only · Ask")
+        send("OpenCodex fixture command decline")
+        wait_for(lambda tree: has_text(tree, "Command approval"), "a scoped command approval")
+        click("Decline")
+        declined = json.loads(received.get(timeout=15))
+        outcome = next(item for item in reversed(declined["input"]) if item.get("type") == "function_call_output")
+        if "fixture command output" in str(outcome.get("output")):
+            raise RuntimeError("The declined command ran")
+        wait_for(lambda tree: any(has_text(tree, status) for status in ("Command · Declined", "Command · Failed")),
+                 "the declined activity card")
+
+        wait_for(lambda tree: has_text(tree, "Send"), "Send after the declined command")
+        send("OpenCodex fixture command allow")
+        wait_for(lambda tree: has_text(tree, "Command approval"), "the second scoped approval")
+        click("Allow once")
+        allowed = json.loads(received.get(timeout=15))
+        outcome = next(item for item in reversed(allowed["input"]) if item.get("type") == "function_call_output")
+        if "fixture command output" not in str(outcome.get("output")):
+            raise RuntimeError(f"The approved local command did not return the expected output: {outcome}")
+        wait_for(lambda tree: has_text(tree, "Command · Completed"), "the completed command card")
+        click("Command · Completed")
+        wait_for(lambda tree: any("fixture command output" in (node.get("name") or "")
+                                  for node in tree), "the command output preview")
+
+        wait_for(lambda tree: has_text(tree, "Sandbox permissions"), "the idle permissions control")
+        click("Sandbox permissions")
+        click("Workspace write · Ask")
+        send("OpenCodex fixture file change")
+        patch_tree = wait_for(lambda tree: not received.empty() or has_text(tree, "Allow once"),
+                              "the patch output or its approval")
+        if received.empty():
+            desktop("click", control(patch_tree, "Allow once", "Click"))
+        request = json.loads(received.get(timeout=15))
+        patch_result = next((item for item in reversed(request["input"])
+                             if item.get("type") in ("custom_tool_call_output", "function_call_output")
+                             and item.get("call_id") == "call_patch"), None)
+        if not patch_result:
+            raise RuntimeError("The local patch did not produce a tool result")
+        changed_file = home / "review-fixture.txt"
+        if not changed_file.exists() or changed_file.read_text(encoding="utf-8").strip() != "local patch fixture":
+            raise RuntimeError(f"The patch did not create the expected disposable fixture file: {patch_result['output']}")
+        wait_for(lambda tree: has_text(tree, "File changes · Completed"), "the completed file change")
+        click("File changes · Completed")
+        wait_for(lambda tree: any("review-fixture.txt" in (node.get("name") or "")
+                                  and "local patch fixture" in (node.get("name") or "")
+                                  for node in tree), "the file diff")
+
+        wait_for(lambda tree: has_text(tree, "Review changes"), "the idle review control")
+        click("Review changes")
+        click("Custom instructions")
+        review_prompt = "Review the local fixture only"
+        desktop("set-value", control(snapshot(), "Review target", "SetValue"), review_prompt)
+        click("Start review")
+        request = received.get(timeout=15)
+        if review_prompt.encode() not in request:
+            raise RuntimeError("The inline review did not reach the loopback provider")
+        wait_for(lambda tree: has_text(tree, "Review · Completed"), "the completed inline review card")
+        print("Agent Desktop passed: existing chat workflows, sandbox selection, approval and decline, command output, file diffs, inline review, rate limits, and chat usage.")
     finally:
         release.set()
         # Close hides the live window. End only the exact disposable instance we launched.
@@ -263,11 +332,50 @@ def main():
                 reply = PARTIAL if hold else COMPLETE
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
+            self.send_header("x-codex-primary-used-percent", "11")
+            self.send_header("x-codex-primary-window-minutes", "300")
+            self.send_header("x-codex-primary-reset-at", str(int(time.time()) + 600))
             self.end_headers()
             response_id = uuid4().hex
             item = {"type": "message", "role": "assistant", "id": response_id,
                     "content": [{"type": "output_text", "text": ""}]}
             self.event("response.created", response={"id": response_id})
+            command_case = next((mode for mode in ("allow", "decline") if f"fixture command {mode}" in prompt), None)
+            if command_case:
+                call = f"call_{command_case}"
+                if not any(item.get("type") == "function_call_output" and item.get("call_id") == call
+                           for item in messages):
+                    self.event("response.output_item.done", item={
+                        "type": "function_call", "id": f"fc_{command_case}", "call_id": call,
+                        "name": "exec_command",
+                        "arguments": json.dumps({
+                            "cmd": "Write-Output 'fixture command output'",
+                            "sandbox_permissions": "require_escalated",
+                            "justification": "Run a harmless command in the disposable local fixture?",
+                        }),
+                    })
+                    self.complete(response_id)
+                    return
+            if "fixture file change" in prompt:
+                if not any(item.get("type") in ("custom_tool_call_output", "function_call_output")
+                           and item.get("call_id") == "call_patch"
+                           for item in messages):
+                    patch = "*** Begin Patch\n*** Add File: review-fixture.txt\n+local patch fixture\n*** End Patch"
+                    tool = next((tool for tool in json.loads(body).get("tools", [])
+                                 if tool.get("name") == "apply_patch"), None)
+                    if tool and tool["type"] == "custom":
+                        invocation = {"type":"custom_tool_call", "name":"apply_patch", "input":patch}
+                    elif tool:
+                        field = next(iter(tool.get("parameters", {}).get("properties", {"patch": {}})))
+                        invocation = {"type":"function_call", "name":"apply_patch", "arguments":json.dumps({field:patch})}
+                    else:
+                        invocation = {"type":"function_call", "name":"exec_command",
+                                      "arguments":json.dumps({"cmd": f"apply_patch <<'PATCH'\n{patch}\nPATCH"})}
+                    self.event("response.output_item.done", item={
+                        **invocation, "id": "patch_fixture", "call_id": "call_patch",
+                    })
+                    self.complete(response_id)
+                    return
             self.event("response.output_item.added", item=item)
             self.event("response.output_text.delta", delta=reply)
             if hold:
@@ -276,7 +384,14 @@ def main():
                 return
             item["content"][0]["text"] = reply
             self.event("response.output_item.done", item=item)
-            self.event("response.completed", response={"id": response_id})
+            self.complete(response_id)
+
+        def complete(self, response_id):
+            self.event("response.completed", response={"id": response_id, "usage": {
+                "input_tokens": 12, "output_tokens": 4, "total_tokens": 16,
+                "input_tokens_details": {"cached_tokens": 2},
+                "output_tokens_details": {"reasoning_tokens": 1},
+            }})
 
         def event(self, name, **data):
             self.wfile.write(f"event: {name}\ndata: {json.dumps(dict(type=name, **data))}\n\n".encode())
