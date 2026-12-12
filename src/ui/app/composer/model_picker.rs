@@ -1,8 +1,8 @@
 use std::{collections::HashMap, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, Context, Div, FontWeight, MouseButton, SharedString, Stateful, div,
-    ease_out_quint, prelude::*, rgb,
+    Animation, AnimationExt, Context, Div, FontWeight, MouseButton, SharedString, Stateful,
+    deferred, div, ease_out_quint, prelude::*, rgb,
 };
 
 use super::AppPreview;
@@ -141,7 +141,7 @@ impl ModelPicker {
                     Page::Effort => self.effort_panel(label, current, effort, colors, cx),
                     Page::Models => self.model_panel(models, current, colors, cx),
                 };
-                root.child(
+                root.child(deferred(
                     panel
                         .id("model-picker")
                         .absolute()
@@ -162,11 +162,9 @@ impl ModelPicker {
                         .with_animation(
                             ("model-picker-page", self.transition),
                             transition(),
-                            |panel, progress| {
-                                panel.opacity(progress).mb(ui_size(4. + 5. * progress))
-                            },
+                            |panel, progress| panel.mb(ui_size(4. + 5. * progress)),
                         ),
-                )
+                ))
             })
     }
 
