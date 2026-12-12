@@ -189,6 +189,7 @@ impl AppPreview {
                         };
                         div()
                             .w_full()
+                            .font_weight(gpui::FontWeight::NORMAL)
                             .px_6()
                             .py_3()
                             .child(chat_shell::column().child(this.message_view(

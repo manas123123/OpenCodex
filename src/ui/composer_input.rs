@@ -332,6 +332,7 @@ impl gpui::Render for ComposerInput {
             )
             .on_key_down(cx.listener(Self::on_key))
             .text_size(ui_size(13.))
+            .font_weight(gpui::FontWeight::NORMAL)
             .child(TextElement { input: cx.entity() })
     }
 }

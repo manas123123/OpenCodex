@@ -1,6 +1,7 @@
 //! Semantic visual tokens for the gallery. Values remain provisional until visual approval.
 
 pub(super) const BASE_REM: f32 = 16.;
+pub(super) const CHROME_WEIGHT: gpui::FontWeight = gpui::FontWeight::MEDIUM;
 
 /// A design length expressed at 100% zoom.
 pub(super) const fn ui_size(at_default_zoom: f32) -> gpui::Rems {

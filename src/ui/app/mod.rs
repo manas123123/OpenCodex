@@ -13,7 +13,7 @@ use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 
 use super::chat_shell;
 use super::composer_input::ComposerInput;
-use super::design::{BASE_REM, Colors, DARK, LIGHT};
+use super::design::{BASE_REM, CHROME_WEIGHT, Colors, DARK, LIGHT};
 use crate::codex::{Client, Event, Message, Role, ThreadSummary, TurnStatus};
 
 use conversation::DisplayMessage;
@@ -350,6 +350,7 @@ impl Render for AppPreview {
             .bg(rgb(colors.chrome))
             .text_color(rgb(colors.text))
             .font_family("Inter")
+            .font_weight(CHROME_WEIGHT)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.diagram.is_some() {
                     if event.keystroke.key == "escape" {

@@ -88,6 +88,7 @@ impl ChatPreview {
     fn transcript(&self) -> Div {
         let empty = !self.sample_selected && self.submitted.is_none();
         chat_shell::column().pt_8().pb_8()
+            .font_weight(FontWeight::NORMAL)
             .flex().flex_col().gap_6().text_size(ui_size(14.)).line_height(ui_size(23.))
             .when(empty, |view| view.pt_12().child(
                 div().text_center().text_size(ui_size(21.)).font_weight(FontWeight::SEMIBOLD).child("Start a chat"),
@@ -151,6 +152,7 @@ impl Render for ChatPreview {
             .flex()
             .flex_col()
             .font_family("Inter")
+            .font_weight(super::design::CHROME_WEIGHT)
             .text_color(rgb(DARK.text))
             .bg(rgb(DARK.chrome))
             .when(cfg!(windows), |view| {
