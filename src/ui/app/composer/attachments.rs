@@ -166,7 +166,11 @@ impl AppPreview {
                         .when(!self.turn.is_busy(), |chip| {
                             chip.child(on_activate(
                                 button(("remove-image", index), "×", colors, false)
-                                    .aria_label(format!("Remove image: {}", image.name()))
+                                    .aria_label(format!(
+                                        "Remove image {}: {}",
+                                        index + 1,
+                                        image.name()
+                                    ))
                                     .size(ui_size(23.))
                                     .px_0(),
                                 cx.listener(move |this, _, _, cx| {
@@ -245,7 +249,7 @@ mod tests {
             .unwrap();
 
         window.update(cx, |app, _, cx| app.pick_images(cx)).unwrap();
-        cx.simulate_path_prompt_response(|_| Some(vec![file]));
+        cx.simulate_path_prompt_response(|_| Some(vec![file.clone()]));
         cx.run_until_parked();
         window
             .update(cx, |app, window, cx| {
@@ -271,6 +275,25 @@ mod tests {
                 assert_eq!(names, ["fixture.png", "Pasted image"]);
                 assert!(!app.attachments.loading);
                 assert!(app.draft.read(cx).text.is_empty());
+            })
+            .unwrap();
+
+        window.update(cx, |app, _, cx| app.pick_images(cx)).unwrap();
+        cx.simulate_path_prompt_response(|_| Some(vec![file; 3]));
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert_eq!(app.attachments.draft(&None).len(), 2);
+                assert!(app.status.contains("up to four images"));
+                app.turn.begin(String::new());
+                app.on_event(
+                    crate::codex::Event::SendRejected("Fixture rejection".into()),
+                    window,
+                    cx,
+                );
+                assert!(!app.turn.is_busy());
+                assert_eq!(app.attachments.draft(&None).len(), 2);
+                assert!(app.status.contains("Fixture rejection"));
             })
             .unwrap();
     }
