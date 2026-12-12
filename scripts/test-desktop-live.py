@@ -36,16 +36,18 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
             for child in node.get("children") or ():
                 yield from nodes(child)
 
-    def snapshot(*arguments):
-        result = desktop("snapshot", "--window-id", window, "--max-depth", "20", *arguments)
+    def snapshot(*arguments, window_id=None):
+        limits = ("--max-depth", "12", "--timeout-ms", "8500") if window_id else ("--max-depth", "20")
+        result = desktop("snapshot", "--window-id", window_id or window, *limits, *arguments)
         if not result["complete"]:
             raise RuntimeError("Incomplete OpenCodex accessibility tree")
         return list(nodes(result["tree"]))
 
-    def control(tree, name, action):
+    def control(tree, name, action, role=None):
         matches = [
             node["ref_id"] for node in tree
             if node.get("name") == name and action in (node.get("available_actions") or ())
+            and (role is None or node.get("role") == role)
         ]
         if len(matches) != 1:
             raise RuntimeError(f"Expected one {name} control supporting {action}, found {len(matches)}")
@@ -64,8 +66,29 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
     def send(prompt):
         desktop("set-value", control(snapshot(), "Message", "SetValue"), prompt)
         desktop("click", control(snapshot(), "Send", "Click"))
-        if prompt.encode() not in received.get(timeout=10):
+        request = received.get(timeout=10)
+        if prompt.encode() not in request:
             raise RuntimeError("The loopback provider did not receive the submitted draft")
+        return json.loads(request)
+
+    def has_text(tree, value):
+        return any(value in (node.get("name"), node.get("value")) for node in tree)
+
+    def cancel_image_picker():
+        desktop("click", control(snapshot(), "Attach images", "Click"))
+        deadline = monotonic() + 6
+        while monotonic() < deadline:
+            dialogs = [
+                entry["id"] for entry in desktop("list-windows")
+                if entry["pid"] == launch["pid"] and entry["title"] == "Open"
+            ]
+            if len(dialogs) == 1:
+                break
+            sleep(0.1)
+        else:
+            raise RuntimeError("The test instance did not open its file picker")
+        dialog = dialogs[0]
+        desktop("click", control(snapshot(window_id=dialog), "Cancel", "Click"))
 
     (home / "config.toml").write_text(
         'model = "gpt-5.4"\nmodel_provider = "parity_loopback"\n'
@@ -88,21 +111,42 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
             raise RuntimeError("The accepted draft was not cleared")
         control(snapshot(), "Send", "Click")
 
-        send("OpenCodex fixture completion")
+        tree = snapshot()
+        desktop("toggle", control(tree, "Model and effort", "Toggle"))
+        tree = wait_for(lambda tree: any(node.get("name") == "Select model"
+                                        for node in tree), "model navigation")
+        desktop("click", control(tree, "Select model", "Click"))
+        tree = wait_for(lambda tree: any(node.get("name") == "GPT-6.2-Sol"
+                                        for node in tree), "the GPT-6.2-Sol catalog entry")
+        desktop("click", control(tree, "GPT-6.2-Sol", "Click"))
+        tree = wait_for(lambda tree: any(node.get("name") == "Low"
+                                        for node in tree), "the Low effort option")
+        desktop("click", control(tree, "Low", "Click"))
+        desktop("toggle", control(snapshot(), "Model and effort", "Toggle"))
+        request = send("OpenCodex fixture completion")
+        if request.get("model") != "gpt-6.2-sol" or (request.get("reasoning") or {}).get("effort") != "low":
+            raise RuntimeError(f"Unexpected model or effort: {request.get('model')}, {request.get('reasoning')}")
         tree = wait_for(lambda tree: any((node.get("name") or "").startswith("Connected")
                                          for node in tree)
                         and any(node.get("name") == "Send" for node in tree),
                         "a return to Send after successful completion")
         control(tree, "Send", "Click")
+        wait_for(lambda tree: has_text(tree, COMPLETE), "the completed reply in the transcript")
 
         send("OpenCodex fixture interruption")
         if not sent_delta.wait(timeout=7):
             raise RuntimeError("The fixture did not start streaming")
-        tree = snapshot("--wait-for", "button:Stop", "--wait-timeout", "7000")
+        tree = wait_for(lambda tree: has_text(tree, PARTIAL), "the partial reply before completion")
         desktop("click", control(tree, "Stop", "Click"))
         tree = snapshot("--wait-for", "status:Turn interrupted", "--wait-timeout", "7000")
         control(tree, "Send", "Click")
-        print("Agent Desktop passed: real App Server completion, interruption, and failure recovery.")
+        wait_for(lambda tree: has_text(tree, PARTIAL), "the retained partial reply after Stop")
+        cancel_image_picker()
+        wait_for(lambda tree: any(node.get("name") == "Attach images"
+                                  and "Click" in (node.get("available_actions") or ())
+                                  for node in tree), "the attachment action after cancel")
+
+        print("Agent Desktop passed: model and effort, streaming, Stop, failure recovery, and native picker cancellation.")
     finally:
         release.set()
         # Close hides the live window. End only the exact disposable instance we launched.
