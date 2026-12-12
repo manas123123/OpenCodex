@@ -15,19 +15,24 @@ from uuid import uuid4
 
 PARTIAL = "A partial fixture reply"
 COMPLETE = "A complete fixture reply"
+DIAGRAM = "flowchart LR\n    A[Start] --> B[Finish]"
 
 
 def run_test(binary, agent, home, server, received, sent_delta, release):
     session = f"opencodex-live-{uuid4().hex}"
 
-    def desktop(*arguments):
+    def desktop(*arguments, allow_pending_value=False):
         result = subprocess.run(
             [agent, *arguments, "--session", session],
             capture_output=True, text=True, encoding="utf-8", timeout=15,
         )
         response = json.loads(result.stdout)
         if not response["ok"]:
-            raise RuntimeError(f"{arguments[0]}: {response['error']}")
+            error = response["error"]
+            if (allow_pending_value and error.get("details", {}).get("kind") == "post_action_verification"
+                    and error.get("disposition", {}).get("delivery") == "delivered_unverified"):
+                return None
+            raise RuntimeError(f"{arguments[0]}: {error}")
         return response["data"]
 
     def nodes(node):
@@ -64,7 +69,7 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         raise RuntimeError(f"OpenCodex did not expose {description}. Exposed labels: {labels[:30]}")
 
     def send(prompt):
-        desktop("set-value", control(snapshot(), "Message", "SetValue"), prompt)
+        set_draft(prompt)
         desktop("click", control(snapshot(), "Send", "Click"))
         request = received.get(timeout=10)
         if prompt.encode() not in request:
@@ -73,6 +78,22 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
 
     def has_text(tree, value):
         return any(value in (node.get("name"), node.get("value")) for node in tree)
+
+    def click(name):
+        desktop("click", control(snapshot(), name, "Click", "button"))
+
+    def set_draft(text):
+        update = desktop("set-value", control(snapshot(), "Message", "SetValue"), text,
+                         allow_pending_value=True)
+        if update is None:
+            wait_for(lambda tree: desktop("get", control(tree, "Message", "SetValue"),
+                                          "--property", "value")["value"] == text,
+                     "the unverified draft write to settle")
+
+    def expect_draft(text):
+        editor = control(snapshot(), "Message", "SetValue")
+        if desktop("get", editor, "--property", "value")["value"] != text:
+            raise RuntimeError("The wrong draft was visible after navigation")
 
     def cancel_image_picker():
         desktop("click", control(snapshot(), "Attach images", "Click"))
@@ -91,13 +112,13 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         desktop("click", control(snapshot(window_id=dialog), "Cancel", "Click"))
 
     (home / "config.toml").write_text(
-        'model = "gpt-5.4"\nmodel_provider = "parity_loopback"\n'
+        'model = "gpt-5.4"\nmodel_reasoning_effort = "medium"\nmodel_provider = "parity_loopback"\n'
         '[model_providers.parity_loopback]\nname = "Parity loopback fixture"\n'
         f'base_url = "http://127.0.0.1:{server.server_port}/v1"\nwire_api = "responses"\n',
         encoding="utf-8",
     )
     launch = desktop("launch", binary, "--no-attach", "--cwd", str(home),
-                     "--env", f"CODEX_HOME={home}")
+                     "--env", f"CODEX_HOME={home}", "--env", f"OPENCODEX_WORKSPACE={home}")
     window = launch["window"]["id"]
     try:
         snapshot("--wait-for", "textfield:Message", "--wait-timeout", "7000")
@@ -146,7 +167,64 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
                                   and "Click" in (node.get("available_actions") or ())
                                   for node in tree), "the attachment action after cancel")
 
-        print("Agent Desktop passed: model and effort, streaming, Stop, failure recovery, and native picker cancellation.")
+        draft_a, draft_b = "Unsent in the first chat", "Unsent in the diagram chat"
+        title_a, title_b = "OpenCodex fixture failure", "OpenCodex fixture diagram"
+        set_draft(draft_a)
+        desktop("toggle", control(snapshot(), "Hide sidebar", "Toggle"))
+        wait_for(lambda tree: has_text(tree, "Show sidebar") and not has_text(tree, "New chat"),
+                 "a hidden live sidebar")
+        expect_draft(draft_a)
+        desktop("toggle", control(snapshot(), "Show sidebar", "Toggle"))
+        click("Light theme")
+        wait_for(lambda tree: has_text(tree, "Dark theme"), "the light theme selection")
+        click("Dark theme")
+        click("New chat")
+        expect_draft("")
+
+        desktop("toggle", control(snapshot(), "Model and effort", "Toggle"))
+        click("Select model")
+        click("GPT-6.2-Sol")
+        click("Low")
+        click("Select model")
+        click("Use chat settings")
+        desktop("toggle", control(snapshot(), "Model and effort", "Toggle"))
+        request = send(title_b)
+        if request.get("model") != "gpt-5.4" or (request.get("reasoning") or {}).get("effort") != "medium":
+            raise RuntimeError("Reset did not restore the fixture's default model and effort")
+
+        wait_for(lambda tree: has_text(tree, "Open Mermaid diagram"), "the inline diagram")
+        click("Open Mermaid diagram")
+        wait_for(lambda tree: has_text(tree, "Close diagram"), "the diagram viewer")
+        click("Zoom diagram in")
+        wait_for(lambda tree: has_text(tree, "Diagram zoom 125 percent"), "diagram zoom in")
+        click("Zoom diagram out")
+        wait_for(lambda tree: has_text(tree, "Diagram zoom 100 percent"), "diagram zoom out")
+        click("Zoom diagram in")
+        click("Fit")
+        wait_for(lambda tree: has_text(tree, "Diagram zoom 100 percent"), "diagram fit reset")
+        click("Source")
+        wait_for(lambda tree: any((node.get("name") or "").strip() == DIAGRAM for node in tree),
+                 "the diagram source in the viewer")
+        click("Diagram")
+        click("Close diagram")
+        wait_for(lambda tree: not has_text(tree, "Close diagram"), "the closed viewer")
+
+        set_draft(draft_b)
+        click(title_a)
+        wait_for(lambda tree: has_text(tree, "OpenCodex fixture completion"),
+                 "the first chat's restored history")
+        expect_draft(draft_a)
+        click(title_b)
+        wait_for(lambda tree: has_text(tree, "Open Mermaid diagram"), "the diagram chat's restored history")
+        expect_draft(draft_b)
+        resumed = send("OpenCodex fixture resume")
+        chat_key = request.get("prompt_cache_key")
+        if not chat_key or resumed.get("prompt_cache_key") != chat_key or not any(
+            title_b in json.dumps(item) for item in resumed["input"][:-1]
+        ):
+            raise RuntimeError("The resumed request did not keep the diagram chat's context")
+        wait_for(lambda tree: has_text(tree, COMPLETE), "the resumed chat reply")
+        print("Agent Desktop passed: streaming, model and reset, live sidebar, theme, diagram viewer, per-chat drafts, history and resume, and native picker cancellation.")
     finally:
         release.set()
         # Close hides the live window. End only the exact disposable instance we launched.
@@ -179,7 +257,10 @@ def main():
                 self.send_error(400, "Deliberate fixture failure")
                 return
             hold = "fixture interruption" in prompt
-            reply = PARTIAL if hold else COMPLETE
+            if "fixture diagram" in prompt:
+                reply = f"```mermaid\n{DIAGRAM}\n```"
+            else:
+                reply = PARTIAL if hold else COMPLETE
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
