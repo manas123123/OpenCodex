@@ -1,6 +1,8 @@
 use gpui::{Context, Div, KeyDownEvent, div, prelude::*};
 
+mod attachments;
 mod model_picker;
+pub(super) use attachments::Attachments;
 pub(super) use model_picker::ModelPicker;
 
 use super::AppPreview;
@@ -44,6 +46,10 @@ impl AppPreview {
                         cx.stop_propagation();
                     }
                 }))
+                .when(
+                    !self.attachments.draft(&self.selected_thread).is_empty(),
+                    |surface| surface.child(self.attachment_chips(colors, cx)),
+                )
                 .child(self.draft.clone())
                 .child(
                     div()
@@ -51,6 +57,8 @@ impl AppPreview {
                         .items_center()
                         .justify_end()
                         .gap_2()
+                        .child(self.attach_button(colors, cx))
+                        .child(div().flex_1())
                         .child(self.model_picker.view(
                             self.selected_thread.as_deref(),
                             self.can_send(),
@@ -63,7 +71,11 @@ impl AppPreview {
     }
 
     pub(super) fn can_send(&self) -> bool {
-        self.connected && !self.loading && !self.history_failed && !self.turn.is_busy()
+        self.connected
+            && !self.loading
+            && !self.history_failed
+            && !self.turn.is_busy()
+            && !self.attachments.loading
     }
 
     pub(super) fn interrupt_active(&mut self) {

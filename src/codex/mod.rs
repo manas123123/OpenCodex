@@ -1,9 +1,11 @@
 //! Narrow owner of the official App Server child and its 0.172.0 stdio protocol.
 //! No Codex history or credentials are read directly by this process.
 
+mod image;
 mod process;
 mod protocol;
 
+pub(crate) use image::{ImageAttachment, MAX_IMAGE_BYTES};
 pub(crate) use process::Client;
 
 const SUPPORTED_VERSION: &str = "codex-cli 0.172.0";
@@ -11,6 +13,12 @@ const SUPPORTED_VERSION: &str = "codex-cli 0.172.0";
 const SCHEMA_SHA256: &str = "0ACEE8C04A62C5F78C81D89AFAE41384833043A1908DEE07EFB22E4DE69DF46C";
 const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PROMPT_BYTES: usize = 16 * 1024;
+
+#[derive(Default)]
+pub(crate) struct Prompt {
+    pub text: String,
+    pub images: Vec<ImageAttachment>,
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct ThreadSummary {

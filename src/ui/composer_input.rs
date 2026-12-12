@@ -1,31 +1,50 @@
-//! Small single-line GPUI text field for the first text-only pipeline.
+//! Editable, wrapped text in the chat composer.
 
-use crate::ui::design::ui_size;
-
-use std::ops::Range;
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyDownEvent, LayoutId,
-    MouseButton, PaintQuad, Pixels, ShapedLine, Style, TextRun, UTF16Selection, Window, div, fill,
-    point, prelude::*, relative, rgb, size,
+    App, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, ElementInputHandler,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, HighlightStyle, Image, KeyDownEvent,
+    MouseButton, Pixels, Point, ScrollHandle, StyledText, TextLayout, UTF16Selection, Window,
+    canvas, div, fill, point, prelude::*, px, rgb, size,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::ui::design::Colors;
+use crate::ui::design::{Colors, ui_size};
+
+#[derive(Clone)]
+pub(in crate::ui) enum PastedImages {
+    Bitmap(Arc<Image>),
+    Files(Vec<PathBuf>),
+}
 
 pub(in crate::ui) struct ComposerInput {
     focus: FocusHandle,
     pub text: String,
-    selection: Range<usize>,
+    anchor: usize,
+    cursor: usize,
+    marked: Option<Range<usize>>,
+    dragging: bool,
+    layout: Option<TextLayout>,
+    scroll: ScrollHandle,
+    follow_caret: bool,
     colors: Colors,
 }
+
+impl EventEmitter<PastedImages> for ComposerInput {}
 
 impl ComposerInput {
     pub fn new(colors: Colors, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
             text: String::new(),
-            selection: 0..0,
+            anchor: 0,
+            cursor: 0,
+            marked: None,
+            dragging: false,
+            layout: None,
+            scroll: ScrollHandle::new(),
+            follow_caret: false,
             colors,
         }
     }
@@ -41,72 +60,195 @@ impl ComposerInput {
 
     pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.text = text;
-        let end = self.text.len();
-        self.selection = end..end;
+        self.cursor = self.text.len();
+        self.anchor = self.cursor;
+        self.marked = None;
+        self.dragging = false;
+        self.follow_caret = true;
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                if self.selection.is_empty() && self.selection.start > 0 {
-                    let previous = self.text[..self.selection.start]
-                        .char_indices()
-                        .last()
-                        .map_or(0, |(i, _)| i);
-                    self.selection.start = previous;
-                }
-                self.replace_text_in_range(None, "", window, cx);
-            }
-            "delete" => {
-                if self.selection.is_empty() && self.selection.end < self.text.len() {
-                    let next = self.text[self.selection.end..]
-                        .chars()
-                        .next()
-                        .map_or(0, char::len_utf8);
-                    self.selection.end += next;
-                }
-                self.replace_text_in_range(None, "", window, cx);
-            }
-            "left" => {
-                let pos = self.selection.start;
-                let previous = self.text[..pos].char_indices().last().map_or(0, |(i, _)| i);
-                self.selection = previous..previous;
-                window.notify_text_selection_changed(&self.focus);
-                cx.notify();
-            }
-            "right" => {
-                let pos = self.selection.end;
-                let next = pos + self.text[pos..].chars().next().map_or(0, char::len_utf8);
-                self.selection = next..next;
-                window.notify_text_selection_changed(&self.focus);
-                cx.notify();
-            }
-            "a" if event.keystroke.modifiers.control => {
-                self.selection = 0..self.text.len();
-                window.notify_text_selection_changed(&self.focus);
-                cx.notify();
-            }
-            _ => {}
-        }
+    fn selection(&self) -> Range<usize> {
+        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
     }
 
-    fn byte_offset_from_utf16(&self, offset: usize) -> usize {
-        let mut units = 0;
-        for (byte, ch) in self.text.char_indices() {
-            if units >= offset {
-                return byte;
-            }
-            units += ch.len_utf16();
+    fn move_to(&mut self, index: usize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor = index;
+        if !extend {
+            self.anchor = index;
         }
-        self.text.len()
+        self.follow_caret = true;
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn index_at(&self, point: Point<Pixels>) -> usize {
+        self.layout.as_ref().map_or(0, |layout| {
+            let index = layout
+                .index_for_position(point)
+                .unwrap_or_else(|index| index);
+            self.text.floor_char_boundary(index)
+        })
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        let control = modifiers.control || modifiers.platform;
+        match key {
+            "a" if control => {
+                self.anchor = 0;
+                self.move_to(self.text.len(), true, window, cx);
+            }
+            "c" | "x" if control => {
+                let selection = self.selection();
+                if !selection.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        self.text[selection].to_owned(),
+                    ));
+                    if key == "x" {
+                        self.replace_text_in_range(None, "", window, cx);
+                    }
+                }
+            }
+            "v" if control => {
+                if let Some(clipboard) = cx.read_from_clipboard() {
+                    if let Some(images) = clipboard.entries.iter().find_map(|entry| match entry {
+                        ClipboardEntry::ExternalPaths(paths) if !paths.0.is_empty() => {
+                            Some(PastedImages::Files(paths.0.to_vec()))
+                        }
+                        _ => None,
+                    }) {
+                        cx.emit(images);
+                    } else if let Some(index) = clipboard
+                        .entries
+                        .iter()
+                        .position(|entry| matches!(entry, ClipboardEntry::Image(_)))
+                    {
+                        if let Some(ClipboardEntry::Image(image)) =
+                            clipboard.entries.into_iter().nth(index)
+                        {
+                            cx.emit(PastedImages::Bitmap(Arc::new(image)));
+                        }
+                    } else if let Some(text) = clipboard.text() {
+                        self.replace_text_in_range(None, &text, window, cx);
+                    }
+                }
+            }
+            "backspace" | "delete" => {
+                if self.selection().is_empty() {
+                    self.anchor = edge(&self.text, self.cursor, key == "delete", control);
+                }
+                self.replace_text_in_range(None, "", window, cx);
+            }
+            "left" | "right" => {
+                let right = key == "right";
+                let selection = self.selection();
+                let next = if !modifiers.shift && !selection.is_empty() && !control {
+                    if right {
+                        selection.end
+                    } else {
+                        selection.start
+                    }
+                } else {
+                    edge(&self.text, self.cursor, right, control)
+                };
+                self.move_to(next, modifiers.shift, window, cx);
+            }
+            "up" | "down" => {
+                if let Some(position) = self
+                    .layout
+                    .as_ref()
+                    .and_then(|layout| layout.position_for_index(self.cursor))
+                {
+                    let step = if key == "down" { 1.5 } else { -0.5 };
+                    let next =
+                        self.index_at(point(position.x, position.y + window.line_height() * step));
+                    self.move_to(next, modifiers.shift, window, cx);
+                }
+            }
+            "home" | "end" => {
+                let next = if key == "home" {
+                    if control {
+                        0
+                    } else {
+                        self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1)
+                    }
+                } else if control {
+                    self.text.len()
+                } else {
+                    self.text[self.cursor..]
+                        .find('\n')
+                        .map_or(self.text.len(), |i| self.cursor + i)
+                };
+                self.move_to(next, modifiers.shift, window, cx);
+            }
+            "enter" if modifiers.shift => self.replace_text_in_range(None, "\n", window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn byte_offset(&self, utf16: usize) -> usize {
+        utf16_offset(&self.text, utf16)
     }
 
     fn to_utf16(&self, offset: usize) -> usize {
-        self.text[..offset.min(self.text.len())]
-            .encode_utf16()
-            .count()
+        self.text[..offset].encode_utf16().count()
+    }
+
+    fn replace(&mut self, range: Option<Range<usize>>, text: &str) -> Option<Range<usize>> {
+        let range = range
+            .map(|r| self.byte_offset(r.start)..self.byte_offset(r.end))
+            .or_else(|| self.marked.clone())
+            .unwrap_or_else(|| self.selection());
+        if range.start > range.end {
+            return None;
+        }
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        self.text.replace_range(range.clone(), &text);
+        self.cursor = range.start + text.len();
+        self.anchor = self.cursor;
+        self.follow_caret = true;
+        self.marked = None;
+        Some(range.start..self.cursor)
+    }
+}
+
+fn utf16_offset(text: &str, offset: usize) -> usize {
+    let mut units = 0;
+    for (byte, ch) in text.char_indices() {
+        if units >= offset {
+            return byte;
+        }
+        units += ch.len_utf16();
+    }
+    text.len()
+}
+
+fn edge(text: &str, cursor: usize, forward: bool, word: bool) -> usize {
+    if word {
+        let words = text.unicode_word_indices();
+        if forward {
+            words
+                .map(|(i, word)| i + word.len())
+                .find(|&end| end > cursor)
+                .unwrap_or(text.len())
+        } else {
+            words
+                .map(|(i, _)| i)
+                .take_while(|&start| start < cursor)
+                .last()
+                .unwrap_or(0)
+        }
+    } else if forward {
+        cursor + text[cursor..].graphemes(true).next().map_or(0, str::len)
+    } else {
+        text[..cursor]
+            .grapheme_indices(true)
+            .next_back()
+            .map_or(0, |(index, _)| index)
     }
 }
 
@@ -124,215 +266,248 @@ impl EntityInputHandler for ComposerInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let start = self.byte_offset_from_utf16(range.start);
-        let end = self.byte_offset_from_utf16(range.end);
+        let start = self.byte_offset(range.start);
+        let end = self.byte_offset(range.end);
         actual.replace(self.to_utf16(start)..self.to_utf16(end));
         Some(self.text.get(start..end)?.to_owned())
     }
+
     fn selected_text_range(
         &mut self,
         _: bool,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        let range = self.selection();
         Some(UTF16Selection {
-            range: self.to_utf16(self.selection.start)..self.to_utf16(self.selection.end),
-            reversed: false,
+            range: self.to_utf16(range.start)..self.to_utf16(range.end),
+            reversed: self.cursor < self.anchor,
         })
     }
+
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        None
+        self.marked
+            .as_ref()
+            .map(|range| self.to_utf16(range.start)..self.to_utf16(range.end))
     }
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        cx.notify();
+    }
+
     fn replace_text_in_range(
         &mut self,
         range: Option<Range<usize>>,
-        new_text: &str,
+        text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range
-            .map(|r| self.byte_offset_from_utf16(r.start)..self.byte_offset_from_utf16(r.end))
-            .unwrap_or(self.selection.clone());
-        if range.start > range.end || range.end > self.text.len() {
-            return;
+        if self.replace(range, text).is_some() {
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
         }
-        let clean = new_text.replace(['\r', '\n'], " ");
-        self.text.replace_range(range.clone(), &clean);
-        let cursor = range.start + clean.len();
-        self.selection = cursor..cursor;
-        window.notify_text_input_changed(&self.focus);
-        cx.notify();
     }
+
     fn replace_and_mark_text_in_range(
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
-        _: Option<Range<usize>>,
+        selected: Option<Range<usize>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace_text_in_range(range, text, window, cx);
+        if let Some(marked) = self.replace(range, text) {
+            if let Some(selected) = selected {
+                let text = &self.text[marked.clone()];
+                self.anchor = marked.start + utf16_offset(text, selected.start);
+                self.cursor = marked.start + utf16_offset(text, selected.end);
+            }
+            self.marked = (!marked.is_empty()).then_some(marked);
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
+        }
     }
+
     fn bounds_for_range(
         &mut self,
-        _: Range<usize>,
+        range: Range<usize>,
         bounds: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        Some(bounds)
+        let layout = self.layout.as_ref()?;
+        let start = layout.position_for_index(self.byte_offset(range.start))?;
+        let end = layout
+            .position_for_index(self.byte_offset(range.end))
+            .unwrap_or(start);
+        Some(Bounds::new(
+            start,
+            size(
+                if start.y == end.y {
+                    (end.x - start.x).max(px(1.))
+                } else {
+                    bounds.size.width
+                },
+                window.line_height(),
+            ),
+        ))
     }
+
     fn character_index_for_point(
         &mut self,
-        _: gpui::Point<Pixels>,
+        point: Point<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(self.to_utf16(self.text.len()))
+        Some(self.to_utf16(self.index_at(point)))
     }
+
     fn set_selected_text_range(
         &mut self,
         range: Range<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selection =
-            self.byte_offset_from_utf16(range.start)..self.byte_offset_from_utf16(range.end);
-        window.notify_text_selection_changed(&self.focus);
-        cx.notify();
+        self.anchor = self.byte_offset(range.start);
+        self.move_to(self.byte_offset(range.end), true, window, cx);
     }
+
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         Some(self.text.encode_utf16().count())
     }
 }
 
-struct TextElement {
-    input: Entity<ComposerInput>,
-}
-struct Prepaint {
-    line: ShapedLine,
-    cursor: Option<PaintQuad>,
-}
-
-impl Element for TextElement {
-    type RequestLayoutState = ();
-    type PrepaintState = Prepaint;
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
-        (window.request_layout(style, [], cx), ())
-    }
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Prepaint {
-        let input = self.input.read(cx);
-        let (text, color) = if input.text.is_empty() {
-            (
-                "Ask Codex to help with a task…",
-                rgb(input.colors.secondary_text).into(),
-            )
-        } else {
-            (input.text.as_str(), rgb(input.colors.text).into())
-        };
-        let style = window.text_style();
-        let run = TextRun {
-            len: text.len(),
-            font: style.font(),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = window.text_system().shape_line(
-            text.into(),
-            style.font_size.to_pixels(window.rem_size()),
-            &[run],
-            None,
-        );
-        let cursor = if input.focus.is_focused(window) {
-            let x = if input.text.is_empty() {
-                gpui::px(0.)
-            } else {
-                line.x_for_index(input.selection.end)
-            };
-            Some(fill(
-                Bounds::new(
-                    point(bounds.left() + x, bounds.top()),
-                    size(gpui::px(1.), bounds.bottom() - bounds.top()),
-                ),
-                rgb(input.colors.text),
-            ))
-        } else {
-            None
-        };
-        Prepaint { line, cursor }
-    }
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        prepaint: &mut Prepaint,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let focus = self.input.read(cx).focus.clone();
-        window.handle_input(
-            &focus,
-            ElementInputHandler::new(bounds, self.input.clone()),
-            cx,
-        );
-        let _ = prepaint.line.paint(
-            bounds.origin,
-            window.line_height(),
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-        if let Some(cursor) = prepaint.cursor.take() {
-            window.paint_quad(cursor);
-        }
-    }
-}
-
 impl gpui::Render for ComposerInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let empty = self.text.is_empty();
+        let text = if empty {
+            "Ask Codex to help with a task…".into()
+        } else if self.text.ends_with('\n') {
+            format!("{}\u{200b}", self.text)
+        } else {
+            self.text.clone()
+        };
+        let selection = self.selection();
+        let styled = StyledText::new(text).with_highlights((!selection.is_empty()).then_some((
+            selection,
+            HighlightStyle {
+                background_color: Some(rgb(self.colors.focus).opacity(0.32).into()),
+                ..Default::default()
+            },
+        )));
+        let layout = styled.layout().clone();
+        self.layout = Some(layout.clone());
+        let input = cx.entity();
+        let focus = self.focus.clone();
+        let cursor = self.cursor;
+        let text_color = self.colors.text;
+        let scroll = self.scroll.clone();
+        let follow = std::mem::take(&mut self.follow_caret);
+
         div()
+            .id("composer-edit")
+            .relative()
             .w_full()
-            .h(ui_size(30.))
-            .flex()
-            .items_center()
+            .min_h(ui_size(25.))
+            .max_h(ui_size(160.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
+            .text_size(ui_size(13.))
+            .line_height(ui_size(20.))
+            .font_weight(gpui::FontWeight::NORMAL)
+            .text_color(rgb(if empty {
+                self.colors.secondary_text
+            } else {
+                text_color
+            }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.dragging = true;
+                    this.move_to(
+                        this.index_at(event.position),
+                        event.modifiers.shift,
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                    if this.dragging && event.pressed_button == Some(MouseButton::Left) {
+                        this.move_to(this.index_at(event.position), true, window, cx);
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dragging = false),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dragging = false),
             )
             .on_key_down(cx.listener(Self::on_key))
-            .text_size(ui_size(13.))
-            .font_weight(gpui::FontWeight::NORMAL)
-            .child(TextElement { input: cx.entity() })
+            .child(styled)
+            .child(
+                canvas(
+                    |bounds, _, _| bounds,
+                    move |bounds, _, window, cx| {
+                        window.handle_input(
+                            &focus,
+                            ElementInputHandler::new(bounds, input.clone()),
+                            cx,
+                        );
+                        if focus.is_focused(window)
+                            && let Some(caret) = layout.position_for_index(cursor)
+                        {
+                            let height = window.line_height();
+                            window.paint_quad(fill(
+                                Bounds::new(caret, size(px(1.), height)),
+                                rgb(text_color),
+                            ));
+                            if follow {
+                                let visible = scroll.bounds();
+                                let correction = if caret.y < visible.top() {
+                                    visible.top() - caret.y
+                                } else if caret.y + height > visible.bottom() {
+                                    visible.bottom() - caret.y - height
+                                } else {
+                                    px(0.)
+                                };
+                                if correction != px(0.) {
+                                    let scroll = scroll.clone();
+                                    window.on_next_frame(move |window, _| {
+                                        let offset = scroll.offset();
+                                        scroll.set_offset(point(offset.x, offset.y + correction));
+                                        window.refresh();
+                                    });
+                                }
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movement_respects_graphemes_and_utf16_offsets() {
+        let text = "a👩‍💻 café";
+        let emoji_end = "a👩‍💻".len();
+        assert_eq!(edge(text, 1, true, false), emoji_end);
+        assert_eq!(edge(text, emoji_end, false, false), 1);
+        assert_eq!(edge(text, text.len(), false, true), emoji_end + 1);
+        assert_eq!(utf16_offset(text, "a👩‍💻".encode_utf16().count()), emoji_end);
     }
 }

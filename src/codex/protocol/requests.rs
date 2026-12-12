@@ -117,7 +117,10 @@ mod tests {
         requests.insert(
             1,
             Pending::NewThread {
-                text: "Hello".into(),
+                prompt: crate::codex::Prompt {
+                    text: "Hello".into(),
+                    ..Default::default()
+                },
                 settings: Default::default(),
             },
         );

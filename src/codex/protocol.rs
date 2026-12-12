@@ -8,7 +8,9 @@ use std::io::Write;
 use async_channel::Sender as EventSender;
 use serde_json::{Value, json};
 
-use super::{Event, HistoryTurn, Message, Model, ModelSettings, Role, ThreadSummary, TurnStatus};
+use super::{
+    Event, HistoryTurn, Message, Model, ModelSettings, Prompt, Role, ThreadSummary, TurnStatus,
+};
 
 pub(super) enum Pending {
     Initialize,
@@ -23,12 +25,12 @@ pub(super) enum Pending {
         prepend: bool,
     },
     NewThread {
-        text: String,
+        prompt: Prompt,
         settings: ModelSettings,
     },
     Resume {
         thread_id: String,
-        text: String,
+        prompt: Prompt,
         settings: ModelSettings,
     },
     Interrupt {
@@ -273,7 +275,7 @@ pub(super) fn handle_wire(
                 },
             );
         }
-        Pending::NewThread { text, settings } => {
+        Pending::NewThread { prompt, settings } => {
             let thread = parse_thread(&result["thread"])?;
             let id = thread.id.clone();
             start_turn(
@@ -281,7 +283,7 @@ pub(super) fn handle_wire(
                 pending,
                 SendTurn {
                     thread_id: id,
-                    text,
+                    prompt,
                     settings,
                     thread: Some(thread),
                 },
@@ -290,14 +292,14 @@ pub(super) fn handle_wire(
         }
         Pending::Resume {
             thread_id,
-            text,
+            prompt,
             settings,
         } => start_turn(
             stdin,
             pending,
             SendTurn {
                 thread_id,
-                text,
+                prompt,
                 settings,
                 thread: None,
             },
@@ -363,7 +365,7 @@ pub(super) fn handle_wire(
 
 struct SendTurn {
     thread_id: String,
-    text: String,
+    prompt: Prompt,
     settings: ModelSettings,
     thread: Option<ThreadSummary>,
 }
@@ -376,11 +378,18 @@ fn start_turn(
 ) -> Result<(), String> {
     let SendTurn {
         thread_id,
-        text,
+        prompt,
         settings,
         thread,
     } = send;
-    let mut params = json!({"threadId":thread_id,"input":[{"type":"text","text":text}],"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"}});
+    let mut input = Vec::with_capacity(prompt.images.len() + 1);
+    if !prompt.text.is_empty() {
+        input.push(json!({"type":"text","text":prompt.text}));
+    }
+    for attachment in &prompt.images {
+        input.push(json!({"type":"localImage","path":attachment.path()}));
+    }
+    let mut params = json!({"threadId":thread_id,"input":input,"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"}});
     let mut effective = read_settings(thread_settings, "reasoningEffort");
     if let Some(model) = settings.model {
         params["model"] = json!(model);
@@ -567,18 +576,28 @@ fn parse_thread(value: &Value) -> Result<ThreadSummary, String> {
 fn parse_message(item: &Value) -> Option<Message> {
     match field(item, "type")? {
         "userMessage" => {
-            let text = item
-                .get("content")?
-                .as_array()?
+            let content = item.get("content")?.as_array()?;
+            let text = content
                 .iter()
                 .filter(|input| field(input, "type") == Some("text"))
                 .filter_map(|input| field(input, "text"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            (!text.is_empty()).then_some(Message {
-                role: Role::User,
-                text,
-            })
+            if text.is_empty()
+                && content
+                    .iter()
+                    .any(|input| matches!(field(input, "type"), Some("image" | "localImage")))
+            {
+                Some(Message {
+                    role: Role::User,
+                    text: "Image attachment".into(),
+                })
+            } else {
+                (!text.is_empty()).then_some(Message {
+                    role: Role::User,
+                    text,
+                })
+            }
         }
         "agentMessage" => field(item, "text").map(|text| Message {
             role: agent_role(item),
@@ -620,7 +639,10 @@ mod tests {
                 1,
                 Pending::Resume {
                     thread_id: "chat".into(),
-                    text: "Hello".into(),
+                    prompt: Prompt {
+                        text: "Hello".into(),
+                        ..Prompt::default()
+                    },
                     settings: if explicit {
                         ModelSettings {
                             model: Some("picked".into()),
@@ -690,12 +712,54 @@ mod tests {
     }
 
     #[test]
+    fn image_only_turn_uses_a_local_image_without_blank_text() {
+        let (mut output, mut pending, events, _) = setup();
+        let image = crate::codex::ImageAttachment::from_bytes(
+            "Clipboard",
+            b"\x89PNG\r\n\x1a\nfixture",
+            1024,
+        )
+        .unwrap();
+        pending.insert(
+            1,
+            Pending::Resume {
+                thread_id: "chat".into(),
+                prompt: Prompt {
+                    text: String::new(),
+                    images: vec![image.clone()],
+                },
+                settings: ModelSettings::default(),
+            },
+        );
+        handle_wire(
+            json!({"id":1,"result":{"model":"inherited"}}),
+            &mut output,
+            &mut pending,
+            &events,
+        )
+        .unwrap();
+        let request: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(request["method"], "turn/start");
+        assert_eq!(
+            request["params"]["input"],
+            json!([{"type":"localImage","path":image.path()}])
+        );
+        assert_eq!(request["params"]["sandboxPolicy"]["type"], "readOnly");
+        let item =
+            json!({"type":"userMessage","content":[{"type":"localImage","path":"example.png"}]});
+        assert_eq!(parse_message(&item).unwrap().text, "Image attachment");
+    }
+
+    #[test]
     fn a_new_chat_and_its_early_notifications_wait_for_confirmed_turn_identity() {
         let (mut output, mut pending, events, received) = setup();
         pending.insert(
             1,
             Pending::NewThread {
-                text: "Hello".into(),
+                prompt: Prompt {
+                    text: "Hello".into(),
+                    ..Prompt::default()
+                },
                 settings: ModelSettings::default(),
             },
         );
@@ -740,12 +804,18 @@ mod tests {
     fn confirmed_send_rejections_are_scoped_and_never_publish_a_new_chat() {
         let requests = [
             Pending::NewThread {
-                text: "Hello".into(),
+                prompt: Prompt {
+                    text: "Hello".into(),
+                    ..Prompt::default()
+                },
                 settings: ModelSettings::default(),
             },
             Pending::Resume {
                 thread_id: "chat".into(),
-                text: "Hello".into(),
+                prompt: Prompt {
+                    text: "Hello".into(),
+                    ..Prompt::default()
+                },
                 settings: ModelSettings::default(),
             },
             Pending::StartTurn {

@@ -14,7 +14,7 @@ use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 use super::chat_shell;
 use super::composer_input::ComposerInput;
 use super::design::{BASE_REM, CHROME_WEIGHT, Colors, DARK, LIGHT};
-use crate::codex::{Client, Event, Message, Role, ThreadSummary, TurnStatus};
+use crate::codex::{Client, Event, Message, Prompt, Role, ThreadSummary, TurnStatus};
 
 use conversation::DisplayMessage;
 
@@ -35,6 +35,7 @@ pub(crate) struct AppPreview {
     loading_older: bool,
     turn: turn::Turn,
     model_picker: composer::ModelPicker,
+    attachments: composer::Attachments,
     threads: Vec<ThreadSummary>,
     selected_thread: Option<String>,
     messages: Vec<DisplayMessage>,
@@ -48,6 +49,14 @@ impl AppPreview {
         let client = Client::launch();
         let events = client.events.clone();
         let this = cx.weak_entity();
+        let draft = cx.new(|cx| ComposerInput::new(DARK, cx));
+        cx.subscribe(
+            &draft,
+            |this, _, images: &super::composer_input::PastedImages, cx| {
+                this.paste_images(images.clone(), cx);
+            },
+        )
+        .detach();
         window
             .spawn(cx, async move |cx| {
                 while let Ok(event) = events.recv().await {
@@ -79,12 +88,13 @@ impl AppPreview {
             loading_older: false,
             turn: Default::default(),
             model_picker: Default::default(),
+            attachments: Default::default(),
             threads: Vec::new(),
             selected_thread: None,
             messages: Vec::new(),
             older_cursor: None,
             status: "Connecting to Codexâ€¦".into(),
-            draft: cx.new(|cx| ComposerInput::new(DARK, cx)),
+            draft,
         }
     }
 
@@ -161,6 +171,7 @@ impl AppPreview {
                 settings,
             } => {
                 if let Some(draft) = self.turn.accept(turn_id) {
+                    let has_images = self.attachments.accepted(&self.selected_thread);
                     if let Some(thread) = thread {
                         self.selected_thread = Some(thread.id.clone());
                         self.threads.retain(|existing| existing.id != thread.id);
@@ -170,7 +181,11 @@ impl AppPreview {
                     self.model_picker.resolved.insert(thread_id, settings);
                     self.push_message(DisplayMessage::from(Message {
                         role: Role::User,
-                        text: draft.trim().to_owned(),
+                        text: if draft.trim().is_empty() && has_images {
+                            "Image attachment".into()
+                        } else {
+                            draft.trim().to_owned()
+                        },
                     }));
                     self.navigation.cancel_jump();
                     self.transcript.set_follow_mode(gpui::FollowMode::Tail);
@@ -249,6 +264,7 @@ impl AppPreview {
                 if !self.turn.finish(&turn_id) {
                     return;
                 }
+                self.attachments.finished();
                 self.status = if status == TurnStatus::Completed {
                     "Connected Â· read-only turns".into()
                 } else {
@@ -280,6 +296,7 @@ impl AppPreview {
             Event::InterruptFailed { .. } => {}
             Event::Notice(message) => self.status = message,
             Event::Disconnected(error) => {
+                self.attachments.finished();
                 self.connected = false;
                 let uncertain = self.turn.is_busy() && self.turn.id().is_none();
                 self.turn.fail();
@@ -311,14 +328,16 @@ impl AppPreview {
         }
         let draft = self.draft.read(cx).text.clone();
         let text = draft.trim().to_owned();
-        if text.is_empty() {
+        let images = self.attachments.draft(&self.selected_thread).to_vec();
+        if text.is_empty() && images.is_empty() {
             return;
         }
         let settings = self.model_picker.choice.clone();
-        if let Err(error) = self
-            .client
-            .send(self.selected_thread.clone(), text, settings)
-        {
+        if let Err(error) = self.client.send(
+            self.selected_thread.clone(),
+            Prompt { text, images },
+            settings,
+        ) {
             self.status = error;
             cx.notify();
             return;

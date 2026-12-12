@@ -3247,6 +3247,8 @@ dependencies = [
  "pulldown-cmark",
  "raw-window-handle",
  "serde_json",
+ "tempfile",
+ "unicode-segmentation",
  "windows 0.62.2",
 ]
 

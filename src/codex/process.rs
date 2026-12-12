@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 
 use super::protocol::{Pending, Requests, emit, handle_wire};
 use super::{
-    Event, MAX_LINE_BYTES, MAX_PROMPT_BYTES, ModelSettings, SCHEMA_SHA256, SUPPORTED_VERSION,
+    Event, MAX_LINE_BYTES, MAX_PROMPT_BYTES, ModelSettings, Prompt, SCHEMA_SHA256,
+    SUPPORTED_VERSION,
 };
 
 pub(super) enum Command {
@@ -29,7 +30,7 @@ pub(super) enum Command {
     },
     Send {
         thread_id: Option<String>,
-        text: String,
+        prompt: Prompt,
         settings: ModelSettings,
     },
     Interrupt {
@@ -96,13 +97,13 @@ impl Client {
     pub fn send(
         &self,
         thread_id: Option<String>,
-        text: String,
+        prompt: Prompt,
         settings: ModelSettings,
     ) -> Result<(), String> {
-        if text.trim().is_empty() {
+        if prompt.text.trim().is_empty() && prompt.images.is_empty() {
             return Err("Message is empty".into());
         }
-        if text.len() > MAX_PROMPT_BYTES {
+        if prompt.text.len() > MAX_PROMPT_BYTES {
             return Err("Message exceeds the 16 KiB first-slice limit".into());
         }
         if thread_id.is_none() && self.workspace.is_empty() {
@@ -112,7 +113,7 @@ impl Client {
         }
         self.enqueue(Command::Send {
             thread_id,
-            text,
+            prompt,
             settings,
         })
     }
@@ -281,23 +282,23 @@ fn run(
                 ),
                 Input::Command(Command::Send {
                     thread_id: None,
-                    text,
+                    prompt,
                     settings,
                 }) => pending.send(&mut stdin,
                     "thread/start",
                     json!({"cwd":workspace,"sandbox":"read-only","approvalPolicy":"never"}),
-                    Pending::NewThread { text, settings },
+                    Pending::NewThread { prompt, settings },
                 ),
                 Input::Command(Command::Send {
                     thread_id: Some(id),
-                    text,
+                    prompt,
                     settings,
                 }) => pending.send(&mut stdin,
                     "thread/resume",
                     json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":"never"}),
                     Pending::Resume {
                         thread_id: id,
-                        text,
+                        prompt,
                         settings,
                     },
                 ),
