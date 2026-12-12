@@ -6,34 +6,41 @@ pub(super) use attachments::Attachments;
 pub(super) use model_picker::ModelPicker;
 
 use super::AppPreview;
-use crate::ui::{chat_shell, composer_controls::ComposerIcon, design::Colors};
+use crate::ui::{
+    chat_shell, components::on_activate, composer_controls::ComposerIcon, design::Colors,
+};
 
 impl AppPreview {
     pub(super) fn composer(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
         let action = if self.turn.is_stopping() {
             ComposerIcon::Stop.button(colors, false).into_any_element()
         } else if self.turn.is_busy() {
-            ComposerIcon::Stop
-                .button(colors, true)
-                .on_click(cx.listener(|this, _, _, cx| {
+            on_activate(
+                ComposerIcon::Stop.button(colors, true),
+                cx.listener(|this, _, _, cx| {
                     this.turn.request_stop();
                     this.status = "Stopping…".into();
                     this.interrupt_active();
                     cx.notify();
-                }))
-                .into_any_element()
+                }),
+            )
+            .into_any_element()
         } else if self.can_send() {
-            ComposerIcon::Send
-                .button(colors, true)
-                .on_click(cx.listener(|this, _, _, cx| this.send_current(cx)))
-                .into_any_element()
+            on_activate(
+                ComposerIcon::Send.button(colors, true),
+                cx.listener(|this, _, _, cx| this.send_current(cx)),
+            )
+            .into_any_element()
         } else {
             ComposerIcon::Send.button(colors, false).into_any_element()
         };
         chat_shell::composer_inset().child(
             chat_shell::composer_surface(colors)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "enter" && !event.keystroke.modifiers.shift {
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "enter"
+                        && !event.keystroke.modifiers.shift
+                        && this.draft.read(cx).is_focused(window)
+                    {
                         this.send_current(cx);
                         cx.stop_propagation();
                     }

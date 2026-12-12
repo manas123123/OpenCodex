@@ -106,13 +106,22 @@ fn summarize_work(
 }
 
 impl AppPreview {
-    pub(super) fn top_bar(&self, colors: Colors) -> Div {
+    pub(super) fn top_bar(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
         let thread = self
             .selected_thread
             .as_ref()
             .and_then(|id| self.threads.iter().find(|t| &t.id == id));
         let title = thread.map_or("New chat", |t| t.title.as_str());
-        chat_shell::header(title.to_owned(), "Read only", colors)
+        let owner = cx.weak_entity();
+        let toggle =
+            chat_shell::sidebar_toggle(self.sidebar_visible, colors, move |visible, _, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    this.sidebar_visible = visible;
+                    this.transcript.remeasure();
+                    cx.notify();
+                });
+            });
+        chat_shell::header(title.to_owned(), "Read only", toggle, colors)
     }
 
     pub(super) fn transcript_state(cx: &Context<Self>) -> ListState {

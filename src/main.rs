@@ -46,6 +46,7 @@ fn main() {
                 window.set_window_title("OpenCodex · Chat design preview");
                 #[cfg(windows)]
                 ui::titlebar::install(window, cx);
+                quit_on_close(window, cx);
                 cx.new(ui::preview::ChatPreview::new)
             })
             .detach_and_log_err(cx);
@@ -64,14 +65,18 @@ fn main() {
                 if let Err(error) = tray::install(window) {
                     eprintln!("Could not register OpenCodex in the notification area: {error}");
                 }
-                window.on_window_should_close(cx, |_, cx| {
-                    cx.defer(|cx| cx.quit());
-                    true
-                });
+                quit_on_close(window, cx);
                 cx.new(|cx| ui::app::AppPreview::new(window, cx))
             })
             .detach_and_log_err(cx);
         }
         cx.activate(true);
+    });
+}
+
+fn quit_on_close(window: &mut gpui::Window, cx: &mut App) {
+    window.on_window_should_close(cx, |_, cx| {
+        cx.defer(|cx| cx.quit());
+        true
     });
 }

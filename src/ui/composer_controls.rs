@@ -42,6 +42,9 @@ impl ComposerIcon {
             )
         };
         control
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .when(!enabled, |control| control.aria_description("Unavailable"))
             .size(ui_size(diameter))
             .px_0()
             .rounded_full()

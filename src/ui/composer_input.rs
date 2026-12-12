@@ -58,6 +58,10 @@ impl ComposerInput {
         self.set_text(String::new(), window, cx);
     }
 
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
     pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.text = text;
         self.cursor = self.text.len();
@@ -399,6 +403,7 @@ impl gpui::Render for ComposerInput {
         let layout = styled.layout().clone();
         self.layout = Some(layout.clone());
         let input = cx.entity();
+        let semantic_input = input.downgrade();
         let focus = self.focus.clone();
         let cursor = self.cursor;
         let text_color = self.colors.text;
@@ -407,6 +412,17 @@ impl gpui::Render for ComposerInput {
 
         div()
             .id("composer-edit")
+            .role(gpui::Role::MultilineTextInput)
+            .aria_label("Message")
+            .aria_value(self.text.clone())
+            .aria_placeholder("Ask Codex to help with a task")
+            .on_a11y_action(gpui::AccessibleAction::SetValue, move |data, window, cx| {
+                if let Some(gpui::accesskit::ActionData::Value(value)) = data {
+                    let _ = semantic_input.update(cx, |input, cx| {
+                        input.set_text(value.to_string(), window, cx)
+                    });
+                }
+            })
             .relative()
             .w_full()
             .min_h(ui_size(25.))
@@ -414,6 +430,7 @@ impl gpui::Render for ComposerInput {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .track_focus(&self.focus)
+            .tab_stop(true)
             .cursor(CursorStyle::IBeam)
             .text_size(ui_size(13.))
             .line_height(ui_size(20.))

@@ -42,6 +42,14 @@ impl ModelPicker {
         self.transition = self.transition.wrapping_add(1);
     }
 
+    fn toggle(&mut self, was_open: bool, entry: Page) {
+        if was_open {
+            self.dismiss();
+        } else {
+            self.show(entry);
+        }
+    }
+
     pub fn view(
         &self,
         thread: Option<&str>,
@@ -93,12 +101,17 @@ impl ModelPicker {
         } else {
             Page::Models
         };
+        let picker = cx.weak_entity();
         div()
             .relative()
             .min_w_0()
             .child(
                 div()
                     .id("model-and-effort")
+                    .role(gpui::Role::Button)
+                    .aria_label("Model and effort")
+                    .aria_description(label.to_owned())
+                    .aria_expanded(page.is_some())
                     .h(ui_size(32.))
                     .px_3()
                     .min_w_0()
@@ -109,8 +122,29 @@ impl ModelPicker {
                     .text_size(ui_size(13.))
                     .when(enabled, |control| {
                         control
+                            .focusable()
+                            .tab_stop(true)
                             .cursor_pointer()
                             .hover(move |style| style.bg(rgb(colors.hover)))
+                            .focus_visible(move |style| style.bg(rgb(colors.hover)))
+                            .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                                let _ = picker.update(cx, |this, cx| {
+                                    this.model_picker.toggle(page.is_some(), entry);
+                                    cx.notify();
+                                });
+                            })
+                            .on_key_down(cx.listener(
+                                move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                        && !event.keystroke.modifiers.modified()
+                                        && !event.is_held
+                                    {
+                                        this.model_picker.toggle(page.is_some(), entry);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                },
+                            ))
                     })
                     .when(page.is_some(), |control| control.bg(rgb(colors.hover)))
                     .child(div().truncate().child(label.to_owned()))
@@ -126,11 +160,7 @@ impl ModelPicker {
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             if enabled {
-                                if page.is_some() {
-                                    this.model_picker.dismiss();
-                                } else {
-                                    this.model_picker.show(entry);
-                                }
+                                this.model_picker.toggle(page.is_some(), entry);
                                 cx.notify();
                             }
                         }),
@@ -144,6 +174,11 @@ impl ModelPicker {
                 root.child(deferred(
                     panel
                         .id("model-picker")
+                        .role(gpui::Role::Group)
+                        .aria_label(match page {
+                            Page::Effort => "Reasoning effort",
+                            Page::Models => "Select model",
+                        })
                         .absolute()
                         .bottom_full()
                         .right_0()
@@ -316,6 +351,16 @@ fn row(
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(if text == "‹" {
+            "Back to reasoning effort".into()
+        } else {
+            text.clone()
+        })
+        .aria_selected(trailing == "✓")
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |style| style.bg(rgb(colors.hover)).text_color(rgb(colors.focus)))
         .flex_shrink_0()
         .min_h(ui_size(30.))
         .px_2()

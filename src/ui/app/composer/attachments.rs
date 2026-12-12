@@ -138,9 +138,12 @@ impl AppPreview {
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let enabled = !self.turn.is_busy() && !self.attachments.loading;
         ComposerIcon::Attach
-            .button(colors, !self.turn.is_busy() && !self.attachments.loading)
-            .on_click(cx.listener(|this, _, _, cx| this.pick_images(cx)))
+            .button(colors, enabled)
+            .when(enabled, |button| {
+                button.on_click(cx.listener(|this, _, _, cx| this.pick_images(cx)))
+            })
     }
 
     pub(super) fn attachment_chips(&self, colors: Colors, cx: &mut Context<Self>) -> Div {

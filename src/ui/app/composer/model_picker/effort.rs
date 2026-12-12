@@ -86,6 +86,7 @@ impl Track {
                 )
             })
             .children(model.efforts.iter().enumerate().map(|(index, option)| {
+                let selected = Some(option.as_str()) == effort;
                 let model = model.id.clone();
                 let effort = option.clone();
                 let start = self.0.clone();
@@ -102,8 +103,15 @@ impl Track {
                     }
                 };
                 let apply_drag = apply.clone();
+                let apply_click = apply.clone();
                 div()
                     .id(("effort-stop", index))
+                    .role(gpui::Role::Button)
+                    .aria_label(name.clone())
+                    .aria_selected(selected)
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |style| style.bg(rgb(colors.hover)))
                     .flex_1()
                     .h_full()
                     .cursor_pointer()
@@ -119,6 +127,7 @@ impl Track {
                             apply_drag(this, cx);
                         }
                     }))
+                    .on_click(cx.listener(move |this, _, _, cx| apply_click(this, cx)))
                     .tooltip(move |_, cx| {
                         cx.new(|_| Hint {
                             name: name.clone(),

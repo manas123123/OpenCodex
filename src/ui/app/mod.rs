@@ -20,6 +20,7 @@ use conversation::DisplayMessage;
 
 pub(crate) struct AppPreview {
     dark: bool,
+    sidebar_visible: bool,
     zoom_percent: u16,
     transcript: gpui::ListState,
     navigation: navigation::Navigation,
@@ -73,6 +74,7 @@ impl AppPreview {
             .detach();
         Self {
             dark: true,
+            sidebar_visible: true,
             zoom_percent: 100,
             transcript: Self::transcript_state(cx),
             navigation: Default::default(),
@@ -370,6 +372,7 @@ impl Render for AppPreview {
             .text_color(rgb(colors.text))
             .font_family("Inter")
             .font_weight(CHROME_WEIGHT)
+            .on_key_down(super::handle_tab)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.diagram.is_some() {
                     if event.keystroke.key == "escape" {
@@ -415,10 +418,12 @@ impl Render for AppPreview {
                     .flex()
                     .flex_1()
                     .min_h(gpui::px(0.))
-                    .child(self.sidebar(cx, colors))
+                    .when(self.sidebar_visible, |body| {
+                        body.child(self.sidebar(cx, colors))
+                    })
                     .child(
                         chat_shell::panel(colors)
-                            .child(self.top_bar(colors))
+                            .child(self.top_bar(cx, colors))
                             .child(self.conversation(cx, colors))
                             .child(self.composer(cx, colors)),
                     ),

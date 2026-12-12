@@ -2,7 +2,7 @@
 
 use crate::ui::design::ui_size;
 
-use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, rgb};
+use gpui::{Div, ElementId, FontWeight, Role, SharedString, Stateful, div, prelude::*, rgb};
 
 use super::design::Colors;
 
@@ -43,8 +43,12 @@ pub(super) fn row(
     enabled: bool,
     colors: Colors,
 ) -> Stateful<Div> {
+    let title = title.into();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(title.trim_start_matches("+  ").to_owned())
+        .when(selected, |row| row.aria_description("Current chat"))
         .flex_shrink_0()
         .w_full()
         .px_2()
@@ -53,8 +57,13 @@ pub(super) fn row(
         .text_size(ui_size(13.))
         .when(selected, |row| row.bg(rgb(colors.selected)))
         .when(enabled, |row| {
-            row.cursor_pointer()
+            row.focusable()
+                .tab_stop(true)
+                .cursor_pointer()
                 .hover(move |style| style.bg(rgb(colors.hover)))
+                .focus_visible(move |style| {
+                    style.bg(rgb(colors.hover)).text_color(rgb(colors.focus))
+                })
         })
-        .child(div().min_w_0().truncate().child(title.into()))
+        .child(div().min_w_0().truncate().child(title))
 }

@@ -2,7 +2,9 @@
 
 use crate::ui::design::ui_size;
 
-use gpui::{Div, ElementId, Stateful, div, prelude::*, rgb};
+use std::rc::Rc;
+
+use gpui::{AccessibleAction, App, Div, ElementId, Role, Stateful, Window, div, prelude::*, rgb};
 
 use super::design::Colors;
 
@@ -19,6 +21,11 @@ pub(crate) fn button(
     };
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(text)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |style| style.border_color(rgb(colors.focus)))
         .h(ui_size(32.0))
         .px_3()
         .flex()
@@ -50,4 +57,18 @@ pub(crate) fn inactive_button(text: &'static str, colors: Colors) -> Div {
         .text_size(ui_size(13.0))
         .text_color(rgb(colors.secondary_text))
         .child(text)
+}
+
+/// Use the same command for pointer, keyboard, and accessibility activation.
+pub(super) fn on_activate(
+    control: Stateful<Div>,
+    handler: impl Fn(&(), &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let handler = Rc::new(handler);
+    let semantic = handler.clone();
+    control
+        .on_click(move |_, window, cx| handler(&(), window, cx))
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            semantic(&(), window, cx);
+        })
 }

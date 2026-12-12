@@ -2,9 +2,9 @@
 
 use crate::ui::design::ui_size;
 
-use gpui::{Div, FontWeight, SharedString, div, prelude::*, rgb};
+use gpui::{Div, FontWeight, IntoElement, SharedString, Stateful, div, prelude::*, rgb};
 
-use super::design::Colors;
+use super::{components::button, design::Colors};
 
 pub(super) fn panel(colors: Colors) -> Div {
     div()
@@ -21,7 +21,41 @@ pub(super) fn panel(colors: Colors) -> Div {
         .bg(rgb(colors.content))
 }
 
-pub(super) fn header(title: impl Into<SharedString>, detail: &'static str, colors: Colors) -> Div {
+pub(super) fn sidebar_toggle(
+    visible: bool,
+    colors: Colors,
+    update: impl Fn(bool, &mut gpui::Window, &mut gpui::App) + Clone + 'static,
+) -> Stateful<Div> {
+    let semantic_update = update.clone();
+    button(
+        "sidebar-toggle",
+        if visible {
+            "Hide sidebar"
+        } else {
+            "Show sidebar"
+        },
+        colors,
+        false,
+    )
+    .aria_toggled(if visible {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    })
+    .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+        semantic_update(!visible, window, cx)
+    })
+    .on_click(move |_, window, cx| update(!visible, window, cx))
+    .h(ui_size(27.))
+    .text_size(ui_size(11.))
+}
+
+pub(super) fn header(
+    title: impl Into<SharedString>,
+    detail: &'static str,
+    toggle: impl IntoElement,
+    colors: Colors,
+) -> Div {
     div()
         .flex_shrink_0()
         .px_6()
@@ -33,10 +67,18 @@ pub(super) fn header(title: impl Into<SharedString>, detail: &'static str, color
         .child(
             div()
                 .min_w_0()
-                .truncate()
-                .text_size(ui_size(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.into()),
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(toggle)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(ui_size(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.into()),
+                ),
         )
         .child(
             div()

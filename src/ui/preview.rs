@@ -5,8 +5,8 @@ use crate::ui::design::ui_size;
 use gpui::{Context, Div, Entity, FontWeight, KeyDownEvent, Render, Window, div, prelude::*, rgb};
 
 use super::{
-    chat_shell, chat_sidebar, composer_controls::ComposerIcon, composer_input::ComposerInput,
-    design::DARK,
+    chat_shell, chat_sidebar, components::on_activate, composer_controls::ComposerIcon,
+    composer_input::ComposerInput, design::DARK,
 };
 
 const SAMPLE_TITLE: &str = "Review the v1 chat layout";
@@ -20,6 +20,7 @@ enum TurnPreview {
 
 pub(crate) struct ChatPreview {
     sample_selected: bool,
+    sidebar_visible: bool,
     draft: Entity<ComposerInput>,
     submitted: Option<String>,
     turn: TurnPreview,
@@ -30,6 +31,7 @@ impl ChatPreview {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             sample_selected: true,
+            sidebar_visible: true,
             draft: cx.new(|cx| ComposerInput::new(DARK, cx)),
             submitted: None,
             turn: TurnPreview::Ready,
@@ -63,27 +65,27 @@ impl ChatPreview {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
         chat_sidebar::frame(DARK)
-            .child(
+            .child(on_activate(
                 chat_sidebar::row(
                     "preview-new-chat",
                     "+  New chat",
                     !self.sample_selected,
                     true,
                     DARK,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.show_chat(false, window, cx))),
-            )
+                ),
+                cx.listener(|this, _, window, cx| this.show_chat(false, window, cx)),
+            ))
             .child(chat_sidebar::heading(DARK))
-            .child(
+            .child(on_activate(
                 chat_sidebar::row(
                     "preview-sample",
                     SAMPLE_TITLE,
                     self.sample_selected,
                     true,
                     DARK,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.show_chat(true, window, cx))),
-            )
+                ),
+                cx.listener(|this, _, window, cx| this.show_chat(true, window, cx)),
+            ))
     }
 
     fn transcript(&self) -> Div {
@@ -92,7 +94,8 @@ impl ChatPreview {
             .font_weight(FontWeight::NORMAL)
             .flex().flex_col().gap_6().text_size(ui_size(14.)).line_height(ui_size(23.))
             .when(empty, |view| view.pt_12().child(
-                div().text_center().text_size(ui_size(21.)).font_weight(FontWeight::SEMIBOLD).child("Start a chat"),
+                div().id("preview-start-chat").role(gpui::Role::Heading).aria_label("Start a chat")
+                    .text_center().text_size(ui_size(21.)).font_weight(FontWeight::SEMIBOLD).child("Start a chat"),
             ))
             .when(self.sample_selected, |view| view
                 .child(Self::user_message("What should we verify in the first working version?"))
@@ -101,8 +104,11 @@ impl ChatPreview {
                     .child("Use the same long chat before and after the interface changes to compare scrolling and memory.")))
             .when_some(self.submitted.as_ref(), |view, text| view.child(Self::user_message(text.clone())))
             .when(!matches!(self.turn, TurnPreview::Ready), |view| view.child(
-                div().mt_1().text_size(ui_size(12.)).text_color(rgb(DARK.secondary_text))
-                    .child(if matches!(self.turn, TurnPreview::Running) { "Working · simulated" } else { "Stopped" }),
+                {
+                    let status = if matches!(self.turn, TurnPreview::Running) { "Working · simulated" } else { "Stopped" };
+                    div().id("preview-turn-status").role(gpui::Role::Status).aria_label(status)
+                        .mt_1().text_size(ui_size(12.)).text_color(rgb(DARK.secondary_text)).child(status)
+                },
             ))
     }
 
@@ -115,31 +121,32 @@ impl ChatPreview {
         chat_shell::composer_inset().child(
             chat_shell::composer_surface(DARK)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "enter" && !event.keystroke.modifiers.shift {
+                    if event.keystroke.key == "enter"
+                        && !event.keystroke.modifiers.shift
+                        && this.draft.read(cx).is_focused(window)
+                    {
                         this.send(window, cx);
                         cx.stop_propagation();
                     }
                 }))
                 .child(self.draft.clone())
                 .child(
-                    div().flex().justify_end().child(
+                    div().flex().justify_end().child(on_activate(
                         (if running {
                             ComposerIcon::Stop
                         } else {
                             ComposerIcon::Send
                         })
-                        .button(DARK, true)
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                if running {
-                                    this.turn = TurnPreview::Stopped;
-                                    cx.notify();
-                                } else {
-                                    this.send(window, cx);
-                                }
-                            },
-                        )),
-                    ),
+                        .button(DARK, true),
+                        cx.listener(move |this, _, window, cx| {
+                            if running {
+                                this.turn = TurnPreview::Stopped;
+                                cx.notify();
+                            } else {
+                                this.send(window, cx);
+                            }
+                        }),
+                    )),
                 ),
         )
     }
@@ -147,12 +154,14 @@ impl ChatPreview {
 
 impl Render for ChatPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let owner = cx.weak_entity();
         div()
             .size_full()
             .flex()
             .flex_col()
             .font_family("Inter")
             .font_weight(super::design::CHROME_WEIGHT)
+            .on_key_down(super::handle_tab)
             .text_color(rgb(DARK.text))
             .bg(rgb(DARK.chrome))
             .when(cfg!(windows), |view| {
@@ -163,7 +172,7 @@ impl Render for ChatPreview {
                     .flex()
                     .flex_1()
                     .min_h(gpui::px(0.))
-                    .child(self.sidebar(cx))
+                    .when(self.sidebar_visible, |body| body.child(self.sidebar(cx)))
                     .child(
                         chat_shell::panel(DARK)
                             .child(chat_shell::header(
@@ -173,6 +182,16 @@ impl Render for ChatPreview {
                                     "New chat"
                                 },
                                 "Design preview",
+                                chat_shell::sidebar_toggle(
+                                    self.sidebar_visible,
+                                    DARK,
+                                    move |visible, _, cx| {
+                                        let _ = owner.update(cx, |this, cx| {
+                                            this.sidebar_visible = visible;
+                                            cx.notify();
+                                        });
+                                    },
+                                ),
                                 DARK,
                             ))
                             .child(

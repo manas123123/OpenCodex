@@ -3,7 +3,11 @@ use crate::ui::design::ui_size;
 use gpui::{Context, Div, SharedString, Window, div, prelude::*, rgb};
 
 use super::AppPreview;
-use crate::ui::{chat_sidebar, components::button, design::Colors};
+use crate::ui::{
+    chat_sidebar,
+    components::{button, on_activate},
+    design::Colors,
+};
 
 impl AppPreview {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
@@ -15,8 +19,14 @@ impl AppPreview {
         };
         chat_sidebar::frame(colors)
             .child(
-                chat_sidebar::row("new-chat", "+  New chat", false, can_navigate, colors).on_click(
-                    cx.listener(|this, _, window, cx| this.select_chat(None, window, cx)),
+                chat_sidebar::row("new-chat", "+  New chat", false, can_navigate, colors).when(
+                    can_navigate,
+                    |row| {
+                        on_activate(
+                            row,
+                            cx.listener(|this, _, window, cx| this.select_chat(None, window, cx)),
+                        )
+                    },
                 ),
             )
             .child(chat_sidebar::heading(colors))
@@ -45,11 +55,14 @@ impl AppPreview {
                             can_navigate && self.connected,
                             colors,
                         )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.select_chat(Some(id.clone()), window, cx);
-                            },
-                        ))
+                        .when(can_navigate && self.connected, |row| {
+                            on_activate(
+                                row,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.select_chat(Some(id.clone()), window, cx);
+                                }),
+                            )
+                        })
                     })),
             )
             .child(
@@ -63,6 +76,9 @@ impl AppPreview {
                     .border_color(rgb(colors.border))
                     .child(
                         div()
+                            .id("chat-status")
+                            .role(gpui::Role::Status)
+                            .aria_label(self.status.clone())
                             .px_2()
                             .text_size(ui_size(11.))
                             .text_color(rgb(colors.secondary_text))
