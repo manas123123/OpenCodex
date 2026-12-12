@@ -16,13 +16,22 @@ use serde_json::{Value, json};
 
 use super::protocol::{Pending, Requests, emit, handle_wire};
 use super::{
-    Event, MAX_LINE_BYTES, MAX_PROMPT_BYTES, ModelSettings, Prompt, SCHEMA_SHA256,
-    SUPPORTED_VERSION,
+    Access, ApprovalAnswer, Event, MAX_LINE_BYTES, MAX_PROMPT_BYTES, ModelSettings, Prompt,
+    ReviewTarget, SCHEMA_SHA256, SUPPORTED_VERSION,
 };
 
 pub(super) enum Command {
     List,
     Models,
+    Usage,
+    ApprovalAnswer {
+        key: u64,
+        answer: ApprovalAnswer,
+    },
+    Review {
+        thread_id: String,
+        target: ReviewTarget,
+    },
     Load(String),
     LoadOlder {
         thread_id: String,
@@ -32,6 +41,7 @@ pub(super) enum Command {
         thread_id: Option<String>,
         prompt: Prompt,
         settings: ModelSettings,
+        access: Access,
     },
     Interrupt {
         thread_id: String,
@@ -110,6 +120,18 @@ impl Client {
     pub fn models(&self) -> Result<(), String> {
         self.enqueue(Command::Models)
     }
+
+    pub fn usage(&self) -> Result<(), String> {
+        self.enqueue(Command::Usage)
+    }
+
+    pub fn answer_approval(&self, key: u64, answer: ApprovalAnswer) -> Result<(), String> {
+        self.enqueue(Command::ApprovalAnswer { key, answer })
+    }
+
+    pub fn review(&self, thread_id: String, target: ReviewTarget) -> Result<(), String> {
+        self.enqueue(Command::Review { thread_id, target })
+    }
     pub fn load(&self, id: String) -> Result<(), String> {
         self.enqueue(Command::Load(id))
     }
@@ -128,6 +150,7 @@ impl Client {
         thread_id: Option<String>,
         prompt: Prompt,
         settings: ModelSettings,
+        access: Access,
     ) -> Result<(), String> {
         if prompt.text.trim().is_empty() && prompt.images.is_empty() {
             return Err("Message is empty".into());
@@ -144,6 +167,7 @@ impl Client {
             thread_id,
             prompt,
             settings,
+            access,
         })
     }
     fn enqueue(&self, command: Command) -> Result<(), String> {
@@ -293,6 +317,17 @@ fn run(
                     json!({"cwd":(!workspace.is_empty()).then_some(&workspace),"includeLayers":false}),
                     Pending::WorkspaceSettings,
                 )),
+                Input::Command(Command::Usage) => pending.send(
+                    &mut stdin, "account/rateLimits/read", Value::Null, Pending::RateLimits,
+                ).and_then(|()| pending.send(
+                    &mut stdin, "account/usage/read", Value::Null, Pending::AccountTokens,
+                )),
+                Input::Command(Command::ApprovalAnswer { key, answer }) => pending.answer_approval(&mut stdin, &events, key, answer),
+                Input::Command(Command::Review { thread_id, target }) => pending.send(
+                    &mut stdin, "thread/resume",
+                    json!({"threadId":thread_id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":"never"}),
+                    Pending::PrepareReview { thread_id, target },
+                ),
                 Input::Command(Command::Load(id)) => pending.send(&mut stdin,
                     "thread/turns/list",
                     json!({"threadId":id,"limit":10,"sortDirection":"desc","itemsView":"full"}),
@@ -313,22 +348,25 @@ fn run(
                     thread_id: None,
                     prompt,
                     settings,
+                    access,
                 }) => pending.send(&mut stdin,
                     "thread/start",
-                    json!({"cwd":workspace,"sandbox":"read-only","approvalPolicy":"never"}),
-                    Pending::NewThread { prompt, settings },
+                    json!({"cwd":workspace,"sandbox":access.sandbox(),"approvalPolicy":access.approval_policy()}),
+                    Pending::NewThread { prompt, settings, access },
                 ),
                 Input::Command(Command::Send {
                     thread_id: Some(id),
                     prompt,
                     settings,
+                    access,
                 }) => pending.send(&mut stdin,
                     "thread/resume",
-                    json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":"never"}),
+                    json!({"threadId":id,"excludeTurns":true,"sandbox":access.sandbox(),"approvalPolicy":access.approval_policy()}),
                     Pending::Resume {
                         thread_id: id,
                         prompt,
                         settings,
+                        access,
                     },
                 ),
                 Input::Command(Command::Interrupt { thread_id, turn_id }) => pending.send(&mut stdin,

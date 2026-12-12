@@ -49,6 +49,8 @@ impl AppPreview {
                     !self.attachments.draft(&self.selected_thread).is_empty(),
                     |surface| surface.child(self.attachment_chips(colors, cx)),
                 )
+                .children(self.approval_panel(cx, colors))
+                .children(self.review_panel(cx, colors))
                 .child(self.draft.clone())
                 .child(
                     div()
@@ -57,6 +59,8 @@ impl AppPreview {
                         .justify_end()
                         .gap_2()
                         .child(self.attach_button(colors, cx))
+                        .children(self.review_picker(cx, colors))
+                        .child(self.access_picker(cx, colors))
                         .child(div().flex_1())
                         .child(self.model_picker.view(
                             self.selected_thread.as_deref(),
@@ -74,6 +78,7 @@ impl AppPreview {
             && !self.loading
             && !self.history_failed
             && !self.turn.is_busy()
+            && !self.awaiting_approval()
             && !self.attachments.loading
     }
 

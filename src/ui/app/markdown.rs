@@ -63,6 +63,15 @@ pub(super) struct Block {
     spans: Vec<Span>,
 }
 
+pub(super) fn literal(text: &str) -> Block {
+    let mut spans = Vec::new();
+    add_text(&mut spans, text, false, false, false);
+    Block {
+        kind: BlockKind::Code(String::new()),
+        spans,
+    }
+}
+
 /// Keeps formatted history bounded even when the user loads many pages.
 #[derive(Default)]
 pub(super) struct Cache(RefCell<VecDeque<(usize, Rc<[Block]>)>>);

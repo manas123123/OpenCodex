@@ -65,6 +65,7 @@ impl AppPreview {
                         })
                     })),
             )
+            .child(self.usage_panel(cx, colors))
             .child(
                 div()
                     .flex_shrink_0()
@@ -124,6 +125,8 @@ impl AppPreview {
 
         if self.selected_thread != target {
             self.model_picker.choice = Default::default();
+            self.approvals.access = Default::default();
+            self.review = Default::default();
             self.model_picker.dismiss();
             let outgoing = self.selected_thread.take();
             let incoming_draft = self.chat_drafts.remove(&target).unwrap_or_default();
@@ -135,6 +138,7 @@ impl AppPreview {
             }
         }
         self.selected_thread = target;
+        self.clear_unowned_approvals(cx);
         self.messages.clear();
         self.formatted.clear();
         self.reset_navigation();
@@ -147,7 +151,7 @@ impl AppPreview {
         if self.loading {
             self.status = "Loading conversation…".into();
         } else if self.connected {
-            self.status = "Connected · read-only turns".into();
+            self.status = "Connected".into();
         }
         cx.notify();
     }

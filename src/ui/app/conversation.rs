@@ -2,7 +2,7 @@ use crate::ui::design::ui_size;
 
 use super::{AppPreview, markdown};
 use crate::{
-    codex::{HistoryTurn, Message, Role, TurnStatus},
+    codex::{ActivityKind, ActivityState, HistoryTurn, Message, Role, TurnStatus, append_activity},
     ui::{
         chat_shell,
         components::{button, on_activate},
@@ -42,6 +42,17 @@ impl DisplayMessage {
 
     pub(super) fn is_user(&self) -> bool {
         self.role == DisplayRole::Message(Role::User)
+    }
+
+    pub(super) fn inherit_activity_expansion(&mut self, previous: &Self) {
+        if matches!((self.role, previous.role),
+            (DisplayRole::Message(Role::Activity(current, _)), DisplayRole::Message(Role::Activity(old, _))) if current == old)
+        {
+            self.work_expanded = previous.work_expanded;
+            if previous.text.starts_with(&self.text) {
+                self.text.clone_from(&previous.text);
+            }
+        }
     }
 
     fn new(role: DisplayRole, text: String) -> Self {
@@ -131,7 +142,63 @@ impl AppPreview {
                     cx.notify();
                 });
             });
-        chat_shell::header(title.to_owned(), "Read only", toggle, colors)
+        chat_shell::header(
+            title.to_owned(),
+            self.approvals.access.label(),
+            toggle,
+            colors,
+        )
+    }
+
+    pub(super) fn approval_file_details(&self, item_id: &str) -> Option<&str> {
+        self.messages
+            .iter()
+            .rev()
+            .find(|message| {
+                message.item_id.as_deref() == Some(item_id)
+                    && matches!(
+                        message.role,
+                        DisplayRole::Message(Role::Activity(ActivityKind::FileChange, _))
+                    )
+                    && !message.text.is_empty()
+                    && !message.text.ends_with("… output preview limit reached")
+            })
+            .map(|message| message.text.as_str())
+    }
+
+    pub(super) fn append_activity_output(&mut self, item_id: &str, text: &str) {
+        if let Some((index, item)) =
+            self.messages
+                .iter_mut()
+                .enumerate()
+                .rev()
+                .find(|(_, message)| {
+                    message.item_id.as_deref() == Some(item_id)
+                        && matches!(message.role, DisplayRole::Message(Role::Activity(_, _)))
+                })
+        {
+            append_activity(&mut item.text, text);
+            if item.work_expanded {
+                self.transcript.remeasure_items(index..index + 1);
+            }
+        }
+    }
+
+    pub(super) fn finish_activity(&mut self, status: &TurnStatus) {
+        let state = match status {
+            TurnStatus::Completed => ActivityState::Completed,
+            TurnStatus::Interrupted => ActivityState::Interrupted,
+            _ => ActivityState::Failed,
+        };
+        for (index, message) in self.messages.iter_mut().enumerate() {
+            if message.item_id.is_some()
+                && let DisplayRole::Message(Role::Activity(kind, ActivityState::Running)) =
+                    message.role
+            {
+                message.role = DisplayRole::Message(Role::Activity(kind, state));
+                self.transcript.remeasure_items(index..index + 1);
+            }
+        }
     }
 
     pub(super) fn transcript_state(cx: &Context<Self>) -> ListState {
@@ -350,8 +417,17 @@ impl AppPreview {
         let text = indices
             .filter_map(|index| {
                 let message = self.messages.get(index)?;
-                if matches!(message.role, DisplayRole::Work { .. }) && !message.work_expanded {
+                if matches!(
+                    message.role,
+                    DisplayRole::Work { .. } | DisplayRole::Message(Role::Activity(_, _))
+                ) && !message.work_expanded
+                {
                     return None;
+                }
+                if matches!(message.role, DisplayRole::Message(Role::Activity(_, _))) {
+                    let block = markdown::literal(&message.text);
+                    let text = markdown::selected_text(&[block], index, &self.selection);
+                    return (!text.is_empty()).then_some(text);
                 }
                 let blocks =
                     self.formatted
@@ -436,6 +512,46 @@ impl AppPreview {
         };
         match message.role {
             DisplayRole::Message(Role::User) => chat_shell::user_bubble(colors).child(render()),
+            DisplayRole::Message(Role::Activity(kind, state)) => {
+                let title = format!("{} · {}", kind.label(), state.label());
+                div()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(colors.raised))
+                    .child(on_activate(
+                        button(("activity-details", index), "", colors, false)
+                            .aria_label(title.clone())
+                            .aria_description(if message.work_expanded {
+                                "Details open"
+                            } else {
+                                "Show details"
+                            })
+                            .child(title),
+                        {
+                            let owner = view.clone();
+                            move |_, _, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    if let Some(message) = this.messages.get_mut(index) {
+                                        message.work_expanded = !message.work_expanded;
+                                        this.selection.clear();
+                                        this.transcript.remeasure_items(index..index + 1);
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        },
+                    ))
+                    .when(message.work_expanded && !message.text.is_empty(), |card| {
+                        card.child(markdown::render(
+                            &[markdown::literal(&message.text)],
+                            colors,
+                            index,
+                            &self.selection,
+                            &self.transcript_focus,
+                            view,
+                        ))
+                    })
+            }
             DisplayRole::Message(_) => div().w_full().min_w_0().child(render()),
             DisplayRole::Interrupted => div().child(
                 div()

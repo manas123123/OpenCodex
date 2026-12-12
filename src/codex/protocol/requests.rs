@@ -10,12 +10,23 @@ use async_channel::Sender;
 use serde_json::{Value, json};
 
 use super::{Event, Pending, request_failed, write_json};
+use crate::codex::approval::{self, ApprovalAnswer, Reply};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct PendingApproval {
+    key: u64,
+    id: Value,
+    thread: String,
+    turn: Option<String>,
+    reply: Reply,
+}
 
 pub(in crate::codex) struct Requests {
     next_id: u64,
     pending: HashMap<u64, (Instant, Pending)>,
+    next_approval: u64,
+    approvals: Vec<PendingApproval>,
 }
 
 impl Default for Requests {
@@ -23,11 +34,100 @@ impl Default for Requests {
         Self {
             next_id: 1,
             pending: HashMap::new(),
+            next_approval: 1,
+            approvals: Vec::new(),
         }
     }
 }
 
 impl Requests {
+    pub(super) fn receive_approval(
+        &mut self,
+        stdin: &mut impl Write,
+        events: &Sender<Event>,
+        method: &str,
+        id: &Value,
+        params: &Value,
+    ) -> Result<(), String> {
+        if !(id.is_string() || id.is_i64() || id.is_u64()) {
+            return Err("Invalid App Server request ID".into());
+        }
+        if self.approvals.iter().any(|active| &active.id == id) {
+            return Err("Duplicate App Server request ID".into());
+        }
+        if self.approvals.len() < 16
+            && let Some((approval, reply)) = approval::decode(method, params, self.next_approval)
+        {
+            self.next_approval = self
+                .next_approval
+                .checked_add(1)
+                .ok_or("Approval counter overflow")?;
+            self.approvals.push(PendingApproval {
+                key: approval.key,
+                id: id.clone(),
+                thread: approval.thread_id.clone(),
+                turn: approval.turn_id.clone(),
+                reply,
+            });
+            super::emit(events, Event::Approval(approval));
+            return Ok(());
+        }
+        let response = match approval::refuse(method) {
+            Some(result) => json!({"id":id,"result":result}),
+            None => {
+                json!({"id":id,"error":{"code":-32601,"message":"Unsupported App Server request"}})
+            }
+        };
+        write_json(stdin, response)?;
+        super::emit(
+            events,
+            Event::Notice(format!("App Server request unavailable: {method}")),
+        );
+        Ok(())
+    }
+
+    pub fn answer_approval(
+        &mut self,
+        stdin: &mut impl Write,
+        events: &Sender<Event>,
+        key: u64,
+        answer: ApprovalAnswer,
+    ) -> Result<(), String> {
+        let Some(index) = self.approvals.iter().position(|active| active.key == key) else {
+            super::emit(events, Event::ApprovalResolved(key));
+            return Ok(());
+        };
+        let request = &self.approvals[index];
+        if let Some(result) = request.reply.result(answer) {
+            write_json(stdin, json!({"id":request.id,"result":result}))?;
+            self.approvals.swap_remove(index);
+            super::emit(events, Event::ApprovalResolved(key));
+        } else {
+            super::emit(events, Event::ApprovalRejected(key));
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve_approval(&mut self, events: &Sender<Event>, thread: &str, id: &Value) {
+        if let Some(index) = self
+            .approvals
+            .iter()
+            .position(|active| &active.id == id && active.thread == thread)
+        {
+            let active = self.approvals.swap_remove(index);
+            super::emit(events, Event::ApprovalResolved(active.key));
+        }
+    }
+
+    pub(super) fn resolve_turn(&mut self, events: &Sender<Event>, thread: &str, turn: &str) {
+        self.approvals.retain(|active| {
+            let done = active.thread == thread && active.turn.as_deref() == Some(turn);
+            if done {
+                super::emit(events, Event::ApprovalResolved(active.key));
+            }
+            !done
+        });
+    }
     pub fn send(
         &mut self,
         stdin: &mut impl Write,
@@ -84,6 +184,120 @@ mod tests {
     use super::*;
 
     #[test]
+    fn approvals_round_trip_only_the_matching_wire_id_and_reject_a_late_click() {
+        let mut requests = Requests::default();
+        let (events, received) = async_channel::bounded(16);
+        let mut wire = Vec::new();
+        requests
+            .receive_approval(
+                &mut wire,
+                &events,
+                "item/permissions/requestApproval",
+                &json!("permission-1"),
+                &json!({
+                    "itemId":"item","threadId":"chat","turnId":"turn",
+                    "permissions":{"fileSystem":{"write":["C:/fixture"]}}
+                }),
+            )
+            .unwrap();
+        let Event::Approval(approval) = received.try_recv().unwrap() else {
+            panic!("expected a request")
+        };
+        assert!(wire.is_empty());
+        requests.resolve_approval(&events, "another-chat", &json!("permission-1"));
+        requests
+            .answer_approval(&mut wire, &events, approval.key, ApprovalAnswer::Allow)
+            .unwrap();
+        let response: Value = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(
+            response,
+            json!({"id":"permission-1","result":{
+                "permissions":{"fileSystem":{"write":["C:/fixture"]}},"scope":"turn"
+            }})
+        );
+        assert!(
+            matches!(received.try_recv(), Ok(Event::ApprovalResolved(key)) if key == approval.key)
+        );
+        wire.clear();
+        requests
+            .answer_approval(&mut wire, &events, approval.key, ApprovalAnswer::Allow)
+            .unwrap();
+        assert!(wire.is_empty());
+    }
+
+    #[test]
+    fn resolving_or_finishing_a_request_prevents_a_later_grant() {
+        let mut requests = Requests::default();
+        let (events, received) = async_channel::bounded(16);
+        let mut wire = Vec::new();
+        let details =
+            json!({"threadId":"chat","turnId":"turn","command":"echo fixture","itemId":"item"});
+        requests
+            .receive_approval(
+                &mut wire,
+                &events,
+                "item/commandExecution/requestApproval",
+                &json!(8),
+                &details,
+            )
+            .unwrap();
+        let Event::Approval(request) = received.try_recv().unwrap() else {
+            panic!("expected a request")
+        };
+        requests.resolve_turn(&events, "chat", "turn");
+        requests
+            .answer_approval(&mut wire, &events, request.key, ApprovalAnswer::Allow)
+            .unwrap();
+        assert!(wire.is_empty());
+    }
+
+    #[test]
+    fn tool_answers_use_the_supplied_question_ids_and_validate_choices() {
+        let mut requests = Requests::default();
+        let (events, received) = async_channel::bounded(16);
+        let mut wire = Vec::new();
+        let details = json!({"threadId":"chat","turnId":"turn","questions":[
+            {"id":"choice","question":"Choose","options":[{"label":"Yes","description":"Proceed with the local fixture"}]},
+            {"id":"note","question":"Note"}
+        ]});
+        requests
+            .receive_approval(
+                &mut wire,
+                &events,
+                "item/tool/requestUserInput",
+                &json!("ask"),
+                &details,
+            )
+            .unwrap();
+        let Event::Approval(request) = received.try_recv().unwrap() else {
+            panic!("expected a request")
+        };
+        requests
+            .answer_approval(
+                &mut wire,
+                &events,
+                request.key,
+                ApprovalAnswer::Answers(vec!["No".into(), "Note".into()]),
+            )
+            .unwrap();
+        assert!(wire.is_empty());
+        requests
+            .answer_approval(
+                &mut wire,
+                &events,
+                request.key,
+                ApprovalAnswer::Answers(vec!["Yes".into(), "Note".into()]),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&wire).unwrap(),
+            json!({"id":"ask","result":{
+                "answers":{"choice":{"answers":["Yes"]},"note":{"answers":["Note"]}}
+            }})
+        );
+    }
+
+    #[test]
     fn expiry_is_scoped_and_late_responses_cannot_restart_an_operation() {
         let now = Instant::now();
         let mut requests = Requests::default();
@@ -117,6 +331,7 @@ mod tests {
         requests.insert(
             1,
             Pending::NewThread {
+                access: Default::default(),
                 prompt: crate::codex::Prompt {
                     text: "Hello".into(),
                     ..Default::default()

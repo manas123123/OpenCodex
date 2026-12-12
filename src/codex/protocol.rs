@@ -9,7 +9,8 @@ use async_channel::Sender as EventSender;
 use serde_json::{Value, json};
 
 use super::{
-    Event, HistoryTurn, Message, Model, ModelSettings, Prompt, Role, ThreadSummary, TurnStatus,
+    Access, ActivityKind, ActivityState, Event, HistoryTurn, Message, Model, ModelSettings, Prompt,
+    ReviewTarget, Role, ThreadSummary, TurnStatus, append_activity,
 };
 
 pub(super) enum Pending {
@@ -20,6 +21,17 @@ pub(super) enum Pending {
         pages_left: u8,
     },
     WorkspaceSettings,
+    RateLimits,
+    AccountTokens,
+    PrepareReview {
+        thread_id: String,
+        target: ReviewTarget,
+    },
+    Review {
+        thread_id: String,
+        early: Vec<Event>,
+        early_bytes: usize,
+    },
     Load {
         thread_id: String,
         prepend: bool,
@@ -27,11 +39,13 @@ pub(super) enum Pending {
     NewThread {
         prompt: Prompt,
         settings: ModelSettings,
+        access: Access,
     },
     Resume {
         thread_id: String,
         prompt: Prompt,
         settings: ModelSettings,
+        access: Access,
     },
     Interrupt {
         thread_id: String,
@@ -66,23 +80,32 @@ pub(super) fn handle_wire(
 ) -> Result<(), String> {
     if let Some(method) = value.get("method").and_then(Value::as_str) {
         if let Some(id) = value.get("id") {
-            let response = match method {
-                "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-                    json!({"id":id,"result":{"decision":"cancel"}})
-                }
-                _ => {
-                    json!({"id":id,"error":{"code":-32601,"message":"OpenCodex does not support this request"}})
-                }
-            };
-            write_json(stdin, response)?;
-            emit(
-                events,
-                Event::Notice(format!("Unsupported App Server request: {method}")),
-            );
-            return Ok(());
+            return pending.receive_approval(stdin, events, method, id, &value["params"]);
         }
         let params = &value["params"];
         match method {
+            "serverRequest/resolved" => {
+                if let Some(thread_id) = field(params, "threadId") {
+                    pending.resolve_approval(events, thread_id, &params["requestId"]);
+                }
+            }
+            "account/rateLimits/updated" => {
+                emit(
+                    events,
+                    Event::RateLimits(Ok(super::usage::rate_limits(params))),
+                );
+            }
+            "thread/tokenUsage/updated" => {
+                if let Some(thread_id) = field(params, "threadId") {
+                    emit(
+                        events,
+                        Event::ThreadTokens {
+                            thread_id: thread_id.into(),
+                            usage: super::usage::tokens(&params["tokenUsage"]),
+                        },
+                    );
+                }
+            }
             "item/agentMessage/delta" => {
                 if let (Some(thread_id), Some(turn_id), Some(item_id), Some(text)) = (
                     field(params, "threadId"),
@@ -104,29 +127,80 @@ pub(super) fn handle_wire(
                     return Err("Malformed agent message delta".into());
                 }
             }
-            "item/completed" => {
+            "item/started" | "item/completed" => {
                 let item = &params["item"];
-                if field(item, "type") == Some("agentMessage") {
-                    if let (Some(thread_id), Some(turn_id), Some(item_id), Some(text)) = (
+                let message =
+                    if field(item, "type") == Some("agentMessage") && method == "item/completed" {
+                        field(item, "text").map(|text| Message {
+                            role: agent_role(item),
+                            text: text.into(),
+                        })
+                    } else {
+                        super::activity::parse_item(item, method == "item/completed")
+                    };
+                if let Some(message) = message {
+                    if let (Some(thread_id), Some(turn_id), Some(item_id)) = (
                         field(params, "threadId"),
                         field(params, "turnId"),
                         field(item, "id"),
-                        field(item, "text"),
                     ) {
                         emit_turn(
                             pending,
                             events,
                             Event::AgentMessage {
                                 item_id: item_id.into(),
-                                role: agent_role(item),
+                                role: message.role,
                                 thread_id: thread_id.into(),
                                 turn_id: turn_id.into(),
-                                text: text.into(),
+                                text: message.text,
                             },
                         )?;
                     } else {
-                        return Err("Malformed agent message completion".into());
+                        return Err("Malformed App Server thread item".into());
                     }
+                }
+            }
+            "item/commandExecution/outputDelta" | "item/fileChange/outputDelta" => {
+                if let (Some(thread_id), Some(turn_id), Some(item_id), Some(delta)) = (
+                    field(params, "threadId"),
+                    field(params, "turnId"),
+                    field(params, "itemId"),
+                    field(params, "delta"),
+                ) {
+                    let mut text = String::new();
+                    append_activity(&mut text, delta);
+                    emit_turn(
+                        pending,
+                        events,
+                        Event::ActivityOutput {
+                            thread_id: thread_id.into(),
+                            turn_id: turn_id.into(),
+                            item_id: item_id.into(),
+                            text,
+                        },
+                    )?;
+                }
+            }
+            "turn/diff/updated" => {
+                if let (Some(thread_id), Some(turn_id), Some(diff)) = (
+                    field(params, "threadId"),
+                    field(params, "turnId"),
+                    field(params, "diff"),
+                ) && !diff.is_empty()
+                {
+                    let mut text = String::new();
+                    append_activity(&mut text, diff);
+                    emit_turn(
+                        pending,
+                        events,
+                        Event::AgentMessage {
+                            thread_id: thread_id.into(),
+                            turn_id: turn_id.into(),
+                            item_id: format!("turn-diff:{turn_id}"),
+                            text,
+                            role: Role::Activity(ActivityKind::Diff, ActivityState::Completed),
+                        },
+                    )?;
                 }
             }
             "turn/completed" => {
@@ -135,6 +209,7 @@ pub(super) fn handle_wire(
                     field(&params["turn"], "id"),
                     field(&params["turn"], "status"),
                 ) {
+                    pending.resolve_turn(events, thread_id, turn_id);
                     emit_turn(
                         pending,
                         events,
@@ -182,6 +257,48 @@ pub(super) fn handle_wire(
         .get("result")
         .ok_or("App Server response missing result")?;
     match kind {
+        Pending::PrepareReview { thread_id, target } => {
+            pending.send(
+                stdin,
+                "review/start",
+                json!({
+                    "threadId":thread_id,"delivery":"inline","target":target.wire(),
+                }),
+                Pending::Review {
+                    thread_id,
+                    early: Vec::new(),
+                    early_bytes: 0,
+                },
+            )?;
+        }
+        Pending::Review {
+            thread_id, early, ..
+        } => {
+            let turn_id = field(&result["turn"], "id").ok_or("Review start missing turn ID")?;
+            if field(result, "reviewThreadId") != Some(&thread_id) {
+                return Err("App Server returned an unexpected review chat".into());
+            }
+            emit(
+                events,
+                Event::ReviewAccepted {
+                    thread_id,
+                    turn_id: turn_id.into(),
+                },
+            );
+            for event in early {
+                if turn_scope(&event).is_some_and(|(_, id, _)| id == turn_id) {
+                    emit(events, event);
+                }
+            }
+        }
+        Pending::RateLimits => emit(
+            events,
+            Event::RateLimits(Ok(super::usage::rate_limits(result))),
+        ),
+        Pending::AccountTokens => emit(
+            events,
+            Event::AccountTokens(Ok(result["summary"]["lifetimeTokens"].as_u64())),
+        ),
         Pending::Initialize => {
             for name in ["codexHome", "platformFamily", "platformOs", "userAgent"] {
                 if field(result, name).is_none() {
@@ -275,7 +392,11 @@ pub(super) fn handle_wire(
                 },
             );
         }
-        Pending::NewThread { prompt, settings } => {
+        Pending::NewThread {
+            prompt,
+            settings,
+            access,
+        } => {
             let thread = parse_thread(&result["thread"])?;
             let id = thread.id.clone();
             start_turn(
@@ -286,6 +407,7 @@ pub(super) fn handle_wire(
                     prompt,
                     settings,
                     thread: Some(thread),
+                    access,
                 },
                 result,
             )?;
@@ -294,6 +416,7 @@ pub(super) fn handle_wire(
             thread_id,
             prompt,
             settings,
+            access,
         } => start_turn(
             stdin,
             pending,
@@ -302,6 +425,7 @@ pub(super) fn handle_wire(
                 prompt,
                 settings,
                 thread: None,
+                access,
             },
             result,
         )?,
@@ -368,6 +492,7 @@ struct SendTurn {
     prompt: Prompt,
     settings: ModelSettings,
     thread: Option<ThreadSummary>,
+    access: Access,
 }
 
 fn start_turn(
@@ -381,6 +506,7 @@ fn start_turn(
         prompt,
         settings,
         thread,
+        access,
     } = send;
     let mut input = Vec::with_capacity(prompt.images.len() + 1);
     if !prompt.text.is_empty() {
@@ -389,7 +515,7 @@ fn start_turn(
     for attachment in &prompt.images {
         input.push(json!({"type":"localImage","path":attachment.path()}));
     }
-    let mut params = json!({"threadId":thread_id,"input":input,"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"}});
+    let mut params = json!({"threadId":thread_id,"input":input,"approvalPolicy":access.approval_policy(),"sandboxPolicy":access.policy()});
     let mut effective = read_settings(thread_settings, "reasoningEffort");
     if let Some(model) = settings.model {
         params["model"] = json!(model);
@@ -428,6 +554,12 @@ fn turn_scope(event: &Event) -> Option<(&str, &str, usize)> {
             item_id,
             text,
             ..
+        }
+        | Event::ActivityOutput {
+            thread_id,
+            turn_id,
+            item_id,
+            text,
         } => Some((
             thread_id,
             turn_id,
@@ -459,6 +591,11 @@ fn emit_turn(
             early,
             early_bytes,
             ..
+        }
+        | Pending::Review {
+            thread_id,
+            early,
+            early_bytes,
         } = request
             && thread_id == target
         {
@@ -491,6 +628,14 @@ fn request_failed(
         Pending::List => Event::Notice(format!("Could not list chats: {}", display_text(message))),
         Pending::Models { .. } => Event::Models(Err(display_text(message))),
         Pending::WorkspaceSettings => return Ok(()),
+        Pending::Review { .. } if timed_out => {
+            return Err("Review start timed out. Check chat history before trying again.".into());
+        }
+        Pending::PrepareReview { .. } | Pending::Review { .. } => {
+            Event::ReviewRejected(display_text(message))
+        }
+        Pending::RateLimits => Event::RateLimits(Err(display_text(message))),
+        Pending::AccountTokens => Event::AccountTokens(Err(display_text(message))),
         Pending::Interrupt { thread_id, turn_id }
         | Pending::CheckInterruptedTurn { thread_id, turn_id } => Event::InterruptFailed {
             thread_id,
@@ -603,7 +748,7 @@ fn parse_message(item: &Value) -> Option<Message> {
             role: agent_role(item),
             text: text.into(),
         }),
-        _ => None,
+        _ => super::activity::parse_item(item, true),
     }
 }
 
@@ -638,6 +783,7 @@ mod tests {
             pending.insert(
                 1,
                 Pending::Resume {
+                    access: Default::default(),
                     thread_id: "chat".into(),
                     prompt: Prompt {
                         text: "Hello".into(),
@@ -723,6 +869,7 @@ mod tests {
         pending.insert(
             1,
             Pending::Resume {
+                access: Default::default(),
                 thread_id: "chat".into(),
                 prompt: Prompt {
                     text: String::new(),
@@ -756,6 +903,7 @@ mod tests {
         pending.insert(
             1,
             Pending::NewThread {
+                access: Default::default(),
                 prompt: Prompt {
                     text: "Hello".into(),
                     ..Prompt::default()
@@ -804,6 +952,7 @@ mod tests {
     fn confirmed_send_rejections_are_scoped_and_never_publish_a_new_chat() {
         let requests = [
             Pending::NewThread {
+                access: Default::default(),
                 prompt: Prompt {
                     text: "Hello".into(),
                     ..Prompt::default()
@@ -811,6 +960,7 @@ mod tests {
                 settings: ModelSettings::default(),
             },
             Pending::Resume {
+                access: Default::default(),
                 thread_id: "chat".into(),
                 prompt: Prompt {
                     text: "Hello".into(),
@@ -1202,7 +1352,7 @@ mod tests {
 
     #[test]
     fn keeps_long_live_and_historical_text_intact() {
-        let text = format!("{} tail", "é".repeat(40_000));
+        let text = format!("{} tail", "Ã©".repeat(40_000));
         for item in [
             json!({"type":"agentMessage","text":text}),
             json!({"type":"userMessage","content":[{"type":"text","text":text}]}),
@@ -1219,9 +1369,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_text_messages_only() {
+    fn parses_text_messages_and_supported_activity() {
         assert_eq!(parse_message(&json!({"type":"userMessage","content":[{"type":"text","text":"hello"},{"type":"image","url":"data:"}]})).unwrap().text,"hello");
-        assert!(parse_message(&json!({"type":"commandExecution"})).is_none());
+        let command = parse_message(&json!({"type":"commandExecution","command":"echo fixture","status":"completed","aggregatedOutput":"fixture"})).unwrap();
+        assert_eq!(
+            command.role,
+            Role::Activity(ActivityKind::Command, ActivityState::Completed)
+        );
+        assert!(command.text.contains("echo fixture"));
     }
     #[test]
     fn preserves_structured_question_reply_source() {

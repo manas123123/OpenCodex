@@ -1,13 +1,16 @@
-//! Native conversation UI for turns running in the read-only sandbox.
+//! Native conversation UI for App Server chat and review turns.
 
+mod approvals;
 mod composer;
 mod conversation;
 mod diagram;
 mod markdown;
 mod navigation;
+mod review;
 mod selection;
 mod sidebar;
 mod turn;
+mod usage;
 
 use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 
@@ -43,6 +46,9 @@ pub(crate) struct AppPreview {
     older_cursor: Option<String>,
     status: String,
     draft: Entity<ComposerInput>,
+    usage: usage::Usage,
+    approvals: approvals::Approvals,
+    review: review::Review,
 }
 
 impl AppPreview {
@@ -100,6 +106,9 @@ impl AppPreview {
             older_cursor: None,
             status: "Connecting to Codexâ€¦".into(),
             draft,
+            usage: Default::default(),
+            approvals: Default::default(),
+            review: Default::default(),
         }
     }
 
@@ -111,6 +120,7 @@ impl AppPreview {
         match event {
             Event::Connected => {
                 self.connected = true;
+                let _ = self.client.usage();
                 if let Err(error) = self.client.models() {
                     self.model_picker.catalog = Some(Err(error));
                 }
@@ -130,6 +140,25 @@ impl AppPreview {
             }
             Event::Models(models) => self.model_picker.catalog = Some(models),
             Event::WorkspaceSettings(settings) => self.model_picker.workspace = Some(settings),
+            Event::Approval(request) => self.receive_approval(request, cx),
+            Event::ApprovalResolved(key) => self.resolve_approval(key, cx),
+            Event::ApprovalRejected(key) => self.approval_rejected(key),
+            Event::RateLimits(Ok(limits)) => {
+                self.record_rate_limits(limits, cx);
+            }
+            Event::RateLimits(Err(_)) => self.usage.rates_unavailable = true,
+            Event::AccountTokens(Ok(Some(total))) => {
+                self.usage.account_tokens = Some(total);
+                self.usage.totals_unavailable = false;
+            }
+            Event::AccountTokens(_) => self.usage.totals_unavailable = true,
+            Event::ThreadTokens { thread_id, usage } => {
+                if self.selected_thread.as_deref() == Some(thread_id.as_str())
+                    || (self.selected_thread.is_none() && self.turn.is_busy())
+                {
+                    self.record_thread_usage(thread_id, usage);
+                }
+            }
             Event::History {
                 thread_id,
                 turns,
@@ -184,6 +213,7 @@ impl AppPreview {
                         self.threads.truncate(50);
                     }
                     self.model_picker.resolved.insert(thread_id, settings);
+                    self.clear_unowned_approvals(cx);
                     self.push_message(DisplayMessage::from(Message {
                         role: Role::User,
                         text: if draft.trim().is_empty() && has_images {
@@ -206,9 +236,41 @@ impl AppPreview {
             }
             Event::SendRejected(error) => {
                 if self.turn.reject() {
+                    self.clear_unowned_approvals(cx);
                     self.status = format!("Message not sent: {error}");
                 }
             }
+            Event::ReviewAccepted { thread_id, turn_id }
+                if self.selected_thread.as_deref() == Some(&thread_id) =>
+            {
+                if self.turn.accept(turn_id).is_some() {
+                    self.clear_unowned_approvals(cx);
+                    self.transcript.set_follow_mode(gpui::FollowMode::Tail);
+                    if self.turn.is_stopping() {
+                        self.interrupt_active();
+                    } else {
+                        self.status = "Review in progress…".into();
+                    }
+                }
+            }
+            Event::ReviewAccepted { .. } => {}
+            Event::ReviewRejected(error) => {
+                if self.turn.reject() {
+                    self.clear_unowned_approvals(cx);
+                    self.status = format!("Review not started: {error}");
+                }
+            }
+            Event::ActivityOutput {
+                thread_id,
+                turn_id,
+                item_id,
+                text,
+            } if self.selected_thread.as_deref() == Some(&thread_id)
+                && self.turn.id() == Some(&turn_id) =>
+            {
+                self.append_activity_output(&item_id, &text);
+            }
+            Event::ActivityOutput { .. } => {}
             Event::Delta {
                 item_id,
                 thread_id,
@@ -252,6 +314,7 @@ impl AppPreview {
                     .iter()
                     .rposition(|m| m.item_id == message.item_id)
                 {
+                    message.inherit_activity_expansion(&self.messages[index]);
                     self.messages[index] = message;
                     self.formatted.invalidate(index);
                     self.transcript.remeasure_items(index..index + 1);
@@ -270,6 +333,8 @@ impl AppPreview {
                     return;
                 }
                 self.attachments.finished();
+                self.clear_unowned_approvals(cx);
+                self.finish_activity(&status);
                 self.status = if status == TurnStatus::Completed {
                     "Connected Â· read-only turns".into()
                 } else {
@@ -302,6 +367,7 @@ impl AppPreview {
             Event::Notice(message) => self.status = message,
             Event::Disconnected(error) => {
                 self.attachments.finished();
+                self.approvals = Default::default();
                 self.connected = false;
                 let uncertain = self.turn.is_busy() && self.turn.id().is_none();
                 self.turn.fail();
@@ -342,12 +408,14 @@ impl AppPreview {
             self.selected_thread.clone(),
             Prompt { text, images },
             settings,
+            self.approvals.access,
         ) {
             self.status = error;
             cx.notify();
             return;
         }
         self.model_picker.dismiss();
+        self.review = Default::default();
         self.turn.begin(draft);
         self.status = "Starting turnâ€¦".into();
         cx.notify();

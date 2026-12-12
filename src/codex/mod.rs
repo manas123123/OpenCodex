@@ -1,12 +1,18 @@
 //! Narrow owner of the official App Server child and its 0.172.0 stdio protocol.
 //! No Codex history or credentials are read directly by this process.
 
+mod activity;
+mod approval;
 mod image;
 mod process;
 mod protocol;
+mod usage;
 
+pub(crate) use activity::{ActivityKind, ActivityState, ReviewTarget, append as append_activity};
+pub(crate) use approval::{Access, Approval, ApprovalAnswer};
 pub(crate) use image::{ImageAttachment, MAX_IMAGE_BYTES};
 pub(crate) use process::Client;
+pub(crate) use usage::{RateLimit, TokenUsage};
 
 const SUPPORTED_VERSION: &str = "codex-cli 0.172.0";
 // SHA-256 of the generated default v2 schema from the supported executable.
@@ -45,6 +51,7 @@ pub(crate) enum Role {
     User,
     Agent,
     Progress,
+    Activity(ActivityKind, ActivityState),
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +96,15 @@ pub(crate) enum Event {
     Threads(Vec<ThreadSummary>),
     Models(Result<Vec<Model>, String>),
     WorkspaceSettings(ModelSettings),
+    Approval(Approval),
+    ApprovalResolved(u64),
+    ApprovalRejected(u64),
+    RateLimits(Result<Vec<RateLimit>, String>),
+    AccountTokens(Result<Option<u64>, String>),
+    ThreadTokens {
+        thread_id: String,
+        usage: TokenUsage,
+    },
     History {
         thread_id: String,
         turns: Vec<HistoryTurn>,
@@ -107,6 +123,17 @@ pub(crate) enum Event {
         settings: ModelSettings,
     },
     SendRejected(String),
+    ReviewAccepted {
+        thread_id: String,
+        turn_id: String,
+    },
+    ReviewRejected(String),
+    ActivityOutput {
+        thread_id: String,
+        turn_id: String,
+        item_id: String,
+        text: String,
+    },
     Delta {
         item_id: String,
         thread_id: String,

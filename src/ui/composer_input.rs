@@ -47,12 +47,17 @@ pub(in crate::ui) struct ComposerInput {
     follow_caret: bool,
     colors: Colors,
     history: History,
+    label: &'static str,
 }
 
 impl EventEmitter<PastedImages> for ComposerInput {}
 
 impl ComposerInput {
     pub fn new(colors: Colors, cx: &mut Context<Self>) -> Self {
+        Self::named(colors, "Message", cx)
+    }
+
+    pub fn named(colors: Colors, label: &'static str, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
             text: String::new(),
@@ -65,6 +70,7 @@ impl ComposerInput {
             follow_caret: false,
             colors,
             history: History::default(),
+            label,
         }
     }
 
@@ -451,8 +457,13 @@ impl EntityInputHandler for ComposerInput {
 impl gpui::Render for ComposerInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.text.is_empty();
+        let placeholder = if self.label == "Message" {
+            "Ask Codex to help with a task…"
+        } else {
+            self.label
+        };
         let text = if empty {
-            "Ask Codex to help with a task…".into()
+            placeholder.into()
         } else if self.text.ends_with('\n') {
             format!("{}\u{200b}", self.text)
         } else {
@@ -477,11 +488,11 @@ impl gpui::Render for ComposerInput {
         let follow = std::mem::take(&mut self.follow_caret);
 
         div()
-            .id("composer-edit")
+            .id(("composer-edit", input.entity_id()))
             .role(gpui::Role::MultilineTextInput)
-            .aria_label("Message")
+            .aria_label(self.label)
             .aria_value(self.text.clone())
-            .aria_placeholder("Ask Codex to help with a task")
+            .aria_placeholder(placeholder)
             .on_a11y_action(gpui::AccessibleAction::SetValue, move |data, window, cx| {
                 if let Some(gpui::accesskit::ActionData::Value(value)) = data {
                     let _ = semantic_input.update(cx, |input, cx| {
