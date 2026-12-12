@@ -5,7 +5,8 @@ use crate::ui::design::ui_size;
 use gpui::{Context, Div, Entity, FontWeight, KeyDownEvent, Render, Window, div, prelude::*, rgb};
 
 use super::{
-    chat_shell, chat_sidebar, components::button, composer_input::ComposerInput, design::DARK,
+    chat_shell, chat_sidebar, composer_controls::ComposerIcon, composer_input::ComposerInput,
+    design::DARK,
 };
 
 const SAMPLE_TITLE: &str = "Review the v1 chat layout";
@@ -122,13 +123,12 @@ impl ChatPreview {
                 .child(self.draft.clone())
                 .child(
                     div().flex().justify_end().child(
-                        button(
-                            "preview-turn-control",
-                            if running { "Stop" } else { "Send" },
-                            DARK,
-                            true,
-                        )
-                        .rounded_full()
+                        (if running {
+                            ComposerIcon::Stop
+                        } else {
+                            ComposerIcon::Send
+                        })
+                        .button(DARK, true)
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 if running {

@@ -6,21 +6,15 @@ pub(super) use attachments::Attachments;
 pub(super) use model_picker::ModelPicker;
 
 use super::AppPreview;
-use crate::ui::{
-    chat_shell,
-    components::{button, inactive_button},
-    design::Colors,
-};
+use crate::ui::{chat_shell, composer_controls::ComposerIcon, design::Colors};
 
 impl AppPreview {
     pub(super) fn composer(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
         let action = if self.turn.is_stopping() {
-            inactive_button("Stopping…", colors)
-                .rounded_full()
-                .into_any_element()
+            ComposerIcon::Stop.button(colors, false).into_any_element()
         } else if self.turn.is_busy() {
-            button("stop", "Stop", colors, true)
-                .rounded_full()
+            ComposerIcon::Stop
+                .button(colors, true)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.turn.request_stop();
                     this.status = "Stopping…".into();
@@ -29,14 +23,12 @@ impl AppPreview {
                 }))
                 .into_any_element()
         } else if self.can_send() {
-            button("send", "Send", colors, true)
-                .rounded_full()
+            ComposerIcon::Send
+                .button(colors, true)
                 .on_click(cx.listener(|this, _, _, cx| this.send_current(cx)))
                 .into_any_element()
         } else {
-            inactive_button("Send", colors)
-                .rounded_full()
-                .into_any_element()
+            ComposerIcon::Send.button(colors, false).into_any_element()
         };
         chat_shell::composer_inset().child(
             chat_shell::composer_surface(colors)

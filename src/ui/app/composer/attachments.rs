@@ -9,6 +9,7 @@ use crate::{
     codex::{ImageAttachment, MAX_IMAGE_BYTES},
     ui::{
         components::button,
+        composer_controls::ComposerIcon,
         composer_input::PastedImages,
         design::{Colors, ui_size},
     },
@@ -137,11 +138,8 @@ impl AppPreview {
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        button("attach-images", "+", colors, false)
-            .size(ui_size(32.))
-            .px_0()
-            .text_size(ui_size(19.))
-            .rounded_full()
+        ComposerIcon::Attach
+            .button(colors, !self.turn.is_busy() && !self.attachments.loading)
             .on_click(cx.listener(|this, _, _, cx| this.pick_images(cx)))
     }
 
