@@ -3494,6 +3494,7 @@ dependencies = [
  "mermaid-rs-renderer",
  "pulldown-cmark",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "tempfile",
  "unicode-segmentation",

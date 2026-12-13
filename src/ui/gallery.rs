@@ -70,7 +70,7 @@ impl Render for Gallery {
             .overflow_y_scroll()
             .bg(rgb(c.window))
             .text_color(rgb(c.text))
-            .font_family("Inter")
+            .font_family("Geist")
             .child(
                 div()
                     .w_full()
@@ -291,7 +291,7 @@ impl Render for Gallery {
                                     .p_3()
                                     .rounded_md()
                                     .bg(rgb(c.code))
-                                    .font_family("Ioskeley Mono")
+                                    .font_family("Geist Mono")
                                     .text_size(px(12.0))
                                     .child("fn main() { println!(\"OpenCodex\"); }"),
                             ),

@@ -122,14 +122,14 @@ impl ModelPicker {
                     } else {
                         gpui::accesskit::Toggled::False
                     })
-                    .h(ui_size(32.))
+                    .h(ui_size(27.))
                     .px_3()
                     .min_w_0()
                     .gap_1()
                     .flex()
                     .items_center()
-                    .rounded_full()
-                    .text_size(ui_size(13.))
+                    .rounded(ui_size(6.))
+                    .text_size(ui_size(12.))
                     .when(enabled, |control| {
                         control
                             .focusable()
@@ -193,7 +193,7 @@ impl ModelPicker {
                         .bottom_full()
                         .right_0()
                         .w(ui_size(278.))
-                        .rounded(ui_size(16.))
+                        .rounded(ui_size(9.))
                         .occlude()
                         .border_1()
                         .border_color(rgb(colors.border))

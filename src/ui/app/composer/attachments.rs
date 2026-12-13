@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use gpui::{Context, Div, PathPromptOptions, div, prelude::*, rgb};
 
 use super::AppPreview;
+use crate::ui::app::DraftTarget;
 use crate::{
     codex::{ImageAttachment, MAX_IMAGE_BYTES},
     ui::{
@@ -20,17 +21,17 @@ const MAX_STAGED_BYTES: usize = 4 * MAX_IMAGE_BYTES;
 
 #[derive(Default)]
 pub(in crate::ui::app) struct Attachments {
-    drafts: HashMap<Option<String>, Vec<ImageAttachment>>,
+    drafts: HashMap<DraftTarget, Vec<ImageAttachment>>,
     submitted: Vec<ImageAttachment>,
     pub loading: bool,
 }
 
 impl Attachments {
-    pub fn draft(&self, chat: &Option<String>) -> &[ImageAttachment] {
+    pub fn draft(&self, chat: &DraftTarget) -> &[ImageAttachment] {
         self.drafts.get(chat).map_or(&[], Vec::as_slice)
     }
 
-    pub fn accepted(&mut self, chat: &Option<String>) -> bool {
+    pub fn accepted(&mut self, chat: &DraftTarget) -> bool {
         self.submitted = self.drafts.remove(chat).unwrap_or_default();
         !self.submitted.is_empty()
     }
@@ -39,7 +40,7 @@ impl Attachments {
         self.submitted.clear();
     }
 
-    fn budget(&self, chat: &Option<String>) -> (usize, usize) {
+    fn budget(&self, chat: &DraftTarget) -> (usize, usize) {
         let count = MAX_PER_DRAFT - self.draft(chat).len();
         let bytes = self
             .drafts
@@ -97,11 +98,11 @@ impl AppPreview {
         .detach();
     }
 
-    fn begin_attach(&mut self, cx: &mut Context<Self>) -> Option<(Option<String>, (usize, usize))> {
+    fn begin_attach(&mut self, cx: &mut Context<Self>) -> Option<(DraftTarget, (usize, usize))> {
         if self.turn.is_busy() || self.attachments.loading {
             return None;
         }
-        let chat = self.selected_thread.clone();
+        let chat = self.draft_target();
         let budget = self.attachments.budget(&chat);
         if budget.0 == 0 || budget.1 == 0 {
             self.status = "Image attachment limit reached".into();
@@ -115,7 +116,7 @@ impl AppPreview {
 
     fn finish_attach(
         &mut self,
-        chat: Option<String>,
+        chat: DraftTarget,
         result: Result<Vec<ImageAttachment>, String>,
         cx: &mut Context<Self>,
     ) {
@@ -149,7 +150,7 @@ impl AppPreview {
     pub(super) fn attachment_chips(&self, colors: Colors, cx: &mut Context<Self>) -> Div {
         div().flex().flex_wrap().gap_2().children(
             self.attachments
-                .draft(&self.selected_thread)
+                .draft(&self.draft_target())
                 .iter()
                 .enumerate()
                 .map(|(index, image)| {
@@ -162,7 +163,20 @@ impl AppPreview {
                         .bg(rgb(colors.chat_bubble))
                         .max_w(ui_size(220.))
                         .text_size(ui_size(12.))
-                        .child(div().truncate().child(image.name().to_owned()))
+                        .child(on_activate(
+                            button(("preview-image", index), "", colors, false)
+                                .h(ui_size(24.))
+                                .px_1()
+                                .border_color(gpui::transparent_black())
+                                .aria_label(format!("Preview {}", image.name()))
+                                .child(div().truncate().child(image.name().to_owned())),
+                            {
+                                let image = image.clone();
+                                cx.listener(move |this, _, _, cx| {
+                                    this.show_attachment(image.clone(), cx)
+                                })
+                            },
+                        ))
                         .when(!self.turn.is_busy(), |chip| {
                             chip.child(on_activate(
                                 button(("remove-image", index), "×", colors, false)
@@ -174,14 +188,15 @@ impl AppPreview {
                                     .size(ui_size(23.))
                                     .px_0(),
                                 cx.listener(move |this, _, _, cx| {
+                                    let draft_target = this.draft_target();
                                     if !this.turn.is_busy()
                                         && let Some(images) =
-                                            this.attachments.drafts.get_mut(&this.selected_thread)
+                                            this.attachments.drafts.get_mut(&draft_target)
                                         && index < images.len()
                                     {
                                         images.remove(index);
                                         if images.is_empty() {
-                                            this.attachments.drafts.remove(&this.selected_thread);
+                                            this.attachments.drafts.remove(&draft_target);
                                         }
                                         cx.notify();
                                     }
@@ -224,6 +239,86 @@ mod tests {
     use gpui::{ClipboardItem, Focusable, Image, ImageFormat, TestAppContext};
 
     #[gpui::test]
+    #[ignore = "run through the disposable provider in scripts/test-desktop-live.py"]
+    fn mixed_prompt_reaches_loopback(cx: &mut TestAppContext) {
+        // This fixture intentionally wakes GPUI from the real App Server worker.
+        cx.background_executor.allow_parking();
+        use gpui::EntityInputHandler;
+        use std::{
+            env, fs,
+            path::PathBuf,
+            time::{Duration, Instant},
+        };
+
+        let port: u16 = env::var("OPENCODEX_LOCAL_IMAGE_FIXTURE")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let home = PathBuf::from(env::var_os("CODEX_HOME").unwrap());
+        assert_eq!(
+            home,
+            PathBuf::from(env::var_os("OPENCODEX_WORKSPACE").unwrap())
+        );
+        let config = fs::read_to_string(home.join("config.toml")).unwrap();
+        assert!(config.contains("model_provider = \"parity_loopback\""));
+        assert!(config.contains(&format!("base_url = \"http://127.0.0.1:{port}/v1\"")));
+        let image = fs::read(home.join("mixed-image.png")).unwrap();
+        let window = cx.add_window(|window, cx| AppPreview::new(window, cx));
+        let wait = |cx: &mut TestAppContext, condition: fn(&AppPreview) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(6);
+            loop {
+                cx.run_until_parked();
+                if window.read_with(cx, |app, _| condition(app)).unwrap() {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "Loopback composer check timed out"
+                );
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        };
+        wait(cx, |app| app.connected);
+        window
+            .update(cx, |app, window, cx| {
+                app.draft.update(cx, |input, cx| {
+                    window.focus(&input.focus_handle(cx), cx);
+                    input.replace_text_in_range(
+                        None,
+                        "OpenCodex fixture text plus image",
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+            ImageFormat::Png,
+            image,
+        )));
+        cx.simulate_keystrokes(window.into(), "ctrl-v");
+        wait(cx, |app| {
+            !app.attachments.loading
+                && app
+                    .attachments
+                    .draft(&DraftTarget::New(app.project()))
+                    .len()
+                    == 1
+        });
+        cx.simulate_keystrokes(window.into(), "enter");
+        wait(cx, |app| {
+            app.selected_thread.is_some() && !app.turn.is_busy()
+        });
+        window
+            .read_with(cx, |app, cx| {
+                assert!(app.draft.read(cx).text.is_empty());
+                assert!(app.attachments.draft(&app.draft_target()).is_empty());
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn picker_and_paste_stage_images_for_the_current_draft(cx: &mut TestAppContext) {
         // Image snapshots are checked by signature. Decoding happens in the App Server.
         let png = b"\x89PNG\r\n\x1a\n";
@@ -244,7 +339,11 @@ mod tests {
         window
             .read_with(cx, |app, _| {
                 assert!(!app.attachments.loading);
-                assert!(app.attachments.draft(&None).is_empty());
+                assert!(
+                    app.attachments
+                        .draft(&DraftTarget::New(app.project()))
+                        .is_empty()
+                );
             })
             .unwrap();
 
@@ -268,7 +367,7 @@ mod tests {
             .read_with(cx, |app, cx| {
                 let names: Vec<_> = app
                     .attachments
-                    .draft(&None)
+                    .draft(&DraftTarget::New(app.project()))
                     .iter()
                     .map(ImageAttachment::name)
                     .collect();
@@ -283,7 +382,12 @@ mod tests {
         cx.run_until_parked();
         window
             .update(cx, |app, window, cx| {
-                assert_eq!(app.attachments.draft(&None).len(), 2);
+                assert_eq!(
+                    app.attachments
+                        .draft(&DraftTarget::New(app.project()))
+                        .len(),
+                    2
+                );
                 assert!(app.status.contains("up to four images"));
                 app.turn.begin(String::new());
                 app.on_event(
@@ -292,7 +396,12 @@ mod tests {
                     cx,
                 );
                 assert!(!app.turn.is_busy());
-                assert_eq!(app.attachments.draft(&None).len(), 2);
+                assert_eq!(
+                    app.attachments
+                        .draft(&DraftTarget::New(app.project()))
+                        .len(),
+                    2
+                );
                 assert!(app.status.contains("Fixture rejection"));
             })
             .unwrap();

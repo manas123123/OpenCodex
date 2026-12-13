@@ -75,6 +75,22 @@ impl AppPreview {
     }
 
     fn jump_to(&mut self, target: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preferences.reduced_motion {
+            self.navigation.cancel_jump();
+            if let Some(index) = target {
+                self.transcript.scroll_to(ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
+                if index == 0 {
+                    self.load_older(cx);
+                }
+            } else {
+                self.transcript.set_follow_mode(FollowMode::Tail);
+            }
+            cx.notify();
+            return;
+        }
         let already_animating = self.navigation.jump.is_some();
         self.navigation.jump = Some(Jump {
             started: Instant::now(),

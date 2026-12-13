@@ -10,12 +10,7 @@ pub(super) fn panel(colors: Colors) -> Div {
     div()
         .min_w_0()
         .flex_1()
-        .my_2()
-        .mr_2()
-        .rounded(ui_size(12.))
         .overflow_hidden()
-        .border_1()
-        .border_color(rgb(colors.hover))
         .flex()
         .flex_col()
         .bg(rgb(colors.content))
@@ -90,35 +85,43 @@ pub(super) fn header(
 }
 
 pub(super) fn column() -> Div {
-    div().w_full().max_w(ui_size(736.)).mx_auto()
+    div().w_full().max_w(ui_size(760.)).mx_auto()
 }
 
 pub(super) fn composer_inset() -> Div {
-    div().flex_shrink_0().w_full().px_6().pb_4().pt_2()
+    div()
+        .flex_shrink_0()
+        .w_full()
+        .px_7()
+        .pb(ui_size(6.))
+        .pt(ui_size(3.))
 }
 
 pub(super) fn composer_surface(colors: Colors) -> Div {
     column()
-        .rounded(ui_size(22.))
-        .min_h(ui_size(94.))
+        .rounded(ui_size(10.))
+        .min_h(ui_size(98.))
         .border_1()
         .border_color(rgb(colors.border))
         .bg(rgb(colors.raised))
-        .px_4()
-        .py_3()
+        .px(ui_size(8.))
+        .py(ui_size(5.))
         .flex()
         .flex_col()
         .justify_between()
-        .gap_3()
+        .gap_1()
 }
 
 pub(super) fn user_bubble(colors: Colors) -> Div {
     div()
         .ml_auto()
         .min_w_0()
-        .max_w(ui_size(520.))
-        .rounded(ui_size(18.))
-        .px_4()
-        .py_3()
+        .max_w(ui_size(620.))
+        .rounded(ui_size(10.))
+        .rounded_tr(ui_size(3.))
+        .border_1()
+        .border_color(rgb(colors.border))
+        .px(ui_size(14.))
+        .py(ui_size(10.))
         .bg(rgb(colors.chat_bubble))
 }

@@ -4,6 +4,7 @@
 mod activity;
 mod approval;
 mod image;
+mod library;
 mod process;
 mod protocol;
 mod usage;
@@ -11,6 +12,7 @@ mod usage;
 pub(crate) use activity::{ActivityKind, ActivityState, ReviewTarget, append as append_activity};
 pub(crate) use approval::{Access, Approval, ApprovalAnswer};
 pub(crate) use image::{ImageAttachment, MAX_IMAGE_BYTES};
+pub(crate) use library::{Library, LibraryAction, LibraryEntry};
 pub(crate) use process::Client;
 pub(crate) use usage::{RateLimit, TokenUsage};
 
@@ -30,6 +32,7 @@ pub(crate) struct Prompt {
 pub(crate) struct ThreadSummary {
     pub id: String,
     pub title: String,
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -94,8 +97,23 @@ impl TurnStatus {
 pub(crate) enum Event {
     Connected,
     Threads(Vec<ThreadSummary>),
+    CommandOutput {
+        generation: u64,
+        output: Result<String, String>,
+    },
+    ThreadRenamed {
+        id: String,
+        name: String,
+    },
+    ThreadArchived(String),
+    ThreadArchiveFailed(String, String),
+    LibraryChanged(Library),
+    Library {
+        kind: Library,
+        entries: Result<Vec<LibraryEntry>, String>,
+    },
     Models(Result<Vec<Model>, String>),
-    WorkspaceSettings(ModelSettings),
+    WorkspaceSettings(Option<std::path::PathBuf>, ModelSettings),
     Approval(Approval),
     ApprovalResolved(u64),
     ApprovalRejected(u64),

@@ -1,26 +1,129 @@
 """Exercise the Windows UI and official App Server against a loopback provider."""
 
 import argparse
+import ctypes
+from ctypes import wintypes
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 from queue import Queue
 import subprocess
+import struct
 import time
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
 from uuid import uuid4
+import zlib
 
 
 PARTIAL = "A partial fixture reply"
 COMPLETE = "A complete fixture reply"
 DIAGRAM = "flowchart LR\n    A[Start] --> B[Finish]"
+MIXED_PROMPT = "OpenCodex fixture text plus image"
+
+
+def check_tray_quit(pid):
+    """Send the same Win32 message that the tray Quit command posts."""
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    enum_window = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = (enum_window, wintypes.LPARAM)
+    user.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    user.IsWindowVisible.argtypes = (wintypes.HWND,)
+    user.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    windows = []
+
+    @enum_window
+    def collect(handle, _):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+        title = ctypes.create_unicode_buffer(64)
+        if owner.value == pid and user.GetWindowTextW(handle, title, len(title)) and title.value == "OpenCodex":
+            windows.append(handle)
+        return True
+
+    user.EnumWindows(collect, 0)
+    if len(windows) != 1 or not user.IsWindowVisible(windows[0]):
+        raise RuntimeError("Expected one visible window owned by the disposable OpenCodex process")
+    window = windows[0]
+    children = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command",
+         f'(Get-CimInstance Win32_Process -Filter "ParentProcessId={int(pid)}" | '
+         r"Where-Object { $_.Name -eq 'codex.exe' -and $_.CommandLine -match 'app-server' }).ProcessId"],
+        check=True, capture_output=True, text=True, timeout=10,
+    ).stdout.split()
+    if len(children) != 1:
+        raise RuntimeError("Expected one official App Server child before Quit")
+
+    handles = []
+    try:
+        for process in (pid, int(children[0])):
+            handle = kernel.OpenProcess(0x00100000, False, process)  # SYNCHRONIZE
+            if not handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+            handles.append(handle)
+        if not user.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
+            raise ctypes.WinError(ctypes.get_last_error())
+        deadline = monotonic() + 5
+        while user.IsWindowVisible(window) and monotonic() < deadline:
+            sleep(0.05)
+        if user.IsWindowVisible(window) or any(kernel.WaitForSingleObject(h, 0) != 258 for h in handles):
+            raise RuntimeError("Window Close did not hide the window and keep both processes alive")
+        if not user.PostMessageW(window, 0x8000 + 58, 0, 0):  # tray.rs QUIT_MESSAGE
+            raise ctypes.WinError(ctypes.get_last_error())
+        if any(kernel.WaitForSingleObject(h, 5000) != 0 for h in handles):
+            raise RuntimeError("Tray Quit did not exit OpenCodex and its App Server child")
+    finally:
+        for handle in handles:
+            kernel.CloseHandle(handle)
+
+
+def write_fixture_config(home, port):
+    (home / "config.toml").write_text(
+        'model = "gpt-5.4"\nmodel_reasoning_effort = "medium"\nmodel_provider = "parity_loopback"\n'
+        '[model_providers.parity_loopback]\nname = "Parity loopback fixture"\n'
+        f'base_url = "http://127.0.0.1:{port}/v1"\nwire_api = "responses"\n',
+        encoding="utf-8",
+    )
+
+
+def run_mixed_prompt_test(binary, home, port, received):
+    home.mkdir()
+    write_fixture_config(home, port)
+    def chunk(kind, data):
+        payload = kind + data
+        return struct.pack(">I", len(data)) + payload + struct.pack(">I", zlib.crc32(payload))
+
+    (home / "mixed-image.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b"")
+    )
+    env = dict(os.environ, CODEX_HOME=str(home), OPENCODEX_WORKSPACE=str(home),
+               OPENCODEX_LOCAL_IMAGE_FIXTURE=str(port), NO_PROXY="127.0.0.1,localhost")
+    subprocess.run([binary, "--ignored", "mixed_prompt_reaches_loopback"], cwd=home,
+                   env=env, check=True, timeout=25)
+    request = json.loads(received.get(timeout=5))
+    user = next(item for item in reversed(request["input"]) if item.get("role") == "user")
+    parts = user["content"]
+    if not any(part.get("type") == "input_text" and part.get("text") == MIXED_PROMPT for part in parts):
+        raise RuntimeError("The loopback provider did not receive the exact draft text")
+    images = [part for part in parts if part.get("type") == "input_image"]
+    if len(images) != 1 or not images[0].get("image_url", "").startswith("data:image/"):
+        raise RuntimeError("The text and encoded image were not in the same provider message")
+    print("The local provider received the exact composer text and one image in the same message.")
 
 
 def run_test(binary, agent, home, server, received, sent_delta, release):
     session = f"opencodex-live-{uuid4().hex}"
+    timings = {}
 
     def desktop(*arguments, allow_pending_value=False):
         result = subprocess.run(
@@ -71,10 +174,15 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
 
     def send(prompt):
         set_draft(prompt)
-        desktop("click", control(snapshot(), "Send", "Click"))
+        send_ref = control(snapshot(), "Send", "Click")
+        started = monotonic()
+        desktop("click", send_ref)
         request = received.get(timeout=10)
         if prompt.encode() not in request:
             raise RuntimeError("The loopback provider did not receive the submitted draft")
+        if prompt == "OpenCodex fixture interruption":
+            timings["stream_action_started"] = started
+            timings["send_to_provider_ms"] = round((monotonic() - started) * 1000)
         return json.loads(request)
 
     def has_text(tree, value):
@@ -115,19 +223,17 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         dialog = dialogs[0]
         desktop("click", control(snapshot(window_id=dialog), "Cancel", "Click"))
 
-    (home / "config.toml").write_text(
-        'model = "gpt-5.4"\nmodel_reasoning_effort = "medium"\nmodel_provider = "parity_loopback"\n'
-        '[model_providers.parity_loopback]\nname = "Parity loopback fixture"\n'
-        f'base_url = "http://127.0.0.1:{server.server_port}/v1"\nwire_api = "responses"\n',
-        encoding="utf-8",
-    )
+    write_fixture_config(home, server.server_port)
+    launch_started = monotonic()
     launch = desktop("launch", binary, "--no-attach", "--cwd", str(home),
                      "--env", f"CODEX_HOME={home}", "--env", f"OPENCODEX_WORKSPACE={home}")
     window = launch["window"]["id"]
+    tray_quit_verified = False
     try:
         snapshot("--wait-for", "textfield:Message", "--wait-timeout", "7000")
         wait_for(lambda tree: any((node.get("name") or "").startswith("Connected")
                                   for node in tree), "a connected status")
+        timings["launch_to_connected_ms"] = round((monotonic() - launch_started) * 1000)
 
         send("OpenCodex fixture failure")
         tree = snapshot("--wait-for", "status:Turn failed", "--wait-timeout", "7000")
@@ -162,6 +268,7 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         if not sent_delta.wait(timeout=7):
             raise RuntimeError("The fixture did not start streaming")
         tree = wait_for(lambda tree: has_text(tree, PARTIAL), "the partial reply before completion")
+        timings["send_to_first_observed_delta_ms"] = round((monotonic() - timings.pop("stream_action_started")) * 1000)
         desktop("click", control(tree, "Stop", "Click"))
         tree = snapshot("--wait-for", "status:Turn interrupted", "--wait-timeout", "7000")
         control(tree, "Send", "Click")
@@ -214,9 +321,11 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         wait_for(lambda tree: not has_text(tree, "Close diagram"), "the closed viewer")
 
         set_draft(draft_b)
+        started = monotonic()
         click(title_a)
         wait_for(lambda tree: has_text(tree, "OpenCodex fixture completion"),
                  "the first chat's restored history")
+        timings["open_saved_chat_ms"] = round((monotonic() - started) * 1000)
         expect_draft(draft_a)
         click(title_b)
         wait_for(lambda tree: has_text(tree, "Open Mermaid diagram"), "the diagram chat's restored history")
@@ -255,8 +364,15 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         outcome = next(item for item in reversed(allowed["input"]) if item.get("type") == "function_call_output")
         if "fixture command output" not in str(outcome.get("output")):
             raise RuntimeError(f"The approved local command did not return the expected output: {outcome}")
-        wait_for(lambda tree: has_text(tree, "Command · Completed"), "the completed command card")
-        click("Command · Completed")
+        def work_controls(tree):
+            return [node["ref_id"] for node in tree
+                    if (node.get("name") or "").startswith(("Worked for ", "Work details"))
+                    and "Click" in (node.get("available_actions") or ())]
+        tree = wait_for(lambda tree: work_controls(tree) and has_text(tree, "Send"),
+                        "the completed turn's work summary")
+        if has_text(tree, "Command · Completed"):
+            raise RuntimeError("Completed commands should be folded into the work summary")
+        desktop("click", work_controls(tree)[-1])
         wait_for(lambda tree: any("fixture command output" in (node.get("name") or "")
                                   for node in tree), "the command output preview")
 
@@ -293,12 +409,16 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
         if review_prompt.encode() not in request:
             raise RuntimeError("The inline review did not reach the loopback provider")
         wait_for(lambda tree: has_text(tree, "Review · Completed"), "the completed inline review card")
+        check_tray_quit(launch["pid"])
+        tray_quit_verified = True
+        print("Windows verified close-to-tray and graceful exit of OpenCodex and App Server.")
+        print(json.dumps({"local_fixture_timings": timings}))
         print("Agent Desktop passed: existing chat workflows, sandbox selection, approval and decline, command output, file diffs, inline review, rate limits, and chat usage.")
     finally:
         release.set()
         # Close hides the live window. End only the exact disposable instance we launched.
         desktop_window = launch["window"]
-        if desktop_window["app_name"].casefold() == Path(binary).name.casefold():
+        if not tray_quit_verified and desktop_window["app_name"].casefold() == Path(binary).name.casefold():
             subprocess.run(
                 ["taskkill", "/PID", str(launch["pid"]), "/F"],
                 capture_output=True, timeout=10,
@@ -308,6 +428,8 @@ def run_test(binary, agent, home, server, received, sent_delta, release):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, required=True)
+    parser.add_argument("--composer-test-executable", type=Path,
+                        help="The Rust test executable from cargo test --no-run, for the isolated mixed prompt test")
     parser.add_argument("--agent-desktop", type=Path, default=Path(os.environ["APPDATA"]) /
                         "npm/node_modules/agent-desktop/bin/agent-desktop-win32-x64.exe")
     args = parser.parse_args()
@@ -405,6 +527,9 @@ def main():
             worker = Thread(target=server.serve_forever)
             worker.start()
             try:
+                if args.composer_test_executable:
+                    run_mixed_prompt_test(str(args.composer_test_executable.resolve(strict=True)),
+                                          Path(temp) / "mixed", server.server_port, received)
                 run_test(str(args.executable.resolve(strict=True)),
                          str(args.agent_desktop.resolve(strict=True)), Path(temp), server,
                          received, sent_delta, release)

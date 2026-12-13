@@ -1,4 +1,4 @@
-//! Semantic visual tokens for the gallery. Values remain provisional until visual approval.
+//! Semantic colors and dimensions from the OpenCodex v0 design.
 
 pub(super) const BASE_REM: f32 = 16.;
 pub(super) const CHROME_WEIGHT: gpui::FontWeight = gpui::FontWeight::MEDIUM;
@@ -27,38 +27,33 @@ pub(crate) struct Colors {
     pub code: u32,
 }
 
-pub(crate) const LIGHT: Colors = Colors {
-    window: 0xF7F7F6,
-    chrome: 0xEFEFF0,
-    content: 0xFAFAFA,
-    chat_bubble: 0xEFEFF0,
-    raised: 0xFFFFFF,
-    text: 0x242426,
-    secondary_text: 0x5F5F64,
-    border: 0xDDDDDF,
-    action: 0x303033,
-    action_hover: 0x48484C,
-    action_text: 0xFFFFFF,
-    hover: 0xE7E7E8,
-    selected: 0xDEDEDF,
-    focus: 0x3B5BD6,
-    code: 0xF1F1F2,
-};
+pub(crate) const LIGHT: Colors = palette(0xfc, 0xf4, 0x25, 0x48, 76);
+pub(crate) const DARK: Colors = palette(0x14, 0x1a, 0xed, 0xd4, 68);
 
-pub(crate) const DARK: Colors = Colors {
-    window: 0x111113,
-    chrome: 0x16191F,
-    content: 0x111113,
-    chat_bubble: 0x1D1D1F,
-    raised: 0x2C2D2F,
-    text: 0xE9E9E7,
-    secondary_text: 0xA0A0A7,
-    border: 0x393A3E,
-    action: 0xE7E7E4,
-    action_hover: 0xFFFFFF,
-    action_text: 0x242426,
-    hover: 0x212328,
-    selected: 0x282A2F,
-    focus: 0x7F97FF,
-    code: 0x19191B,
-};
+const fn gray(value: u32) -> u32 {
+    value * 0x010101
+}
+
+const fn mix(front: u32, back: u32, percent: u32) -> u32 {
+    gray((front * percent + back * (100 - percent) + 50) / 100)
+}
+
+const fn palette(canvas: u32, panel: u32, text: u32, primary: u32, muted_text: u32) -> Colors {
+    Colors {
+        window: gray(canvas),
+        chrome: mix(panel, canvas, 81),
+        content: gray(canvas),
+        chat_bubble: mix(panel, text, 94),
+        raised: mix(panel, canvas, 65),
+        text: gray(text),
+        secondary_text: mix(text, canvas, muted_text),
+        border: mix(text, panel, 10),
+        action: gray(primary),
+        action_hover: mix(primary, text, 82),
+        action_text: gray(canvas),
+        hover: mix(panel, text, 93),
+        selected: mix(primary, panel, 12),
+        focus: gray(primary),
+        code: gray(panel),
+    }
+}

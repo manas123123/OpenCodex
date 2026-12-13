@@ -68,7 +68,7 @@ impl ImageAttachment {
     pub fn len(&self) -> usize {
         self.0.bytes
     }
-    pub(super) fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0.path
     }
 }

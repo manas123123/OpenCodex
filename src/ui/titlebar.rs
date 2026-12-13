@@ -10,18 +10,15 @@ mod windows;
 pub(crate) use windows::install;
 
 pub(crate) fn bar(window: &Window, colors: Colors) -> Div {
-    let maximized = window.is_maximized();
-    #[cfg(windows)]
-    let hovered = windows::hovered(window);
-    #[cfg(not(windows))]
-    let hovered = None;
     div()
-        .h(ui_size(38.))
+        .h(ui_size(46.))
         .flex_shrink_0()
         .w_full()
         .flex()
         .items_center()
         .bg(rgb(colors.chrome))
+        .border_b_1()
+        .border_color(rgb(colors.border))
         .child(
             div()
                 .flex_1()
@@ -52,9 +49,21 @@ pub(crate) fn bar(window: &Window, colors: Colors) -> Div {
                         .child("OpenCodex"),
                 ),
         )
+        .child(caption_buttons(window, colors))
+}
+
+fn caption_buttons(window: &Window, colors: Colors) -> Div {
+    #[cfg(windows)]
+    let hovered = windows::hovered(window);
+    #[cfg(not(windows))]
+    let hovered = None;
+    div()
+        .flex()
+        .flex_none()
+        .h_full()
         .child(control("−", WindowControlArea::Min, hovered, colors))
         .child(control(
-            if maximized { "❐" } else { "□" },
+            if window.is_maximized() { "❐" } else { "□" },
             WindowControlArea::Max,
             hovered,
             colors,
@@ -70,7 +79,7 @@ fn control(
 ) -> Div {
     div()
         .relative()
-        .w(ui_size(42.))
+        .w(ui_size(46.))
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -105,4 +114,86 @@ fn control(
             );
             control
         })
+}
+
+/// Workspace chrome shares the Windows caption controls with the chat preview.
+pub(super) fn workspace_bar(
+    window: &Window,
+    colors: Colors,
+    start: impl gpui::IntoElement,
+    center: impl gpui::IntoElement,
+    end: impl gpui::IntoElement,
+) -> Div {
+    div()
+        .h(ui_size(46.))
+        .flex_none()
+        .w_full()
+        .pl(ui_size(13.))
+        .flex()
+        .items_center()
+        .gap_3()
+        .bg(rgb(colors.chrome))
+        .border_b_1()
+        .border_color(rgb(colors.border))
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(start)
+                .child(
+                    div()
+                        .h_full()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .window_control_area(WindowControlArea::Drag)
+                        .child(
+                            div()
+                                .size(ui_size(22.))
+                                .flex_none()
+                                .rounded_md()
+                                .bg(rgb(colors.selected))
+                                .border_1()
+                                .border_color(rgb(colors.border))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(ui_size(12.))
+                                .child(">_"),
+                        )
+                        .child(
+                            div()
+                                .text_size(ui_size(14.))
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("OpenCodex"),
+                        ),
+                ),
+        )
+        .child(center)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .window_control_area(WindowControlArea::Drag),
+                )
+                .child(end)
+                .child(caption_buttons(window, colors)),
+        )
 }

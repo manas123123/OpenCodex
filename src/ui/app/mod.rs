@@ -6,24 +6,28 @@ mod conversation;
 mod diagram;
 mod markdown;
 mod navigation;
+mod preferences;
 mod review;
 mod selection;
 mod sidebar;
+mod terminal;
 mod turn;
 mod usage;
+mod workspace;
 
 use gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*, rgb};
 
-use super::chat_shell;
 use super::composer_input::ComposerInput;
 use super::design::{BASE_REM, CHROME_WEIGHT, Colors, DARK, LIGHT};
 use crate::codex::{Client, Event, Message, Prompt, Role, ThreadSummary, TurnStatus};
 
 use conversation::DisplayMessage;
+use sidebar::DraftTarget;
 
 pub(crate) struct AppPreview {
     dark: bool,
-    sidebar_visible: bool,
+    preferences: preferences::Preferences,
+    workspace: workspace::Workspace,
     zoom_percent: u16,
     transcript: gpui::ListState,
     navigation: navigation::Navigation,
@@ -35,11 +39,12 @@ pub(crate) struct AppPreview {
     connected: bool,
     loading: bool,
     history_failed: bool,
-    chat_drafts: std::collections::HashMap<Option<String>, super::composer_input::Draft>,
+    chat_drafts: std::collections::HashMap<DraftTarget, super::composer_input::Draft>,
     loading_older: bool,
     turn: turn::Turn,
     model_picker: composer::ModelPicker,
     attachments: composer::Attachments,
+    archiving: Option<String>,
     threads: Vec<ThreadSummary>,
     selected_thread: Option<String>,
     messages: Vec<DisplayMessage>,
@@ -59,7 +64,13 @@ impl AppPreview {
     fn with_client(window: &Window, client: Client, cx: &mut Context<Self>) -> Self {
         let events = client.events.clone();
         let this = cx.weak_entity();
-        let draft = cx.new(|cx| ComposerInput::new(DARK, cx));
+        let preferences = preferences::Preferences::load();
+        let dark = preferences.theme.dark(window);
+        let colors = if dark { DARK } else { LIGHT };
+        let draft = cx.new(|cx| ComposerInput::new(colors, cx));
+        if !preferences.enter_sends {
+            draft.update(cx, |input, cx| input.set_enter_newline(true, cx));
+        }
         cx.subscribe(
             &draft,
             |this, _, images: &super::composer_input::PastedImages, cx| {
@@ -82,8 +93,9 @@ impl AppPreview {
             })
             .detach();
         Self {
-            dark: true,
-            sidebar_visible: true,
+            dark,
+            preferences,
+            workspace: workspace::Workspace::new(terminal::Terminal::new(colors, cx)),
             zoom_percent: 100,
             transcript: Self::transcript_state(cx),
             navigation: Default::default(),
@@ -100,11 +112,12 @@ impl AppPreview {
             turn: Default::default(),
             model_picker: Default::default(),
             attachments: Default::default(),
+            archiving: None,
             threads: Vec::new(),
             selected_thread: None,
             messages: Vec::new(),
             older_cursor: None,
-            status: "Connecting to Codexâ€¦".into(),
+            status: "Connecting to Codex…".into(),
             draft,
             usage: Default::default(),
             approvals: Default::default(),
@@ -121,10 +134,11 @@ impl AppPreview {
             Event::Connected => {
                 self.connected = true;
                 let _ = self.client.usage();
+                let _ = self.client.read_workspace(self.project());
                 if let Err(error) = self.client.models() {
                     self.model_picker.catalog = Some(Err(error));
                 }
-                self.status = "Loading chatsâ€¦".into();
+                self.status = "Loading chats…".into();
             }
             Event::Threads(threads) => {
                 let first_list = self.threads.is_empty() && !self.turn.is_busy();
@@ -132,14 +146,44 @@ impl AppPreview {
                 self.connected = true;
                 if first_list {
                     self.status = if self.threads.len() == 50 {
-                        "Showing 50 recent chats Â· read-only turns".into()
+                        "Showing 50 recent chats · read-only turns".into()
                     } else {
-                        "Connected Â· read-only turns".into()
+                        "Connected · read-only turns".into()
                     };
                 }
             }
+            Event::ThreadRenamed { id, name } => {
+                if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
+                    thread.title = name;
+                }
+                self.status = "Thread renamed".into();
+            }
+            Event::ThreadArchiveFailed(id, message) => {
+                if self.archiving.as_ref() == Some(&id) {
+                    self.archiving = None;
+                }
+                self.status = format!("Could not confirm thread archive: {message}");
+            }
+            Event::ThreadArchived(id) => {
+                if self.archiving.as_ref() == Some(&id) {
+                    self.archiving = None;
+                }
+                self.threads.retain(|thread| thread.id != id);
+                self.preferences.pinned.retain(|thread| thread != &id);
+                if self.selected_thread.as_deref() == Some(id.as_str()) && self.can_navigate() {
+                    self.select_chat(None, window, cx);
+                }
+                self.status = "Thread archived".into();
+                self.save_preferences(cx);
+            }
+            Event::LibraryChanged(kind) => self.library_changed(kind, cx),
+            Event::Library { kind, entries } => self.record_library(kind, entries),
+            Event::CommandOutput { generation, output } => self.record_terminal(generation, output),
             Event::Models(models) => self.model_picker.catalog = Some(models),
-            Event::WorkspaceSettings(settings) => self.model_picker.workspace = Some(settings),
+            Event::WorkspaceSettings(cwd, settings) if cwd == self.project() => {
+                self.model_picker.workspace = Some(settings)
+            }
+            Event::WorkspaceSettings(..) => {}
             Event::Approval(request) => self.receive_approval(request, cx),
             Event::ApprovalResolved(key) => self.resolve_approval(key, cx),
             Event::ApprovalRejected(key) => self.approval_rejected(key),
@@ -181,7 +225,7 @@ impl AppPreview {
                 }
                 self.rebuild_prompt_index();
                 self.older_cursor = older_cursor;
-                self.status = "Connected Â· read-only turns".into();
+                self.status = "Connected · read-only turns".into();
             }
             Event::History { .. } => {}
             Event::HistoryFailed {
@@ -205,7 +249,7 @@ impl AppPreview {
                 settings,
             } => {
                 if let Some(draft) = self.turn.accept(turn_id) {
-                    let has_images = self.attachments.accepted(&self.selected_thread);
+                    let has_images = self.attachments.accepted(&self.draft_target());
                     if let Some(thread) = thread {
                         self.selected_thread = Some(thread.id.clone());
                         self.threads.retain(|existing| existing.id != thread.id);
@@ -336,7 +380,7 @@ impl AppPreview {
                 self.clear_unowned_approvals(cx);
                 self.finish_activity(&status);
                 self.status = if status == TurnStatus::Completed {
-                    "Connected Â· read-only turns".into()
+                    "Connected · read-only turns".into()
                 } else {
                     format!("Turn {}", status.label())
                 };
@@ -366,6 +410,8 @@ impl AppPreview {
             Event::InterruptFailed { .. } => {}
             Event::Notice(message) => self.status = message,
             Event::Disconnected(error) => {
+                self.archiving = None;
+                self.terminal_disconnected();
                 self.attachments.finished();
                 self.approvals = Default::default();
                 self.connected = false;
@@ -399,13 +445,14 @@ impl AppPreview {
         }
         let draft = self.draft.read(cx).text.clone();
         let text = draft.trim().to_owned();
-        let images = self.attachments.draft(&self.selected_thread).to_vec();
+        let images = self.attachments.draft(&self.draft_target()).to_vec();
         if text.is_empty() && images.is_empty() {
             return;
         }
         let settings = self.model_picker.choice.clone();
         if let Err(error) = self.client.send(
             self.selected_thread.clone(),
+            self.project(),
             Prompt { text, images },
             settings,
             self.approvals.access,
@@ -417,13 +464,21 @@ impl AppPreview {
         self.model_picker.dismiss();
         self.review = Default::default();
         self.turn.begin(draft);
-        self.status = "Starting turnâ€¦".into();
+        self.status = "Starting turn…".into();
         cx.notify();
     }
 }
 
 impl Render for AppPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = self.preferences.theme.dark(window);
+        if self.dark != dark {
+            self.dark = dark;
+            let colors = self.colors();
+            self.draft
+                .update(cx, |input, cx| input.set_colors(colors, cx));
+            self.workspace.terminal.set_colors(colors, cx);
+        }
         let colors = self.colors();
         window.set_rem_size(gpui::px(BASE_REM * f32::from(self.zoom_percent) / 100.));
         if window.focused(cx).is_none() {
@@ -441,9 +496,20 @@ impl Render for AppPreview {
             .flex_col()
             .bg(rgb(colors.chrome))
             .text_color(rgb(colors.text))
-            .font_family("Inter")
+            .font_family("Geist")
             .font_weight(CHROME_WEIGHT)
             .on_key_down(super::handle_tab)
+            .on_mouse_move(
+                cx.listener(|this, event, window, cx| this.drag_splitter(event, window, cx)),
+            )
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_resize(cx)),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_resize(cx)),
+            )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.diagram.is_some() {
                     if event.keystroke.key == "escape" {
@@ -456,6 +522,10 @@ impl Render for AppPreview {
                 if event.keystroke.key == "escape" && this.model_picker.dismiss() {
                     cx.stop_propagation();
                     cx.notify();
+                    return;
+                }
+                if this.workspace_key(event, window, cx) {
+                    cx.stop_propagation();
                     return;
                 }
                 if !event.keystroke.modifiers.control {
@@ -482,23 +552,11 @@ impl Render for AppPreview {
                 cx.notify();
             }))
             .when(cfg!(windows), |view| {
-                view.child(super::titlebar::bar(window, colors))
+                view.child(self.window_bar(window, cx, colors))
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h(gpui::px(0.))
-                    .when(self.sidebar_visible, |body| {
-                        body.child(self.sidebar(cx, colors))
-                    })
-                    .child(
-                        chat_shell::panel(colors)
-                            .child(self.top_bar(cx, colors))
-                            .child(self.conversation(cx, colors))
-                            .child(self.composer(cx, colors)),
-                    ),
-            )
+            .child(self.window_body(window, cx, colors))
+            .child(self.status_bar(cx, colors))
+            .children(self.workspace_overlay(window, cx, colors))
             .children(self.diagram.iter().cloned())
     }
 }

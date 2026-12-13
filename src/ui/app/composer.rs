@@ -36,17 +36,25 @@ impl AppPreview {
         };
         chat_shell::composer_inset().child(
             chat_shell::composer_surface(colors)
+                .id("composer-surface")
+                .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                    this.paste_images(
+                        super::super::composer_input::PastedImages::Files(paths.0.to_vec()),
+                        cx,
+                    );
+                }))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "enter"
                         && !event.keystroke.modifiers.shift
-                        && this.draft.read(cx).is_focused(window)
+                        && (this.preferences.enter_sends || event.keystroke.modifiers.control)
+                        && this.draft.read(cx).can_submit_from(window)
                     {
                         this.send_current(cx);
                         cx.stop_propagation();
                     }
                 }))
                 .when(
-                    !self.attachments.draft(&self.selected_thread).is_empty(),
+                    !self.attachments.draft(&self.draft_target()).is_empty(),
                     |surface| surface.child(self.attachment_chips(colors, cx)),
                 )
                 .children(self.approval_panel(cx, colors))
@@ -59,8 +67,6 @@ impl AppPreview {
                         .justify_end()
                         .gap_2()
                         .child(self.attach_button(colors, cx))
-                        .children(self.review_picker(cx, colors))
-                        .child(self.access_picker(cx, colors))
                         .child(div().flex_1())
                         .child(self.model_picker.view(
                             self.selected_thread.as_deref(),
@@ -69,6 +75,26 @@ impl AppPreview {
                             cx,
                         ))
                         .child(action),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(self.access_picker(cx, colors))
+                        .when(self.preferences.shortcuts, |row| {
+                            row.child(
+                                div()
+                                    .px_1()
+                                    .text_size(crate::ui::design::ui_size(10.5))
+                                    .text_color(gpui::rgb(colors.secondary_text))
+                                    .child(if self.preferences.enter_sends {
+                                        "Enter to send"
+                                    } else {
+                                        "Ctrl+Enter to send"
+                                    }),
+                            )
+                        }),
                 ),
         )
     }
@@ -79,6 +105,10 @@ impl AppPreview {
             && !self.history_failed
             && !self.turn.is_busy()
             && !self.awaiting_approval()
+            && self
+                .archiving
+                .as_ref()
+                .is_none_or(|id| self.selected_thread.as_ref() != Some(id))
             && !self.attachments.loading
     }
 

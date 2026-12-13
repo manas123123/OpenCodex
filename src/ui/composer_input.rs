@@ -48,6 +48,7 @@ pub(in crate::ui) struct ComposerInput {
     colors: Colors,
     history: History,
     label: &'static str,
+    enter_newline: bool,
 }
 
 impl EventEmitter<PastedImages> for ComposerInput {}
@@ -71,6 +72,7 @@ impl ComposerInput {
             colors,
             history: History::default(),
             label,
+            enter_newline: false,
         }
     }
 
@@ -79,12 +81,22 @@ impl ComposerInput {
         cx.notify();
     }
 
+    pub fn set_text(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let end = self.to_utf16(self.text.len());
+        self.replace_text_in_range(Some(0..end), value, window, cx);
+    }
+
+    pub fn set_enter_newline(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.enter_newline = enabled;
+        cx.notify();
+    }
+
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.swap_draft(Draft::default(), window, cx);
     }
 
-    pub fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
+    pub fn can_submit_from(&self, window: &Window) -> bool {
+        self.focus.is_focused(window) && self.marked.is_none()
     }
 
     pub fn swap_draft(
@@ -135,6 +147,10 @@ impl ComposerInput {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
+        if key == "enter" && self.marked.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         let control = modifiers.control || modifiers.platform;
         match key {
             "z" | "y" if control => {
@@ -241,7 +257,9 @@ impl ComposerInput {
                 };
                 self.move_to(next, modifiers.shift, window, cx);
             }
-            "enter" if modifiers.shift => self.replace_text_in_range(None, "\n", window, cx),
+            "enter" if modifiers.shift || (self.enter_newline && !control) => {
+                self.replace_text_in_range(None, "\n", window, cx)
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -503,8 +521,8 @@ impl gpui::Render for ComposerInput {
             })
             .relative()
             .w_full()
-            .min_h(ui_size(25.))
-            .max_h(ui_size(160.))
+            .min_h(ui_size(if self.label == "Message" { 53. } else { 25. }))
+            .max_h(ui_size(125.))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .track_focus(&self.focus)

@@ -16,11 +16,21 @@ use super::{
 pub(super) enum Pending {
     Initialize,
     List,
+    CommandOutput {
+        generation: u64,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Archive(String),
+    Library(super::Library),
+    LibraryChange(super::Library),
     Models {
         models: Vec<Model>,
         pages_left: u8,
     },
-    WorkspaceSettings,
+    WorkspaceSettings(Option<std::path::PathBuf>),
     RateLimits,
     AccountTokens,
     PrepareReview {
@@ -324,6 +334,34 @@ pub(super) fn handle_wire(
             }
             emit(events, Event::Threads(threads));
         }
+        Pending::CommandOutput { generation } => {
+            let output = match (
+                field(result, "stdout"),
+                field(result, "stderr"),
+                result["exitCode"].as_i64(),
+            ) {
+                (Some(stdout), Some(stderr), Some(code)) => {
+                    use std::fmt::Write as _;
+                    let mut output = String::new();
+                    append_activity(&mut output, stdout);
+                    append_activity(&mut output, stderr);
+                    let _ = write!(output, "\nExit code: {code}");
+                    Ok(output)
+                }
+                _ => Err("Invalid command output from App Server".into()),
+            };
+            emit(events, Event::CommandOutput { generation, output });
+        }
+        Pending::Rename { id, name } => emit(events, Event::ThreadRenamed { id, name }),
+        Pending::Archive(id) => emit(events, Event::ThreadArchived(id)),
+        Pending::LibraryChange(kind) => emit(events, Event::LibraryChanged(kind)),
+        Pending::Library(kind) => emit(
+            events,
+            Event::Library {
+                kind,
+                entries: kind.parse(result),
+            },
+        ),
         Pending::Models {
             mut models,
             pages_left,
@@ -351,11 +389,11 @@ pub(super) fn handle_wire(
                 emit(events, Event::Models(Ok(models)));
             }
         }
-        Pending::WorkspaceSettings => {
+        Pending::WorkspaceSettings(cwd) => {
             let config = &result["config"];
             emit(
                 events,
-                Event::WorkspaceSettings(read_settings(config, "model_reasoning_effort")),
+                Event::WorkspaceSettings(cwd, read_settings(config, "model_reasoning_effort")),
             );
         }
         Pending::Load { thread_id, prepend } => {
@@ -627,7 +665,24 @@ fn request_failed(
         }
         Pending::List => Event::Notice(format!("Could not list chats: {}", display_text(message))),
         Pending::Models { .. } => Event::Models(Err(display_text(message))),
-        Pending::WorkspaceSettings => return Ok(()),
+        Pending::CommandOutput { generation } => Event::CommandOutput {
+            generation,
+            output: Err(display_text(message)),
+        },
+        Pending::Rename { .. } => Event::Notice(format!(
+            "Could not confirm thread rename: {}",
+            display_text(message)
+        )),
+        Pending::Archive(id) => Event::ThreadArchiveFailed(id, display_text(message)),
+        Pending::LibraryChange(_) => Event::Notice(format!(
+            "Could not confirm extension change: {}",
+            display_text(message)
+        )),
+        Pending::Library(kind) => Event::Library {
+            kind,
+            entries: Err(display_text(message)),
+        },
+        Pending::WorkspaceSettings(_) => return Ok(()),
         Pending::Review { .. } if timed_out => {
             return Err("Review start timed out. Check chat history before trying again.".into());
         }
@@ -715,7 +770,10 @@ fn parse_thread(value: &Value) -> Result<ThreadSummary, String> {
         .or_else(|| field(value, "preview").filter(|s| !s.is_empty()))
         .unwrap_or("Untitled chat");
     let title = display_text(title);
-    Ok(ThreadSummary { id, title })
+    let cwd = field(value, "cwd")
+        .filter(|path| !path.is_empty())
+        .map(Into::into);
+    Ok(ThreadSummary { id, title, cwd })
 }
 
 fn parse_message(item: &Value) -> Option<Message> {
@@ -971,6 +1029,7 @@ mod tests {
             Pending::StartTurn {
                 thread_id: "chat".into(),
                 thread: Some(ThreadSummary {
+                    cwd: None,
                     id: "chat".into(),
                     title: "New".into(),
                 }),

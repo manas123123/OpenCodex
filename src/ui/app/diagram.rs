@@ -225,7 +225,7 @@ impl Render for Viewer {
             .flex().items_center().justify_center().bg(rgba(0x000000aa))
             .child(div().size_full().max_w(ui_size(1100.)).max_h(ui_size(820.))
             .rounded_lg().border_1().border_color(rgb(colors.border)).overflow_hidden()
-            .flex().flex_col().font_family("Inter").text_color(rgb(colors.text)).bg(rgb(colors.content))
+            .flex().flex_col().font_family("Geist").text_color(rgb(colors.text)).bg(rgb(colors.content))
             .child(div().flex().items_center().gap_2().p_3()
                 .child(on_activate(button("diagram-fit", "Fit", colors, false), cx.listener(|this, _, _, cx| {
                     this.zoom = 1.;
@@ -279,7 +279,7 @@ impl Render for Viewer {
                 .when(self.show_source, |area| {
                     let source = gpui::SharedString::from(source.as_ref());
                     area.child(div().id("diagram-source-text").role(Role::Label)
-                        .aria_value(source.clone()).p_4().font_family("Ioskeley Mono")
+                        .aria_value(source.clone()).p_4().font_family("Geist Mono")
                         .child(source))
                 })))
     }

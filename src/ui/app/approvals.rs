@@ -341,6 +341,8 @@ impl AppPreview {
                     colors,
                     false,
                 )
+                .h(ui_size(25.))
+                .text_size(ui_size(11.))
                 .aria_label("Sandbox permissions")
                 .aria_description(self.approvals.access.label()),
                 cx.listener(|this, _, _, cx| {

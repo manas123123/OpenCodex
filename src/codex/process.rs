@@ -22,7 +22,23 @@ use super::{
 
 pub(super) enum Command {
     List,
+    Rename {
+        id: String,
+        name: String,
+    },
+    Archive(String),
+    ChangeLibrary(super::LibraryAction),
+    Library {
+        kind: super::Library,
+        cwd: std::path::PathBuf,
+    },
     Models,
+    ReadWorkspace(Option<std::path::PathBuf>),
+    RunShell {
+        cwd: std::path::PathBuf,
+        command: String,
+        generation: u64,
+    },
     Usage,
     ApprovalAnswer {
         key: u64,
@@ -39,6 +55,7 @@ pub(super) enum Command {
     },
     Send {
         thread_id: Option<String>,
+        cwd: std::path::PathBuf,
         prompt: Prompt,
         settings: ModelSettings,
         access: Access,
@@ -105,8 +122,7 @@ impl Client {
         let (commands, input) = mpsc::sync_channel(256);
         let (events, event_rx) = async_channel::bounded(256);
         let wire_sender = commands.clone();
-        let worker_workspace = workspace.clone();
-        thread::spawn(move || run(input, wire_sender, events, worker_workspace));
+        thread::spawn(move || run(input, wire_sender, events));
         Self {
             commands,
             events: event_rx,
@@ -116,6 +132,41 @@ impl Client {
 
     pub fn list(&self) -> Result<(), String> {
         self.enqueue(Command::List)
+    }
+    pub fn workspace(&self) -> Option<std::path::PathBuf> {
+        (!self.workspace.is_empty()).then(|| self.workspace.clone().into())
+    }
+    pub fn rename(&self, id: String, name: String) -> Result<(), String> {
+        self.enqueue(Command::Rename { id, name })
+    }
+    pub fn archive(&self, id: String) -> Result<(), String> {
+        self.enqueue(Command::Archive(id))
+    }
+    pub fn change_library(&self, action: super::LibraryAction) -> Result<(), String> {
+        self.enqueue(Command::ChangeLibrary(action))
+    }
+    pub fn library(&self, kind: super::Library, cwd: std::path::PathBuf) -> Result<(), String> {
+        self.enqueue(Command::Library { kind, cwd })
+    }
+    pub fn run_command(
+        &self,
+        cwd: std::path::PathBuf,
+        command: String,
+        generation: u64,
+    ) -> Result<(), String> {
+        if !cwd.is_absolute() || command.len() > 4096 || command.contains('\0') {
+            return Err(
+                "The command requires an absolute workspace folder and at most 4096 bytes".into(),
+            );
+        }
+        self.enqueue(Command::RunShell {
+            cwd,
+            command,
+            generation,
+        })
+    }
+    pub fn read_workspace(&self, cwd: Option<std::path::PathBuf>) -> Result<(), String> {
+        self.enqueue(Command::ReadWorkspace(cwd))
     }
     pub fn models(&self) -> Result<(), String> {
         self.enqueue(Command::Models)
@@ -148,6 +199,7 @@ impl Client {
     pub fn send(
         &self,
         thread_id: Option<String>,
+        cwd: Option<std::path::PathBuf>,
         prompt: Prompt,
         settings: ModelSettings,
         access: Access,
@@ -158,13 +210,13 @@ impl Client {
         if prompt.text.len() > MAX_PROMPT_BYTES {
             return Err("Message exceeds the 16 KiB first-slice limit".into());
         }
-        if thread_id.is_none() && self.workspace.is_empty() {
-            return Err(
-                "Set OPENCODEX_WORKSPACE to an existing folder before starting a chat".into(),
-            );
+        let cwd = cwd.or_else(|| self.workspace()).unwrap_or_default();
+        if thread_id.is_none() && !cwd.is_dir() {
+            return Err("Choose an existing project folder before starting a chat".into());
         }
         self.enqueue(Command::Send {
             thread_id,
+            cwd,
             prompt,
             settings,
             access,
@@ -183,12 +235,7 @@ impl Drop for Client {
     }
 }
 
-fn run(
-    input: Receiver<Input>,
-    sender: SyncSender<Input>,
-    events: EventSender<Event>,
-    workspace: String,
-) {
+fn run(input: Receiver<Input>, sender: SyncSender<Input>, events: EventSender<Event>) {
     let binary = std::env::var_os("OPENCODEX_CODEX_BIN").unwrap_or_else(|| "codex".into());
     let mut version_command = ProcessCommand::new(&binary);
     let mut server_command = ProcessCommand::new(&binary);
@@ -310,13 +357,41 @@ fn run(
                     json!({"limit":50}),
                     Pending::List,
                 ),
+                Input::Command(Command::Rename { id, name }) => pending.send(
+                    &mut stdin, "thread/name/set", json!({"threadId":id,"name":name}),
+                    Pending::Rename { id, name },
+                ),
+                Input::Command(Command::Archive(id)) => pending.send(
+                    &mut stdin, "thread/archive", json!({"threadId":id}), Pending::Archive(id),
+                ),
+                Input::Command(Command::ChangeLibrary(action)) => {
+                    let (kind, method, params) = action.request();
+                    pending.send(&mut stdin, method, params, Pending::LibraryChange(kind))
+                }
+                Input::Command(Command::Library { kind, cwd }) => {
+                    let (method, params) = kind.request(cwd);
+                    pending.send(&mut stdin, method, params, Pending::Library(kind))
+                }
+                Input::Command(Command::RunShell { cwd, command, generation }) => {
+                    let argv = if cfg!(windows) {
+                        vec!["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", &command]
+                    } else {
+                        vec!["/bin/sh", "-c", &command]
+                    };
+                    // The Windows sandbox requires the server's default output limit.
+                    pending.send(&mut stdin, "command/exec", json!({
+                        "command":argv,"cwd":cwd,"sandboxPolicy":{"type":"readOnly"},
+                        "timeoutMs":10000,
+                    }), Pending::CommandOutput { generation })
+                }
                 Input::Command(Command::Models) => pending.send(&mut stdin, "model/list",
                     json!({"limit":100,"includeHidden":false}),
                     Pending::Models { models: Vec::new(), pages_left: 4 },
-                ).and_then(|()| pending.send(&mut stdin, "config/read",
-                    json!({"cwd":(!workspace.is_empty()).then_some(&workspace),"includeLayers":false}),
-                    Pending::WorkspaceSettings,
-                )),
+                ),
+                Input::Command(Command::ReadWorkspace(cwd)) => pending.send(
+                    &mut stdin, "config/read", json!({"cwd":cwd,"includeLayers":false}),
+                    Pending::WorkspaceSettings(cwd),
+                ),
                 Input::Command(Command::Usage) => pending.send(
                     &mut stdin, "account/rateLimits/read", Value::Null, Pending::RateLimits,
                 ).and_then(|()| pending.send(
@@ -346,16 +421,18 @@ fn run(
                 ),
                 Input::Command(Command::Send {
                     thread_id: None,
+                    cwd,
                     prompt,
                     settings,
                     access,
                 }) => pending.send(&mut stdin,
                     "thread/start",
-                    json!({"cwd":workspace,"sandbox":access.sandbox(),"approvalPolicy":access.approval_policy()}),
+                    json!({"cwd":cwd,"sandbox":access.sandbox(),"approvalPolicy":access.approval_policy()}),
                     Pending::NewThread { prompt, settings, access },
                 ),
                 Input::Command(Command::Send {
                     thread_id: Some(id),
+                    cwd: _,
                     prompt,
                     settings,
                     access,

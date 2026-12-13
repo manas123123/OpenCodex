@@ -23,9 +23,12 @@ fn main() {
     }
     application().run(move |cx: &mut App| {
         let fonts = vec![
-            Cow::Borrowed(include_bytes!("../assets/fonts/inter/Inter.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../assets/fonts/geist/Geist-Variable.ttf").as_slice()),
             Cow::Borrowed(
-                include_bytes!("../assets/fonts/ioskeley/IoskeleyMono-Regular.ttf").as_slice(),
+                include_bytes!("../assets/fonts/geist/Geist-Italic[wght].ttf").as_slice(),
+            ),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/geist/GeistMono-Variable.ttf").as_slice(),
             ),
         ];
         if let Err(error) = cx.text_system().add_fonts(fonts) {

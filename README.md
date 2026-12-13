@@ -1,6 +1,6 @@
 # OpenCodex
 
-OpenCodex is a Windows-first, native desktop frontend for the official Codex agent. It is written in Rust with GPUI. Codex Desktop is the reference for behavior and the visual direction of the v1 redesign. OpenCodex does not include or replace the Codex harness.
+OpenCodex is a Windows-first, native desktop frontend for the official Codex agent. It is written in Rust with GPUI. Codex Desktop is the behavioral reference. The user-authored Vercel v0 design supplies the native workspace layout and styling. OpenCodex does not include or replace the Codex harness.
 
 ## Current status
 
@@ -63,4 +63,4 @@ We favor cohesive modules with clear ownership, minimal dependencies, and measur
 
 The official [Codex repository](https://github.com/openai/codex) and desktop application are the functional and behavioral references. The earlier design research and source license notes are preserved in [docs/design-system-proposal.md](docs/design-system-proposal.md).
 
-Bundled Inter and Ioskeley Mono fonts have license notices in their respective `assets/fonts/` directories. **A project-wide license has not been added yet.** Do not assume that the absence of a license grants permission to reuse this repository's source.
+Geist and Geist Mono are bundled under the [SIL Open Font License](assets/fonts/geist/OFL.txt). **A project-wide license has not been added yet.** Do not assume that the absence of a license grants permission to reuse this repository's source.

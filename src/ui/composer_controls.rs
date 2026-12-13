@@ -20,13 +20,13 @@ pub(super) enum ComposerIcon {
 impl ComposerIcon {
     pub(super) fn button(self, colors: Colors, enabled: bool) -> Stateful<Div> {
         let (id, label, primary, diameter) = match self {
-            Self::Attach => ("attach-images", "Attach images", false, 32.),
-            Self::Send => ("send", "Send", true, 34.),
+            Self::Attach => ("attach-images", "Attach images", false, 27.),
+            Self::Send => ("send", "Send", true, 29.),
             Self::Stop => (
                 "stop",
                 if enabled { "Stop" } else { "Stopping…" },
                 true,
-                34.,
+                29.,
             ),
         };
         let (control, ink) = if !enabled {
@@ -47,7 +47,7 @@ impl ComposerIcon {
             .when(!enabled, |control| control.aria_description("Unavailable"))
             .size(ui_size(diameter))
             .px_0()
-            .rounded_full()
+            .rounded(ui_size(7.))
             .child(self.glyph(ink))
             .tooltip(move |_, cx| cx.new(|_| Hint { label, colors }).into())
     }

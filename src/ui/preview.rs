@@ -123,7 +123,7 @@ impl ChatPreview {
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "enter"
                         && !event.keystroke.modifiers.shift
-                        && this.draft.read(cx).is_focused(window)
+                        && this.draft.read(cx).can_submit_from(window)
                     {
                         this.send(window, cx);
                         cx.stop_propagation();
@@ -159,7 +159,7 @@ impl Render for ChatPreview {
             .size_full()
             .flex()
             .flex_col()
-            .font_family("Inter")
+            .font_family("Geist")
             .font_weight(super::design::CHROME_WEIGHT)
             .on_key_down(super::handle_tab)
             .text_color(rgb(DARK.text))
@@ -207,5 +207,45 @@ impl Render for ChatPreview {
                             .child(self.composer(cx)),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{EntityInputHandler, Focusable, TestAppContext};
+
+    #[gpui::test]
+    fn enter_does_not_submit_while_an_ime_composition_is_marked(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| ChatPreview::new(cx));
+        window
+            .update(cx, |preview, window, cx| {
+                preview.draft.update(cx, |input, cx| {
+                    window.focus(&input.focus_handle(cx), cx);
+                    input.replace_and_mark_text_in_range(None, "日本", Some(2..2), window, cx);
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_keystrokes(window.into(), "enter shift-enter");
+        window
+            .read_with(cx, |preview, cx| {
+                assert!(preview.submitted.is_none());
+                assert_eq!(preview.draft.read(cx).text, "日本");
+            })
+            .unwrap();
+        window
+            .update(cx, |preview, window, cx| {
+                preview.draft.update(cx, |input, cx| {
+                    input.replace_text_in_range(None, "日本語", window, cx);
+                });
+            })
+            .unwrap();
+        cx.simulate_keystrokes(window.into(), "enter");
+        window
+            .read_with(cx, |preview, _| {
+                assert_eq!(preview.submitted.as_deref(), Some("日本語"));
+            })
+            .unwrap();
     }
 }

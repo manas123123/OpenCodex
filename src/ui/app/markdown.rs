@@ -423,11 +423,12 @@ pub(super) fn render(
     blocks: &[Block],
     colors: Colors,
     message: usize,
+    text_size: u8,
     selection: &super::selection::Selection,
     focus: &gpui::FocusHandle,
     view: gpui::WeakEntity<super::AppPreview>,
 ) -> Div {
-    let font_size = 14.;
+    let font_size = f32::from(text_size);
     let mut part = 0;
     let mut selectable = |spans: &[Span]| {
         let key = (message, part);
@@ -552,7 +553,7 @@ pub(super) fn render(
                     .child(
                         div()
                             .p_4()
-                            .font_family("Ioskeley Mono")
+                            .font_family("Geist Mono")
                             .text_size(ui_size(font_size - 2.))
                             .line_height(ui_size(font_size + 4.))
                             .child(selectable(&block.spans)),

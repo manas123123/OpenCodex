@@ -55,6 +55,20 @@ impl DisplayMessage {
         }
     }
 
+    fn summarized_activity(&self) -> Option<ActivityKind> {
+        match self.role {
+            DisplayRole::Message(Role::Activity(
+                kind @ (ActivityKind::Command | ActivityKind::Reasoning),
+                ActivityState::Completed,
+            )) => Some(kind),
+            _ => None,
+        }
+    }
+
+    fn belongs_in_work(&self) -> bool {
+        self.role == DisplayRole::Message(Role::Progress) || self.summarized_activity().is_some()
+    }
+
     fn new(role: DisplayRole, text: String) -> Self {
         Self {
             role,
@@ -102,19 +116,32 @@ fn summarize_work(
                 DisplayRole::Message(Role::Agent),
                 message.text,
             ));
-        } else if message.role != DisplayRole::Message(Role::Progress) {
-            result.push(DisplayMessage::new(message.role, message.text));
-        } else if let Some(last) = result
-            .last_mut()
-            .filter(|m| matches!(m.role, DisplayRole::Work { .. }))
-        {
-            last.text.push_str("\n\n");
-            last.text.push_str(&message.text);
+        } else if message.belongs_in_work() {
+            let text = if let Some(kind) = message.summarized_activity() {
+                let mut details = format!("**{}**", kind.label());
+                if !message.text.is_empty() {
+                    details.push_str("\n\n");
+                    for line in message.text.lines() {
+                        details.push_str("    ");
+                        details.push_str(line);
+                        details.push('\n');
+                    }
+                }
+                details
+            } else {
+                message.text
+            };
+            if let Some(last) = result
+                .last_mut()
+                .filter(|m| matches!(m.role, DisplayRole::Work { .. }))
+            {
+                last.text.push_str("\n\n");
+                last.text.push_str(&text);
+            } else {
+                result.push(DisplayMessage::new(DisplayRole::Work { duration_ms }, text));
+            }
         } else {
-            result.push(DisplayMessage::new(
-                DisplayRole::Work { duration_ms },
-                message.text,
-            ));
+            result.push(DisplayMessage::new(message.role, message.text));
         }
     }
     if interrupted {
@@ -127,29 +154,6 @@ fn summarize_work(
 }
 
 impl AppPreview {
-    pub(super) fn top_bar(&self, cx: &mut Context<Self>, colors: Colors) -> Div {
-        let thread = self
-            .selected_thread
-            .as_ref()
-            .and_then(|id| self.threads.iter().find(|t| &t.id == id));
-        let title = thread.map_or("New chat", |t| t.title.as_str());
-        let owner = cx.weak_entity();
-        let toggle =
-            chat_shell::sidebar_toggle(self.sidebar_visible, colors, move |visible, _, cx| {
-                let _ = owner.update(cx, |this, cx| {
-                    this.sidebar_visible = visible;
-                    this.transcript.remeasure();
-                    cx.notify();
-                });
-            });
-        chat_shell::header(
-            title.to_owned(),
-            self.approvals.access.label(),
-            toggle,
-            colors,
-        )
-    }
-
     pub(super) fn approval_file_details(&self, item_id: &str) -> Option<&str> {
         self.messages
             .iter()
@@ -314,12 +318,15 @@ impl AppPreview {
                         let Some(message) = this.messages.get(index) else {
                             return div().into_any_element();
                         };
+                        if message.summarized_activity().is_some() {
+                            return div().into_any_element();
+                        }
                         div()
                             .id(("transcript-row", index))
                             .w_full()
                             .font_weight(gpui::FontWeight::NORMAL)
-                            .px_6()
-                            .py_3()
+                            .px_7()
+                            .py(ui_size(if this.preferences.compact { 5. } else { 9.5 }))
                             .child(chat_shell::column().child(this.message_view(
                                 index,
                                 message,
@@ -451,7 +458,7 @@ impl AppPreview {
         if !interrupted
             && !self.messages[start..]
                 .iter()
-                .any(|message| message.role == DisplayRole::Message(Role::Progress))
+                .any(DisplayMessage::belongs_in_work)
         {
             return;
         }
@@ -479,6 +486,7 @@ impl AppPreview {
                     &blocks,
                     colors,
                     index,
+                    self.preferences.chat_size,
                     &self.selection,
                     &self.transcript_focus,
                     view.clone(),
@@ -546,6 +554,7 @@ impl AppPreview {
                             &[markdown::literal(&message.text)],
                             colors,
                             index,
+                            self.preferences.chat_size,
                             &self.selection,
                             &self.transcript_focus,
                             view,
@@ -580,27 +589,33 @@ impl AppPreview {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(
+                    .child(on_activate(
                         div()
                             .id(("work-details", index))
+                            .role(gpui::Role::Button)
+                            .aria_label(label.clone())
+                            .aria_expanded(message.work_expanded)
+                            .focusable()
+                            .tab_stop(true)
+                            .focus_visible(move |style| style.text_color(rgb(colors.focus)))
                             .text_size(ui_size(13.))
                             .text_color(rgb(colors.secondary_text))
                             .cursor_pointer()
                             .child(format!(
                                 "{label} {}",
                                 if message.work_expanded { "⌄" } else { "›" }
-                            ))
-                            .on_click(move |_, _, cx| {
-                                let _ = toggle_view.update(cx, |this, cx| {
-                                    if let Some(message) = this.messages.get_mut(index) {
-                                        message.work_expanded = !message.work_expanded;
-                                        this.selection.clear();
-                                        this.transcript.remeasure_items(index..index + 1);
-                                        cx.notify();
-                                    }
-                                });
-                            }),
-                    )
+                            )),
+                        move |_, _, cx| {
+                            let _ = toggle_view.update(cx, |this, cx| {
+                                if let Some(message) = this.messages.get_mut(index) {
+                                    message.work_expanded = !message.work_expanded;
+                                    this.selection.clear();
+                                    this.transcript.remeasure_items(index..index + 1);
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
                     .when(message.work_expanded, |view| view.child(render()))
             }
         }
@@ -774,6 +789,48 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn successful_command_and_reasoning_details_fold_but_failures_stay_visible() {
+        let messages = [
+            (
+                Role::Activity(ActivityKind::Command, ActivityState::Completed),
+                "command output",
+            ),
+            (
+                Role::Activity(ActivityKind::Reasoning, ActivityState::Completed),
+                "reasoning detail",
+            ),
+            (
+                Role::Activity(ActivityKind::Command, ActivityState::Failed),
+                "failure",
+            ),
+            (Role::Agent, "answer"),
+        ]
+        .map(|(role, text)| Message {
+            role,
+            text: text.into(),
+        });
+        let rows = history_messages(vec![HistoryTurn {
+            messages: messages.to_vec(),
+            status: Some(TurnStatus::Completed),
+            duration_ms: Some(1_200),
+        }]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows[0].role,
+            DisplayRole::Work {
+                duration_ms: Some(1_200)
+            }
+        );
+        assert!(rows[0].text.contains("    command output"));
+        assert!(rows[0].text.contains("    reasoning detail"));
+        assert_eq!(
+            rows[1].role,
+            DisplayRole::Message(Role::Activity(ActivityKind::Command, ActivityState::Failed))
+        );
+        assert_eq!(rows[2].text, "answer");
+    }
+
     #[test]
     fn an_interrupted_stream_keeps_unfinalized_text_in_the_transcript() {
         let rows = summarize_work(
