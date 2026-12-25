@@ -1,66 +1,78 @@
 # OpenCodex
 
-OpenCodex is a Windows-first, native desktop frontend for the official Codex agent. It is written in Rust with GPUI. Codex Desktop is the behavioral reference. The user-authored Vercel v0 design supplies the native workspace layout and styling. OpenCodex does not include or replace the Codex harness.
+OpenCodex is a Windows-first desktop client for Codex, built in Rust with GPUI. Open your existing chats, work in local projects, and use the official Codex App Server with your existing sign-in and configuration.
 
-## Current status
+![OpenCodex on Windows showing the project sidebar, conversation, terminal, and usage panel](docs/images/opencodex-windows.png)
 
-The live interface opens up to 50 recent chats by title and loads history 10 turns at a time. Scroll to the top to load older turns, or use the down arrow when away from the latest message. Drag across the transcript and press **Ctrl+C** to copy. **Ctrl++ / Ctrl+−** scale the interface, and **Ctrl+0** resets it. Click a Mermaid diagram to open a viewer with fit, zoom, pan, and source.
+## Features
 
-**Enter** sends the draft. A rejected send leaves the draft available to edit and retry. **Stop** applies to the selected chat's current turn, and the transcript marks confirmed interruptions. Long messages have a bounded preview with a **Copy full text** action. On Windows, closing the live window hides it when the notification icon is available. Use **Open** to restore it or **Quit** to exit. Windows controls whether the icon appears in the overflow area. Drafts stay with each chat while the app is running.
-
-The composer supports text selection, copy, cut, paste, and **Shift+Enter** for a new line. Paste a screenshot or use **+** to attach PNG, JPEG, WebP, GIF, or BMP images. Drafts support up to four images, each up to 16 MiB.
-
-This early build pins `codex-cli 0.172.0`. Choose the model and reasoning effort beside **Send**. Turns use the read-only sandbox with approvals disabled. Detailed tool output remains outside this slice.
+- **Projects and threads** — Choose a local project folder, start or resume chats, search recent titles, pin threads, and rename or archive them. The sidebar shows up to 50 recent chats and loads older messages automatically as you scroll.
+- **Conversation and composer** — Stream replies, stop the active turn, and choose a model and reasoning effort. Select text across messages, read Markdown tables and code, and open Mermaid diagrams in a larger viewer. Paste, drop, or pick up to four images of 16 MiB each.
+- **Permissions and review** — Chats start in read-only mode. The composer also offers read-only and workspace-write modes with approvals. Start an inline code review from an existing thread. Completed commands and reasoning details are grouped under **Worked for**.
+- **Terminal and usage** — Run read-only workspace commands in the terminal drawer or open a separate interactive PowerShell window. The usage sidebar shows rate limits, reset times, and context, thread, and lifetime token counts when Codex reports them.
+- **Windows controls** — Use Snap Layouts, window zoom, light and dark themes, and resizable panels. Closing the window hides it in the notification area when the tray icon is available. Use the tray menu to reopen or quit.
 
 ## Build and run
 
-On Windows, install [Rust](https://rustup.rs/), the Visual Studio 2022 C++ build tools (including MSVC and the Windows SDK), and the official `codex` CLI version **0.172.0**. The repository pins Rust 1.100.1 in `rust-toolchain.toml`. Start in the folder you want new chats to use, or set `OPENCODEX_WORKSPACE` to an existing folder. From PowerShell with MSVC available:
+You’ll need Windows, [Rust via rustup](https://rustup.rs/), and Visual Studio 2022 Build Tools with the **Desktop development with C++** workload, MSVC, and a Windows SDK. The repository pins Rust **1.100.1**.
+
+Install the matching [Codex CLI 0.172.0](https://github.com/openai/codex/releases/tag/rust-v0.172.0). If you use npm to install Codex, pin the version OpenCodex expects. [Codex CLI installation examples](https://developers.openai.com/cookbook/examples/codex/build_iterative_repair_loops_with_codex)
 
 ```powershell
+npm install -g @openai/codex@0.172.0
+codex --version
+```
+
+Run these commands from a PowerShell session with MSVC available, such as **Developer PowerShell for VS 2022**.
+
+```powershell
+git clone https://github.com/manas123123/OpenCodex.git
+cd OpenCodex
 cargo run --release --bin opencodex-ui-preview
 ```
 
-To review the proposed chat layout with sample data and simulated Send and Stop controls:
+OpenCodex defaults to the launch directory for new chats. You can pick another folder in the app or set `OPENCODEX_WORKSPACE` before starting it. Set `OPENCODEX_CODEX_BIN` to the full executable path if `codex` is absent from `PATH` or resolves to a different version.
 
-```powershell
-cargo run --release --bin opencodex-ui-preview -- --chat-preview
-```
+## Keyboard shortcuts
 
-To open the earlier component gallery:
+| Shortcut | Action |
+| --- | --- |
+| **Enter** / **Shift+Enter** | Send / insert a newline with the default composer setting |
+| **Ctrl+N** | New thread |
+| **Ctrl+K** | Search recent thread titles |
+| **Ctrl+B** | Toggle the project sidebar |
+| **Ctrl+J** | Toggle the terminal drawer |
+| **Ctrl+,** | Open settings |
+| **Ctrl+=** / **Ctrl+−** / **Ctrl+0** | Zoom in / zoom out / reset zoom |
 
-```powershell
-cargo run --release --bin opencodex-ui-preview -- --gallery
-```
+Change workspace bindings and the Enter-to-send behavior in **Settings**.
 
-The live UI uses your existing Codex configuration and sign-in through the official App Server. You can set `OPENCODEX_CODEX_BIN` to the executable path if `codex` is not on `PATH`. Both review modes run without launching Codex. The separate `examples/app_server_smoke.rs` is a disposable-home research probe.
-
-## Architecture direction
+## Architecture
 
 ```mermaid
 flowchart LR
-    UI[OpenCodex native UI<br/>Rust + GPUI] -->|stdio JSON-RPC| Server[Official Codex App Server]
-    Server --> Harness[Official Codex harness]
+    UI["OpenCodex · Rust + GPUI"] -->|JSON-RPC over stdio| Server["Official Codex App Server"]
+    Server --> Harness["Official Codex harness"]
 ```
 
-The App Server remains a separate, unmodified upstream executable and owns agent turns, tools, permissions, authentication, configuration, and conversation storage. OpenCodex owns presentation and navigation. Its narrow protocol boundary checks the executable version, handles message framing and streaming, and rejects unsupported approvals. It does not read or edit Codex history files directly.
+OpenCodex owns the desktop interface, drafts, and local preferences. The separate App Server owns agent turns, tools, permissions, authentication, and conversation storage. The client checks the server version at startup and accesses conversation history through the server.
 
-Current source layout:
+- [src/codex](src/codex) contains the App Server client and wire protocol.
+- [src/ui/app](src/ui/app) contains the workspace, transcript, composer, terminal, and usage panel.
+- [PROJECT.md](PROJECT.md) records the project scope and engineering decisions.
+- [Desktop parity checklist](docs/desktop-parity-checklist.md) tracks verified workflows and remaining gaps.
+- [Performance method](docs/performance-method.md) describes how to measure the frontend and full process tree.
 
-```text
-src/main.rs              Live UI and gallery entry point
-src/codex/               Official child process and protocol boundary
-src/ui/design.rs         Shared light/dark color tokens
-src/ui/components.rs     Shared visual controls
-src/ui/gallery.rs        Component gallery
-src/ui/app/               Chat presentation and composer input
-assets/fonts/             Bundled UI fonts and their license notices
-docs/                     Design, feature, protocol, and performance research
+## Development
+
+```powershell
+cargo fmt --all --check
+cargo test
+cargo clippy --all-targets -- -D warnings
 ```
 
-We favor cohesive modules with clear ownership, minimal dependencies, and measured resource use. RAM, CPU, disk use, disk I/O, and latency are tracked for the frontend and complete process tree as integration grows. See [PROJECT.md](PROJECT.md) for requirements and decisions.
+Pass `-- --chat-preview` or `-- --gallery` to the run command to open the sample conversation or component gallery. Both modes run without starting Codex.
 
-## References and licensing
+## Licensing
 
-The official [Codex repository](https://github.com/openai/codex) and desktop application are the functional and behavioral references. The earlier design research and source license notes are preserved in [docs/design-system-proposal.md](docs/design-system-proposal.md).
-
-Geist and Geist Mono are bundled under the [SIL Open Font License](assets/fonts/geist/OFL.txt). **A project-wide license has not been added yet.** Do not assume that the absence of a license grants permission to reuse this repository's source.
+The bundled Geist and Geist Mono fonts use the [SIL Open Font License](assets/fonts/geist/OFL.txt). The repository does not yet have a project-wide license.
