@@ -33,7 +33,7 @@ use crate::{
         },
         extensions::{self, model::ExtensionsState},
         icons::Icon,
-        motion::{Springs, drawer_animation, fade_backdrop, spring_rem, step_in},
+        motion::{Springs, drawer_animation, fade_backdrop, spring_rem, step_in_fill},
         overlays::{self, ConfirmAction, ConfirmDialogState, ToastQueue, ToastTone},
         panels::{
             self, RIGHT_PANEL_DEFAULT_WIDTH, RightPanelState, TerminalDrawerState,
@@ -2311,13 +2311,7 @@ impl AppShell {
             composer::draft_hero(self, window, cx, p).into_any_element()
         };
 
-        let animated_body = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(step_in(("route-view", route_tag), body, 4.0, rm));
+        let animated_body = step_in_fill(("route-view", route_tag), body, 4.0, rm);
 
         let term_target_h = if self.terminal.open {
             rem(f32::from(self.terminal.height))
@@ -2464,7 +2458,7 @@ impl Render for AppShell {
                             spring_rem(Springs::DRAWER, sb_target_w, sb_instant),
                             |el, w| el.w(w),
                         )
-                        .child(sidebar::sidebar(self, window, cx, &p)),
+                        .child(sidebar::sidebar(self, window, cx, &p, show_docked)),
                 )
                 .when(show_docked, |r| {
                     r.child(
@@ -2555,7 +2549,7 @@ impl Render for AppShell {
                     .top_0()
                     .bottom_0()
                     .left_0()
-                    .child(sidebar::sidebar(self, window, cx, &p));
+                    .child(sidebar::sidebar(self, window, cx, &p, true));
                 let sheet = if let Some(anim) = drawer_animation(rm) {
                     sheet_base
                         .with_animation("anim-overlay-sidebar", anim, move |el, delta| {

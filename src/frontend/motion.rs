@@ -215,6 +215,7 @@ pub(crate) fn drawer_animation(reduced_motion: bool) -> Option<Animation> {
 
 /// One-shot `step-in` entrance animation (`150ms ease-out`, opacity `0 -> 1`,
 /// subtle vertical settle matching T3 Code `@keyframes step-in`).
+/// Use for inline / shrink-wrapped items (chips, badges).
 #[allow(dead_code)]
 pub(crate) fn step_in(
     id: impl Into<ElementId>,
@@ -226,11 +227,61 @@ pub(crate) fn step_in(
         element.into_any_element()
     } else {
         div()
+            .child(element)
             .with_animation(id, fast_animation(), move |el, delta| {
                 el.opacity(delta)
                     .mt(reveal_step_offset(delta, rem(travel_px)))
             })
-            .child(element)
+            .into_any_element()
+    }
+}
+
+/// Full-width block `step-in` entrance animation (`150ms ease-out`, opacity `0 -> 1`).
+/// Use for transcript rows, banners, and toast items.
+#[allow(dead_code)]
+pub(crate) fn step_in_block(
+    id: impl Into<ElementId>,
+    element: impl IntoElement + 'static,
+    travel_px: f32,
+    reduced_motion: bool,
+) -> AnyElement {
+    let wrapper = div().w_full().child(element);
+    if reduced_motion {
+        wrapper.into_any_element()
+    } else {
+        wrapper
+            .with_animation(id, fast_animation(), move |el, delta| {
+                el.opacity(delta)
+                    .mt(reveal_step_offset(delta, rem(travel_px)))
+            })
+            .into_any_element()
+    }
+}
+
+/// Flex-filling `step-in` entrance animation (`150ms ease-out`, opacity `0 -> 1`).
+/// Preserves `flex_1().min_h_0().w_full()` in both animated and reduced-motion branches
+/// so scrollable panes and virtualized lists never collapse height.
+pub(crate) fn step_in_fill(
+    id: impl Into<ElementId>,
+    element: impl IntoElement + 'static,
+    travel_px: f32,
+    reduced_motion: bool,
+) -> AnyElement {
+    let wrapper = div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(element);
+    if reduced_motion {
+        wrapper.into_any_element()
+    } else {
+        wrapper
+            .with_animation(id, fast_animation(), move |el, delta| {
+                el.opacity(delta)
+                    .mt(reveal_step_offset(delta, rem(travel_px)))
+            })
             .into_any_element()
     }
 }

@@ -35,9 +35,12 @@ pub(super) fn sidebar(
     window: &Window,
     cx: &mut Context<AppShell>,
     p: &Palette,
+    visible: bool,
 ) -> Div {
     let width = rem(f32::from(shell.state.prefs.left_width));
     let rm = shell.state.prefs.reduced_motion;
+    // Pause repeating indicators (spinner, status dot, skeleton) while docked sidebar is collapsed.
+    let live_reduced = rm || !visible;
     let model = shell.state.sidebar_model();
     let has_query = !shell.state.search_query.trim().is_empty();
     let search_focused = shell.search_input.focus_handle(cx).is_focused(window);
@@ -284,7 +287,7 @@ pub(super) fn sidebar(
                     SkeletonShape::Block,
                     rem(140.0),
                     rem(16.0),
-                    rm,
+                    live_reduced,
                 ))
                 .child(skeleton(
                     "sk-sb-2",
@@ -292,7 +295,7 @@ pub(super) fn sidebar(
                     SkeletonShape::Block,
                     rem(210.0),
                     rem(32.0),
-                    rm,
+                    live_reduced,
                 ))
                 .child(skeleton(
                     "sk-sb-3",
@@ -300,7 +303,7 @@ pub(super) fn sidebar(
                     SkeletonShape::Block,
                     rem(188.0),
                     rem(32.0),
-                    rm,
+                    live_reduced,
                 ))
                 .child(skeleton(
                     "sk-sb-4",
@@ -308,7 +311,7 @@ pub(super) fn sidebar(
                     SkeletonShape::Block,
                     rem(164.0),
                     rem(32.0),
-                    rm,
+                    live_reduced,
                 )),
         );
     }
@@ -331,16 +334,15 @@ pub(super) fn sidebar(
             })),
         );
         if expanded {
-            list =
-                list.child(collapsible_content(
-                    "sidebar-pinned-list",
-                    div().flex().flex_col().gap(px(2.0)).mb(rem(4.0)).children(
-                        model.pinned.iter().enumerate().map(|(i, thread)| {
-                            thread_row(shell, ("pin", i), thread, true, cx, p, rm)
-                        }),
-                    ),
-                    rm,
-                ));
+            list = list.child(collapsible_content(
+                "sidebar-pinned-list",
+                div().flex().flex_col().gap(px(2.0)).mb(rem(4.0)).children(
+                    model.pinned.iter().enumerate().map(|(i, thread)| {
+                        thread_row(shell, ("pin", i), thread, true, cx, p, live_reduced)
+                    }),
+                ),
+                rm,
+            ));
         }
     }
 
@@ -536,7 +538,7 @@ pub(super) fn sidebar(
                                 false,
                                 cx,
                                 p,
-                                rm,
+                                live_reduced,
                             )
                         }),
                 ),
