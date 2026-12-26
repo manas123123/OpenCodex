@@ -9,6 +9,7 @@
 pub(crate) mod markdown;
 pub(crate) mod mermaid;
 pub(crate) mod model;
+pub(crate) mod navigation;
 pub(crate) mod rows;
 pub(crate) mod work_log;
 
@@ -69,7 +70,11 @@ pub(crate) fn timeline_view(
     // Show floating ScrollToEndButton when user scrolled away from the latest item.
     let total_rows = shell.transcript_list.item_count();
     let scroll_top = shell.transcript_list.logical_scroll_top();
-    let scrolled_up = total_rows > 3 && scroll_top.item_ix + 2 < total_rows;
+    let scrollable = shell.transcript_list.max_offset_for_scrollbar().y > px(1.0);
+    let scrolled_up = scrollable
+        && !shell.transcript_list.is_following_tail()
+        && total_rows > 2
+        && scroll_top.item_ix + 1 < total_rows;
     let has_streaming = transcript.items.iter().any(|item| {
         matches!(
             item,
@@ -90,6 +95,9 @@ pub(crate) fn timeline_view(
         .flex()
         .flex_col()
         .bg(rgba(p.background))
+        .on_scroll(cx.listener(|this, _, _, _| {
+            this.transcript_nav.cancel_jump();
+        }))
         .child(list_view)
         // Subtle 24px top titlebar scroll fade (`--workspace-titlebar-scroll-fade-height: 1.5rem`).
         .child(
@@ -105,6 +113,8 @@ pub(crate) fn timeline_view(
                     linear_color_stop(rgba(fade_clear), 1.0),
                 )),
         )
+        .child(navigation::turn_rail(shell, p, cx))
+        .child(navigation::transcript_scrollbar(shell, p, cx))
         .when(scrolled_up, |stage| {
             stage.child(scroll_to_end_button(
                 if has_streaming {
@@ -312,8 +322,8 @@ fn scroll_to_end_button(
                 .child(format!("· {text}")),
         )
     })
-    .on_click(cx.listener(|this, _, _, cx| {
-        this.scroll_transcript_to_end(cx);
+    .on_click(cx.listener(|this, _, window, cx| {
+        this.jump_transcript_to(None, window, cx);
     }));
 
     div()

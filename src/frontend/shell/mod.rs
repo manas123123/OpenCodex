@@ -63,6 +63,7 @@ use crate::{
                 DividerTone, EntryStatus, ThreadTranscript, TranscriptItem, TranscriptViewState,
                 WorkEntry, WorkEntryKind,
             },
+            navigation::TranscriptNavigation,
         },
         usage::{self, model::UsageState},
     },
@@ -107,6 +108,7 @@ pub(crate) struct AppShell {
     resizing_right_panel: bool,
     resizing_terminal: bool,
     pub(crate) transcript_list: ListState,
+    pub(crate) transcript_nav: TranscriptNavigation,
     pub(crate) transcript_view: TranscriptViewState,
     pub(crate) markdown_cache: MarkdownCache,
     copy_reset_task: Option<gpui::Task<()>>,
@@ -386,6 +388,7 @@ impl AppShell {
             resizing_right_panel: false,
             resizing_terminal: false,
             transcript_list,
+            transcript_nav: TranscriptNavigation::default(),
             transcript_view: TranscriptViewState::default(),
             markdown_cache: MarkdownCache::default(),
             copy_reset_task: None,
@@ -403,6 +406,7 @@ impl AppShell {
             mobile_sidebar_open: false,
             resizing_sidebar: false,
         };
+        shell.rebuild_transcript_prompts();
         shell.sync_composer_editor_for_active_thread(cx);
         shell
     }
@@ -414,19 +418,13 @@ impl AppShell {
 
     fn sync_transcript_list(&mut self) {
         let slots = self.active_transcript().map_or(0, slot_count_for);
+        self.transcript_nav.cancel_jump();
         self.transcript_list.reset(slots);
         if slots > 0 {
             self.transcript_list.scroll_to_reveal_item(slots - 1);
         }
+        self.rebuild_transcript_prompts();
         self.recompute_thread_find(false);
-    }
-
-    pub(crate) fn scroll_transcript_to_end(&mut self, cx: &mut Context<Self>) {
-        let slots = self.transcript_list.item_count();
-        if slots > 0 {
-            self.transcript_list.scroll_to_reveal_item(slots - 1);
-        }
-        cx.notify();
     }
 
     pub(crate) fn copy_text_with_feedback(
@@ -479,6 +477,7 @@ impl AppShell {
             self.transcript_list.scroll_to(shifted);
             self.recompute_thread_find(false);
         }
+        self.rebuild_transcript_prompts();
         cx.notify();
     }
 
@@ -2392,6 +2391,8 @@ impl Render for AppShell {
                         this.terminal.height = next;
                         cx.notify();
                     }
+                } else if this.transcript_nav.is_dragging() {
+                    this.drag_transcript_scrollbar(event, cx);
                 }
             }))
             .on_mouse_up(
@@ -2409,6 +2410,7 @@ impl Render for AppShell {
                         this.resizing_terminal = false;
                         cx.notify();
                     }
+                    this.finish_transcript_scrollbar(cx);
                 }),
             )
             .when(show_docked, |root| {
