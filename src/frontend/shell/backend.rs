@@ -6,10 +6,15 @@ use gpui::{Context, ListOffset};
 
 use crate::{
     codex::{
-        ActivityKind, ActivityState, Client, Event, HistoryTurn, Library, Model, Role, TurnStatus,
+        ActivityKind, ActivityState, Approval, Client, Event, HistoryTurn, Library, Model, Role,
+        TurnStatus, append_activity,
     },
     frontend::{
-        composer::model::ModelCatalogEntry,
+        composer::model::{
+            ApprovalKind, ModelCatalogEntry, PendingApprovalRequest, PendingQuestion,
+            QuestionOption, QuestionValidation,
+        },
+        state::ThreadStatus,
         transcript::model::{
             DividerTone, EntryStatus, FileOp, ThreadTranscript, TranscriptItem, WorkEntry,
             WorkEntryKind,
@@ -41,7 +46,6 @@ impl BackendPort {
 pub(in crate::frontend::shell) struct LiveSessionState {
     pub loaded_threads: HashSet<String>,
     pub older_cursors: HashMap<String, String>,
-    #[allow(dead_code)] // Populated in M9.2 (live streaming/interrupt)
     pub active_turns: HashMap<String, String>,
     #[allow(dead_code)] // Populated in M9.3 (live sandboxed terminal)
     pub terminal_generation: u64,
@@ -157,6 +161,143 @@ pub(super) fn codex_models_to_entries(models: Vec<Model>) -> Vec<ModelCatalogEnt
             is_default: m.is_default,
         })
         .collect()
+}
+
+/// Converts a server-initiated `codex::Approval` into a composer banner request.
+pub(super) fn codex_approval_to_request(approval: Approval) -> PendingApprovalRequest {
+    let kind = if !approval.questions.is_empty() {
+        if approval.title.to_ascii_lowercase().contains("form") {
+            ApprovalKind::McpForm
+        } else {
+            ApprovalKind::ToolQuestion
+        }
+    } else if approval.requires_file_details || approval.title.to_ascii_lowercase().contains("file")
+    {
+        ApprovalKind::FileChange
+    } else if approval.title.to_ascii_lowercase().contains("permission") {
+        ApprovalKind::Permissions
+    } else {
+        ApprovalKind::Command
+    };
+    let questions = approval
+        .questions
+        .into_iter()
+        .enumerate()
+        .map(|(idx, q)| PendingQuestion {
+            id: format!("q-{idx}"),
+            header: format!("Question {}", idx + 1),
+            prompt: q.prompt,
+            options: q
+                .options
+                .into_iter()
+                .map(|(value, desc)| QuestionOption {
+                    label: value.clone(),
+                    value,
+                    description: (!desc.is_empty()).then_some(desc),
+                })
+                .collect(),
+            multi_select: false,
+            free_text: q.free_text,
+            optional: q.optional,
+            validation: QuestionValidation::Text {
+                min_chars: usize::from(!q.optional),
+                max_chars: 4096,
+            },
+        })
+        .collect();
+    PendingApprovalRequest {
+        key: approval.key,
+        thread_id: approval.thread_id,
+        kind,
+        title: approval.title.to_owned(),
+        summary: approval
+            .detail
+            .lines()
+            .next()
+            .unwrap_or(approval.title)
+            .to_owned(),
+        detail: approval.detail,
+        allow_session_option: false,
+        questions,
+        answers: HashMap::new(),
+        question_index: 0,
+        expanded: true,
+        responding: false,
+        validation_error: None,
+    }
+}
+
+/// Appends a live streaming delta to the matching `AssistantMessage` or inserts a new one.
+pub(super) fn apply_stream_delta(transcript: &mut ThreadTranscript, item_id: String, delta: &str) {
+    if let Some(TranscriptItem::AssistantMessage {
+        text, streaming, ..
+    }) = transcript
+        .items
+        .iter_mut()
+        .find(|item| matches!(item, TranscriptItem::AssistantMessage { id, .. } if id == &item_id))
+    {
+        text.push_str(delta);
+        *streaming = true;
+    } else {
+        transcript.items.push(TranscriptItem::AssistantMessage {
+            id: item_id,
+            text: delta.to_owned(),
+            timestamp: None,
+            streaming: true,
+            interrupted: false,
+        });
+    }
+}
+
+/// Upserts a finalized live message or activity item by `item_id`.
+pub(super) fn upsert_agent_message(
+    transcript: &mut ThreadTranscript,
+    item_id: String,
+    role: Role,
+    text: String,
+) {
+    let replacement = match role {
+        Role::User => TranscriptItem::UserMessage {
+            id: item_id.clone(),
+            text,
+            timestamp: None,
+            attachments: Vec::new(),
+        },
+        Role::Agent => TranscriptItem::AssistantMessage {
+            id: item_id.clone(),
+            text,
+            timestamp: None,
+            streaming: false,
+            interrupted: false,
+        },
+        Role::Progress => TranscriptItem::SystemDivider {
+            id: item_id.clone(),
+            label: text,
+            detail: None,
+            tone: DividerTone::Neutral,
+        },
+        Role::Activity(kind, state) => TranscriptItem::ActivityCard {
+            entry: WorkEntry {
+                id: item_id.clone(),
+                status: map_activity_state(state),
+                duration_ms: None,
+                kind: map_activity_kind(kind, text),
+            },
+        },
+    };
+    if let Some(slot) = transcript.items.iter_mut().find(|item| match item {
+        TranscriptItem::UserMessage { id, .. }
+        | TranscriptItem::AssistantMessage { id, .. }
+        | TranscriptItem::SystemDivider { id, .. }
+        | TranscriptItem::ActivityCard {
+            entry: WorkEntry { id, .. },
+        } => id == &item_id,
+        _ => false,
+    }) {
+        *slot = replacement;
+    } else {
+        transcript.items.push(replacement);
+    }
 }
 
 impl AppShell {
@@ -286,6 +427,198 @@ impl AppShell {
                 }
                 cx.notify();
             }
+            Event::TurnAccepted {
+                thread_id,
+                turn_id,
+                thread,
+                settings,
+            } => {
+                if let Some(summary) = thread
+                    && !self.state.threads.iter().any(|t| t.id == summary.id)
+                {
+                    self.state.threads.insert(0, summary);
+                    self.state.navigate_to(Some(thread_id.clone()));
+                }
+                self.live.active_turns.insert(thread_id.clone(), turn_id);
+                self.state
+                    .thread_meta
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .status = ThreadStatus::Working;
+                if let Some(model_id) = settings.model.as_deref() {
+                    self.composer.select_model(model_id);
+                }
+                if let Some(effort) = settings.effort.as_deref() {
+                    self.composer.select_effort(effort);
+                }
+                if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
+                    self.sync_composer_editor_for_active_thread(cx);
+                }
+                cx.notify();
+            }
+            Event::SendRejected(msg) => {
+                self.composer.inline_notice = Some(msg);
+                cx.notify();
+            }
+            Event::Delta {
+                item_id,
+                thread_id,
+                turn_id: _,
+                text,
+            } => {
+                let transcript = self.state.transcripts.entry(thread_id.clone()).or_default();
+                apply_stream_delta(transcript, item_id, &text);
+                if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
+                    self.sync_transcript_list();
+                }
+                cx.notify();
+            }
+            Event::AgentMessage {
+                item_id,
+                role,
+                thread_id,
+                turn_id: _,
+                text,
+            } => {
+                let transcript = self.state.transcripts.entry(thread_id.clone()).or_default();
+                upsert_agent_message(transcript, item_id, role, text);
+                if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
+                    self.sync_transcript_list();
+                }
+                cx.notify();
+            }
+            Event::ActivityOutput {
+                thread_id,
+                turn_id: _,
+                item_id,
+                text,
+            } => {
+                let transcript = self.state.transcripts.entry(thread_id.clone()).or_default();
+                if let Some(TranscriptItem::ActivityCard { entry }) =
+                    transcript.items.iter_mut().find(|item| {
+                        matches!(
+                            item,
+                            TranscriptItem::ActivityCard { entry } if entry.id == item_id
+                        )
+                    })
+                {
+                    match &mut entry.kind {
+                        WorkEntryKind::Command { output, .. } => append_activity(output, &text),
+                        WorkEntryKind::ToolCall { detail, .. }
+                        | WorkEntryKind::WebSearch { detail, .. } => append_activity(detail, &text),
+                        WorkEntryKind::FileChange { diff, .. } => append_activity(diff, &text),
+                        WorkEntryKind::Reasoning { summary } => append_activity(summary, &text),
+                        WorkEntryKind::Review { findings, .. } => append_activity(findings, &text),
+                    }
+                } else {
+                    let mut output = String::new();
+                    append_activity(&mut output, &text);
+                    transcript.items.push(TranscriptItem::ActivityCard {
+                        entry: WorkEntry {
+                            id: item_id,
+                            status: EntryStatus::Running,
+                            duration_ms: None,
+                            kind: WorkEntryKind::Command {
+                                command: "Running command".into(),
+                                cwd: None,
+                                exit_code: None,
+                                output,
+                            },
+                        },
+                    });
+                }
+                if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
+                    self.sync_transcript_list();
+                }
+                cx.notify();
+            }
+            Event::TurnFinished {
+                thread_id,
+                turn_id: _,
+                status,
+                duration_ms: _,
+            } => {
+                self.live.active_turns.remove(&thread_id);
+                if let Some(transcript) = self.state.transcripts.get_mut(&thread_id) {
+                    for item in &mut transcript.items {
+                        if let TranscriptItem::AssistantMessage {
+                            streaming,
+                            interrupted,
+                            ..
+                        } = item
+                            && *streaming
+                        {
+                            *streaming = false;
+                            *interrupted = status == TurnStatus::Interrupted;
+                        }
+                    }
+                }
+                let next_status = if status == TurnStatus::Failed {
+                    ThreadStatus::Failed
+                } else {
+                    ThreadStatus::Settled
+                };
+                self.state
+                    .thread_meta
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .status = next_status;
+                if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
+                    self.sync_composer_editor_for_active_thread(cx);
+                }
+                cx.notify();
+            }
+            Event::InterruptAccepted { thread_id, turn_id } => {
+                if self.live.active_turns.get(&thread_id).map(String::as_str)
+                    == Some(turn_id.as_str())
+                    && let BackendPort::Live(client) = &self.backend
+                {
+                    let _ = client.check_interrupted_turn(thread_id, turn_id);
+                }
+                cx.notify();
+            }
+            Event::InterruptFailed {
+                thread_id: _,
+                turn_id: _,
+                message,
+            } => {
+                self.state.notice = Some(format!("Could not stop turn: {message}"));
+                cx.notify();
+            }
+            Event::ReviewAccepted { thread_id, turn_id } => {
+                self.live.active_turns.insert(thread_id.clone(), turn_id);
+                self.state.thread_meta.entry(thread_id).or_default().status = ThreadStatus::Working;
+                cx.notify();
+            }
+            Event::ReviewRejected(msg) => {
+                self.state.notice = Some(format!("Review rejected: {msg}"));
+                cx.notify();
+            }
+            Event::Approval(approval) => {
+                let req = codex_approval_to_request(approval);
+                let thread_id = req.thread_id.clone();
+                self.composer.approvals.insert(thread_id.clone(), req);
+                self.state
+                    .thread_meta
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .status = ThreadStatus::Attention;
+                if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
+                    self.sync_composer_editor_for_active_thread(cx);
+                }
+                cx.notify();
+            }
+            Event::ApprovalResolved(key) => {
+                self.composer.approvals.retain(|_, req| req.key != key);
+                self.sync_composer_editor_for_active_thread(cx);
+                cx.notify();
+            }
+            Event::ApprovalRejected(key) => {
+                self.composer.approvals.retain(|_, req| req.key != key);
+                self.state.notice = Some("Approval reply was rejected or expired.".into());
+                self.sync_composer_editor_for_active_thread(cx);
+                cx.notify();
+            }
             other => {
                 let should_save = self.state.apply_event(other);
                 if should_save {
@@ -375,5 +708,42 @@ mod tests {
         assert!(m.is_default);
         assert_eq!(m.badge.as_deref(), Some("Default"));
         assert_eq!(m.efforts, vec!["low", "medium", "high"]);
+    }
+
+    #[test]
+    fn codex_approval_maps_decision_and_question_requests() {
+        let req = codex_approval_to_request(Approval {
+            key: 7,
+            thread_id: "t-1".into(),
+            turn_id: None,
+            item_id: None,
+            title: "Command approval",
+            detail: "cargo test\nRun test suite".into(),
+            questions: Vec::new(),
+            requires_file_details: false,
+        });
+        assert_eq!(req.key, 7);
+        assert_eq!(req.thread_id, "t-1");
+        assert_eq!(req.kind, ApprovalKind::Command);
+        assert_eq!(req.summary, "cargo test");
+        assert!(!req.is_question_flow());
+    }
+
+    #[test]
+    fn delta_and_agent_message_upsert_keeps_streaming_item_in_place() {
+        let mut t = ThreadTranscript::default();
+        apply_stream_delta(&mut t, "a1".into(), "Hello ");
+        apply_stream_delta(&mut t, "a1".into(), "world");
+        assert_eq!(t.items.len(), 1);
+        assert!(matches!(
+            &t.items[0],
+            TranscriptItem::AssistantMessage { text, streaming: true, .. } if text == "Hello world"
+        ));
+        upsert_agent_message(&mut t, "a1".into(), Role::Agent, "Hello world!".into());
+        assert_eq!(t.items.len(), 1);
+        assert!(matches!(
+            &t.items[0],
+            TranscriptItem::AssistantMessage { text, streaming: false, .. } if text == "Hello world!"
+        ));
     }
 }

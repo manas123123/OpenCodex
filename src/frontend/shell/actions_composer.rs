@@ -4,19 +4,24 @@ use std::time::Duration;
 
 use gpui::{ClipboardItem, Context, Focusable, PathPromptOptions, Window};
 
-use crate::frontend::{
-    composer::{
-        model::{
-            AttachmentKind, ComposerPopover, ComposerState, DraftAttachment, MAX_ATTACHMENTS,
-            ReviewTargetKind,
-        },
-        plan_card::PlanDecision,
+use crate::{
+    codex::{
+        ApprovalAnswer, ImageAttachment, MAX_IMAGE_BYTES, ModelSettings, Prompt, ReviewTarget,
     },
-    preview,
-    transcript::model::{ThreadTranscript, TranscriptItem},
+    frontend::{
+        composer::{
+            model::{
+                AttachmentKind, ComposerPopover, ComposerState, DraftAttachment, MAX_ATTACHMENTS,
+                ReviewTargetKind,
+            },
+            plan_card::PlanDecision,
+        },
+        preview,
+        transcript::model::{ThreadTranscript, TranscriptItem},
+    },
 };
 
-use super::{AppShell, slot_count_for};
+use super::{AppShell, BackendPort, slot_count_for};
 
 impl AppShell {
     pub(crate) fn active_transcript(&self) -> Option<&ThreadTranscript> {
@@ -333,6 +338,8 @@ impl AppShell {
         if !self.composer.review.can_start() {
             return;
         }
+        let target_kind = self.composer.review.target;
+        let target_arg = self.composer.review.argument.trim().to_owned();
         let target_label = self.composer.review.summary_label();
         self.composer.review.open = false;
         self.composer.review.argument.clear();
@@ -343,7 +350,22 @@ impl AppShell {
             return;
         }
 
-        self.state.notice = Some("Inline review connects to codex app-server in Phase 2.".into());
+        let Some(thread_id) = self.state.selected_thread.clone() else {
+            self.state.notice = Some("Select or start a thread before running a review.".into());
+            cx.notify();
+            return;
+        };
+        let target = match target_kind {
+            ReviewTargetKind::Uncommitted => ReviewTarget::Uncommitted,
+            ReviewTargetKind::BaseBranch => ReviewTarget::Branch(target_arg),
+            ReviewTargetKind::Commit => ReviewTarget::Commit(target_arg),
+            ReviewTargetKind::Custom => ReviewTarget::Custom(target_arg),
+        };
+        if let BackendPort::Live(client) = &self.backend
+            && let Err(err) = client.review(thread_id, target)
+        {
+            self.state.notice = Some(format!("Could not start review: {err}"));
+        }
         cx.notify();
     }
 
@@ -417,10 +439,18 @@ impl AppShell {
             return;
         };
 
-        self.composer.approvals.remove(thread_key);
+        let removed = self.composer.approvals.remove(thread_key);
         if self.backend.is_preview() {
             preview::actions::submit_pending_questions(self, thread_key, answers, cx);
             return;
+        }
+        if let Some(req) = removed
+            && let BackendPort::Live(client) = &self.backend
+        {
+            let values: Vec<String> = answers.into_iter().map(|(_, v)| v).collect();
+            if let Err(err) = client.answer_approval(req.key, ApprovalAnswer::Answers(values)) {
+                self.state.notice = Some(format!("Could not submit answers: {err}"));
+            }
         }
         self.sync_composer_editor_for_active_thread(cx);
         cx.notify();
@@ -442,8 +472,16 @@ impl AppShell {
             return;
         }
 
-        self.state.notice =
-            Some("Live approval replies connect to codex app-server in Phase 2.".into());
+        if let BackendPort::Live(client) = &self.backend {
+            let answer = match decision {
+                "accept" | "acceptForSession" => ApprovalAnswer::Allow,
+                "cancel" => ApprovalAnswer::Cancel,
+                _ => ApprovalAnswer::Decline,
+            };
+            if let Err(err) = client.answer_approval(req.key, answer) {
+                self.state.notice = Some(format!("Could not send approval reply: {err}"));
+            }
+        }
         self.sync_composer_editor_for_active_thread(cx);
         cx.notify();
     }
@@ -483,7 +521,16 @@ impl AppShell {
             preview::actions::interrupt_active_turn(self, &thread_id, cx);
             return;
         }
-        self.state.notice = Some("Turn interrupt connects to codex app-server in Phase 2.".into());
+        let Some(turn_id) = self.live.active_turns.get(&thread_id).cloned() else {
+            self.state.notice = Some("No active turn to interrupt.".into());
+            cx.notify();
+            return;
+        };
+        if let BackendPort::Live(client) = &self.backend
+            && let Err(err) = client.interrupt(thread_id, turn_id)
+        {
+            self.state.notice = Some(format!("Could not stop turn: {err}"));
+        }
         cx.notify();
     }
 
@@ -518,8 +565,49 @@ impl AppShell {
             return;
         }
 
-        self.state.notice =
-            Some("Live prompt submission connects to codex app-server in Phase 2.".into());
+        let mut remaining_budget = MAX_IMAGE_BYTES;
+        let mut images = Vec::new();
+        for att in &draft.attachments {
+            if let Some(path) = &att.path {
+                match ImageAttachment::from_file(path, remaining_budget) {
+                    Ok(img) => {
+                        remaining_budget = remaining_budget.saturating_sub(img.len());
+                        images.push(img);
+                    }
+                    Err(err) => {
+                        self.composer.inline_notice = Some(err);
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        }
+        let prompt = Prompt {
+            text: draft.text.trim().to_owned(),
+            images,
+        };
+        let settings = ModelSettings {
+            model: (!self.composer.selected_model.is_empty())
+                .then(|| self.composer.selected_model.clone()),
+            effort: (!self.composer.selected_effort.is_empty())
+                .then(|| self.composer.selected_effort.clone()),
+        };
+        let thread_id = self.state.selected_thread.clone();
+        let cwd = self.state.active_project_path().map(ToOwned::to_owned);
+        if let BackendPort::Live(client) = &self.backend {
+            match client.send(thread_id, cwd, prompt, settings, self.composer.access) {
+                Ok(()) => {
+                    self.composer.drafts.remove(&key);
+                    self.composer.inline_notice = None;
+                    self.composer.active_popover = None;
+                    self.state.notice = None;
+                    self.sync_composer_editor_for_active_thread(cx);
+                }
+                Err(err) => {
+                    self.composer.inline_notice = Some(err);
+                }
+            }
+        }
         cx.notify();
     }
 }

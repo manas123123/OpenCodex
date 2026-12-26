@@ -399,9 +399,7 @@ pub(crate) enum ApprovalKind {
 
 #[derive(Clone, Debug)]
 pub(crate) struct PendingApprovalRequest {
-    #[allow(dead_code)]
     pub key: u64,
-    #[allow(dead_code)]
     pub thread_id: String,
     pub kind: ApprovalKind,
     pub title: String,
