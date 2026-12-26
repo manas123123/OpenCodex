@@ -7,7 +7,7 @@ use super::design::{Colors, ui_size};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::install;
+pub(crate) use windows::{hovered, install, record_bounds};
 
 pub(crate) fn bar(window: &Window, colors: Colors) -> Div {
     div()

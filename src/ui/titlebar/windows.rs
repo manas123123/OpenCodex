@@ -69,7 +69,7 @@ fn with_hover<T>(window: &Window, read: impl FnOnce(&Hover) -> T) -> Option<T> {
     }
 }
 
-pub(super) fn hovered(window: &Window) -> Option<WindowControlArea> {
+pub(crate) fn hovered(window: &Window) -> Option<WindowControlArea> {
     with_hover(window, |hover| hover.button.get()).flatten()
 }
 
@@ -79,7 +79,7 @@ const BUTTONS: [(WindowControlArea, u32); 3] = [
     (WindowControlArea::Close, HTCLOSE),
 ];
 
-pub(super) fn record_bounds(window: &Window, area: WindowControlArea, bounds: Bounds<Pixels>) {
+pub(crate) fn record_bounds(window: &Window, area: WindowControlArea, bounds: Bounds<Pixels>) {
     let Some(index) = BUTTONS.iter().position(|(button, _)| *button == area) else {
         return;
     };

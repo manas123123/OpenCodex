@@ -1,0 +1,575 @@
+//! Strictly isolated frontend preview fixtures (`--preview`).
+//!
+//! Uses the exact same `AppShell`, `AppState`, `MessagesTimeline`, components,
+//! and interactions as production (`--new-app`) without spawning
+//! `codex app-server`, reading user history, or writing `preferences.json`.
+
+use std::{collections::HashMap, path::PathBuf};
+
+use crate::codex::ThreadSummary;
+
+use super::{
+    state::{AppState, ConnectionState, Preferences, ThreadMeta, ThreadStatus, project_key},
+    transcript::model::{
+        DividerTone, EntryStatus, FileOp, ThreadTranscript, TranscriptItem, WorkEntry,
+        WorkEntryKind,
+    },
+};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum PreviewScenario {
+    #[default]
+    Workspace,
+    Approvals,
+    Disconnected,
+    Empty,
+}
+
+impl PreviewScenario {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Workspace,
+        Self::Approvals,
+        Self::Disconnected,
+        Self::Empty,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Workspace => "Active workspace",
+            Self::Approvals => "Pending approval",
+            Self::Disconnected => "Disconnected",
+            Self::Empty => "Empty workspace",
+        }
+    }
+}
+
+/// Builds deterministic in-memory `AppState` (including rich M3 transcripts) for
+/// the chosen preview scenario.
+pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Preferences) -> AppState {
+    let mut prefs = Preferences {
+        theme: base_prefs.theme,
+        navigation: base_prefs.navigation,
+        reduced_motion: base_prefs.reduced_motion,
+        left_width: base_prefs.left_width,
+        projects: Vec::new(),
+        project: None,
+        pinned: Vec::new(),
+        collapsed_projects: Vec::new(),
+    };
+
+    let p_opencodex = PathBuf::from("C:/dev/OpenCodex");
+    let p_runtime = PathBuf::from("C:/dev/codex-runtime");
+    let p_sandbox = PathBuf::from("C:/dev/scratch-notes");
+
+    match scenario {
+        PreviewScenario::Empty => {
+            prefs.projects.push(p_opencodex.clone());
+            prefs.project = Some(p_opencodex.clone());
+            let mut state = AppState::new(prefs, Some(p_opencodex));
+            state.connection = ConnectionState::Connected;
+            state.loading_threads = false;
+            state
+        }
+        PreviewScenario::Disconnected => {
+            prefs.projects.push(p_opencodex.clone());
+            prefs.project = Some(p_opencodex.clone());
+            let mut state = AppState::new(prefs, Some(p_opencodex));
+            state.connection = ConnectionState::Disconnected(
+                "Unsupported Codex version: expected codex-cli 0.172.0 (preview fixture)".into(),
+            );
+            state.loading_threads = false;
+            state
+        }
+        PreviewScenario::Workspace | PreviewScenario::Approvals => {
+            prefs.projects = vec![p_opencodex.clone(), p_runtime.clone(), p_sandbox.clone()];
+            prefs.project = Some(p_opencodex.clone());
+            prefs.pinned = vec!["prev-pin-1".into()];
+            if scenario == PreviewScenario::Approvals {
+                prefs.collapsed_projects.push(project_key(&p_runtime));
+            }
+
+            let threads = vec![
+                ThreadSummary {
+                    id: "prev-pin-1".into(),
+                    title: "Port T3 Code two-column shell to native GPUI".into(),
+                    cwd: Some(p_opencodex.clone()),
+                },
+                ThreadSummary {
+                    id: "prev-oc-2".into(),
+                    title: "Audit sidebar row motion and focus rings".into(),
+                    cwd: Some(p_opencodex.clone()),
+                },
+                ThreadSummary {
+                    id: "prev-oc-3".into(),
+                    title: "Verify Inter Variable TTF metrics on Windows".into(),
+                    cwd: Some(p_opencodex.clone()),
+                },
+                ThreadSummary {
+                    id: "prev-rt-1".into(),
+                    title: "Inspect app-server 0.172.0 turn/start schema".into(),
+                    cwd: Some(p_runtime.clone()),
+                },
+                ThreadSummary {
+                    id: "prev-rt-2".into(),
+                    title: "Investigate truncated JSON-RPC output line".into(),
+                    cwd: Some(p_runtime.clone()),
+                },
+            ];
+
+            let mut meta = HashMap::new();
+            meta.insert(
+                "prev-pin-1".into(),
+                ThreadMeta {
+                    status: ThreadStatus::Working,
+                    relative_time: Some("now".into()),
+                    branch: Some("feat/gpui-frontend-rewrite".into()),
+                    has_draft: false,
+                },
+            );
+            meta.insert(
+                "prev-oc-2".into(),
+                ThreadMeta {
+                    status: if scenario == PreviewScenario::Approvals {
+                        ThreadStatus::Attention
+                    } else {
+                        ThreadStatus::Unread
+                    },
+                    relative_time: Some("4m".into()),
+                    branch: Some("feat/gpui-frontend-rewrite".into()),
+                    has_draft: false,
+                },
+            );
+            meta.insert(
+                "prev-oc-3".into(),
+                ThreadMeta {
+                    status: ThreadStatus::Settled,
+                    relative_time: Some("2h".into()),
+                    branch: Some("main".into()),
+                    has_draft: true,
+                },
+            );
+            meta.insert(
+                "prev-rt-1".into(),
+                ThreadMeta {
+                    status: ThreadStatus::Attention,
+                    relative_time: Some("12m".into()),
+                    branch: Some("protocol-v2".into()),
+                    has_draft: false,
+                },
+            );
+            meta.insert(
+                "prev-rt-2".into(),
+                ThreadMeta {
+                    status: ThreadStatus::Failed,
+                    relative_time: Some("1d".into()),
+                    branch: Some("main".into()),
+                    has_draft: false,
+                },
+            );
+
+            let mut transcripts = HashMap::new();
+            transcripts.insert("prev-pin-1".into(), rich_showcase_transcript());
+            transcripts.insert("prev-oc-2".into(), review_and_failure_transcript());
+            transcripts.insert("prev-oc-3".into(), long_scrollable_transcript());
+            transcripts.insert("prev-rt-1".into(), protocol_inspection_transcript());
+            transcripts.insert("prev-rt-2".into(), error_recovery_transcript());
+
+            let mut state = AppState::new(prefs, Some(p_opencodex));
+            state.connection = ConnectionState::Connected;
+            state.loading_threads = false;
+            state.threads = threads;
+            state.thread_meta = meta;
+            state.transcripts = transcripts;
+            let initial_id = if scenario == PreviewScenario::Approvals {
+                "prev-oc-2".to_owned()
+            } else {
+                "prev-pin-1".to_owned()
+            };
+            state.navigate_to(Some(initial_id));
+            state
+        }
+    }
+}
+
+/// Deterministic older history page prepended when clicking "Load older turns" in `--preview`.
+pub(crate) fn older_fixture_items(thread_id: &str) -> Vec<TranscriptItem> {
+    vec![
+        TranscriptItem::UserMessage {
+            id: format!("{thread_id}:older-u1"),
+            text: "Before starting the rewrite, verify the exact T3 Code commit hash and record the baseline Cargo test suite.".into(),
+            timestamp: Some("Yesterday · 11:42 PM".into()),
+            attachments: Vec::new(),
+        },
+        TranscriptItem::WorkGroup {
+            id: format!("{thread_id}:older-wg1"),
+            duration_ms: Some(1820),
+            running: false,
+            entries: vec![WorkEntry {
+                id: format!("{thread_id}:older-cmd1"),
+                status: EntryStatus::Completed,
+                duration_ms: Some(1820),
+                kind: WorkEntryKind::Command {
+                    command: "cargo fmt --all --check && cargo test".into(),
+                    cwd: Some("C:/dev/OpenCodex".into()),
+                    exit_code: Some(0),
+                    output: "test result: ok. 61 passed; 0 failed; 1 ignored; finished in 0.80s"
+                        .into(),
+                },
+            }],
+        },
+        TranscriptItem::AssistantMessage {
+            id: format!("{thread_id}:older-a1"),
+            text: "Baseline recorded on `feat/gpui-frontend-rewrite`: **61 passed**, zero clippy warnings, pinned against T3 Code commit `ac5b1a90c1f5`.".into(),
+            timestamp: Some("Yesterday · 11:43 PM".into()),
+            streaming: false,
+            interrupted: false,
+        },
+    ]
+}
+
+fn rich_showcase_transcript() -> ThreadTranscript {
+    ThreadTranscript {
+        has_older: true,
+        loading_older: false,
+        items: vec![
+            TranscriptItem::UserMessage {
+                id: "pin1-u1".into(),
+                text: "Port the T3 Code conversation transcript, WorkLog groups, unified diff cards, Markdown tables, and Mermaid diagrams into native GPUI.".into(),
+                timestamp: Some("12:04 AM".into()),
+                attachments: vec!["t3-reference-notes.png".into()],
+            },
+            TranscriptItem::WorkGroup {
+                id: "pin1-wg1".into(),
+                duration_ms: Some(6420),
+                running: false,
+                entries: vec![
+                    WorkEntry {
+                        id: "pin1-r1".into(),
+                        status: EntryStatus::Completed,
+                        duration_ms: Some(1900),
+                        kind: WorkEntryKind::Reasoning {
+                            summary: "Checked T3 Code's MessagesTimeline, WorkLog, ShellCommandBlock, and MarkdownCodeBlockFrame. The transcript centers inside a 46rem (736px) lane with quiet 24px work rows, 2xl right-aligned user bubbles, and bordered code/table frames.".into(),
+                        },
+                    },
+                    WorkEntry {
+                        id: "pin1-t1".into(),
+                        status: EntryStatus::Completed,
+                        duration_ms: Some(310),
+                        kind: WorkEntryKind::ToolCall {
+                            server: Some("workspace".into()),
+                            tool: "fuzzyFileSearch".into(),
+                            summary: "4 matches in src/frontend/".into(),
+                            detail: "src/frontend/theme.rs\nsrc/frontend/motion.rs\nsrc/frontend/shell/sidebar.rs\nsrc/frontend/shell/header.rs".into(),
+                        },
+                    },
+                    WorkEntry {
+                        id: "pin1-c1".into(),
+                        status: EntryStatus::Completed,
+                        duration_ms: Some(3400),
+                        kind: WorkEntryKind::Command {
+                            command: "cargo clippy --all-targets -- -D warnings\ncargo test --quiet".into(),
+                            cwd: Some("C:/dev/OpenCodex".into()),
+                            exit_code: Some(0),
+                            output: "Checking opencodex v0.1.0\nFinished `dev` profile in 4.82s\nrunning 78 tests — 78 passed; 0 failed".into(),
+                        },
+                    },
+                    WorkEntry {
+                        id: "pin1-s1".into(),
+                        status: EntryStatus::Completed,
+                        duration_ms: Some(810),
+                        kind: WorkEntryKind::WebSearch {
+                            query: "gpui 0.3 ListState ListAlignment::Bottom virtualization".into(),
+                            detail: "Matched gpui-0.3.0 ListState::new(count, ListAlignment::Bottom, px(300.0))".into(),
+                        },
+                    },
+                ],
+            },
+            TranscriptItem::ActivityCard {
+                entry: WorkEntry {
+                    id: "pin1-diff1".into(),
+                    status: EntryStatus::Completed,
+                    duration_ms: None,
+                    kind: WorkEntryKind::FileChange {
+                        path: "src/frontend/transcript/work_log.rs".into(),
+                        op: FileOp::Updated,
+                        diff: "\
+--- a/src/frontend/transcript/work_log.rs
++++ b/src/frontend/transcript/work_log.rs
+@@ -42,8 +42,10 @@
+ pub(crate) fn work_group_row(group_id: &str) -> Div {
+-    div().px(rem(8.0)).py(rem(4.0))
++    div()
++        .min_h(rem(26.0))
++        .px(rem(4.0))
++        .rounded(Radius::MD)
+         .child(animated_chevron(expanded))
+ }".into(),
+                    },
+                },
+            },
+            TranscriptItem::AssistantMessage {
+                id: "pin1-a1".into(),
+                text: "\
+## M3 Transcript Architecture
+
+The new native transcript preserves T3 Code's **`46rem` centered reading lane** with virtualized GPUI `ListState` scrolling, quiet collapsible `WorkLog` groups, and bounded Markdown/Mermaid caches.
+
+> All preview interactions run strictly against in-memory fixture state — zero `codex app-server` processes are spawned.
+
+### Implemented Components
+
+1. **Message rows** — `rounded-2xl` right-aligned user bubbles (`max-w-[80%]`) and full-width Markdown assistant rows with clipboard feedback.
+2. **WorkLog & diffs** — Collapsible `Worked for` groups, `ShellCommandBlock` with `$` header and exit badges, plus colored `+N / -M` unified diffs.
+3. **Mermaid & Find** — Click **Source** or **Expand** on the diagram below, or press `Ctrl+F` to step through matches.
+
+| Module | T3 Code Reference | Bound / Policy |
+| --- | --- | --- |
+| `markdown.rs` | `MarkdownCodeBlock.tsx` | 64 KiB cap · 32-entry LRU |
+| `mermaid.rs` | `MarkdownMermaidCodeBlock.tsx` | 8 KiB source · 8 rasters / 24 MiB |
+| `work_log.rs` | `WorkLog.tsx`, `ShellCommandBlock.tsx` | Animated `150ms ease-out` chevron |
+
+```rust
+// Virtualized timeline anchored to bottom like T3 Code's LegendList
+let list = ListState::new(slot_count, ListAlignment::Bottom, px(360.0));
+if let Some(match_ix) = find.step(1) {
+    list.scroll_to_reveal_item(match_ix);
+}
+```
+
+```mermaid
+flowchart LR
+  User[User Prompt] --> Timeline[Virtualized ListState]
+  Timeline --> WorkLog[Collapsible WorkLog]
+  Timeline --> Markdown[Markdown + Code + Diff]
+  Markdown --> Mermaid[Bounded Mermaid Raster]
+```".into(),
+                timestamp: Some("12:05 AM".into()),
+                streaming: false,
+                interrupted: false,
+            },
+            TranscriptItem::UserMessage {
+                id: "pin1-u2".into(),
+                text: "Show how an active streaming response and running command look at the bottom of the thread.".into(),
+                timestamp: Some("12:06 AM".into()),
+                attachments: Vec::new(),
+            },
+            TranscriptItem::WorkGroup {
+                id: "pin1-wg2".into(),
+                duration_ms: None,
+                running: true,
+                entries: vec![WorkEntry {
+                    id: "pin1-c2".into(),
+                    status: EntryStatus::Running,
+                    duration_ms: None,
+                    kind: WorkEntryKind::Command {
+                        command: "cargo test -- --nocapture frontend::transcript".into(),
+                        cwd: Some("C:/dev/OpenCodex".into()),
+                        exit_code: None,
+                        output: "running 5 tests...\nfrontend::transcript::model::tests ... ok".into(),
+                    },
+                }],
+            },
+            TranscriptItem::AssistantMessage {
+                id: "pin1-a2".into(),
+                text: "Streaming tokens render incrementally inside the bottom-anchored lane while keeping the **Scroll to end** pill ready whenever you scroll up to inspect earlier diffs…".into(),
+                timestamp: None,
+                streaming: true,
+                interrupted: false,
+            },
+        ],
+    }
+}
+
+fn review_and_failure_transcript() -> ThreadTranscript {
+    ThreadTranscript {
+        has_older: false,
+        loading_older: false,
+        items: vec![
+            TranscriptItem::UserMessage {
+                id: "oc2-u1".into(),
+                text: "Run an inline review on uncommitted changes and verify failed commands stay visible instead of folding away.".into(),
+                timestamp: Some("11:58 PM".into()),
+                attachments: Vec::new(),
+            },
+            TranscriptItem::ActivityCard {
+                entry: WorkEntry {
+                    id: "oc2-rev1".into(),
+                    status: EntryStatus::Completed,
+                    duration_ms: Some(4120),
+                    kind: WorkEntryKind::Review {
+                        target: "uncommittedChanges".into(),
+                        findings: "Reviewed 4 files in src/frontend/shell/.\n\n1. No blocking defects found in focus-ring contrast.\n2. Verify Escape order closes modal -> Find bar -> popovers -> inline rename cleanly.".into(),
+                    },
+                },
+            },
+            TranscriptItem::ActivityCard {
+                entry: WorkEntry {
+                    id: "oc2-fail1".into(),
+                    status: EntryStatus::Failed,
+                    duration_ms: Some(920),
+                    kind: WorkEntryKind::Command {
+                        command: "cargo clippy --all-targets -- -D warnings\n# Simulated multi-line command to test\n# the 4-line clamp and Show more toggle\n# matching ShellCommandBlock.tsx\necho done".into(),
+                        cwd: Some("C:/dev/OpenCodex".into()),
+                        exit_code: Some(101),
+                        output: "error: function `ease_drawer` is never used\n  --> src/frontend/motion.rs:69:15\nerror: aborting due to 1 previous error".into(),
+                    },
+                },
+            },
+            TranscriptItem::AssistantMessage {
+                id: "oc2-a1".into(),
+                text: "Wired `drawer_animation` into the narrow-window sidebar overlay so `--ease-drawer` drives the `200ms` slide-in and zero clippy warnings remain.".into(),
+                timestamp: Some("11:59 PM".into()),
+                streaming: false,
+                interrupted: true,
+            },
+            TranscriptItem::SystemDivider {
+                id: "oc2-div1".into(),
+                label: "Turn interrupted".into(),
+                detail: Some("Partial streamed response retained".into()),
+                tone: DividerTone::Danger,
+            },
+        ],
+    }
+}
+
+fn long_scrollable_transcript() -> ThreadTranscript {
+    let mut items = Vec::new();
+    for turn in 1..=7 {
+        items.push(TranscriptItem::UserMessage {
+            id: format!("oc3-u{turn}"),
+            text: format!(
+                "Turn {turn}: Verify virtualized scrolling, bottom anchoring, and Ctrl+F find stepping across long histories."
+            ),
+            timestamp: Some(format!("10:{:02} PM", turn * 5)),
+            attachments: Vec::new(),
+        });
+        items.push(TranscriptItem::WorkGroup {
+            id: format!("oc3-wg{turn}"),
+            duration_ms: Some(1200 + turn * 250),
+            running: false,
+            entries: vec![WorkEntry {
+                id: format!("oc3-r{turn}"),
+                status: EntryStatus::Completed,
+                duration_ms: Some(600),
+                kind: WorkEntryKind::Reasoning {
+                    summary: format!(
+                        "Inspected Inter Variable metrics and scroll viewport offset for turn {turn}."
+                    ),
+                },
+            }],
+        });
+        items.push(TranscriptItem::AssistantMessage {
+            id: format!("oc3-a{turn}"),
+            text: format!(
+                "Completed check **{turn}/7** for `Inter Variable` glyph metrics and `Geist Mono` alignment. Try pressing `Ctrl+F` and searching for `metrics` or scrolling up to test the floating **Scroll to end** pill."
+            ),
+            timestamp: Some(format!("10:{:02} PM", turn * 5 + 1)),
+            streaming: false,
+            interrupted: false,
+        });
+    }
+    ThreadTranscript {
+        has_older: true,
+        loading_older: false,
+        items,
+    }
+}
+
+fn protocol_inspection_transcript() -> ThreadTranscript {
+    ThreadTranscript {
+        has_older: false,
+        loading_older: false,
+        items: vec![
+            TranscriptItem::UserMessage {
+                id: "rt1-u1".into(),
+                text: "Confirm which history pagination method codex-cli 0.172.0 actually implements at runtime.".into(),
+                timestamp: Some("9:15 PM".into()),
+                attachments: Vec::new(),
+            },
+            TranscriptItem::SystemDivider {
+                id: "rt1-div1".into(),
+                label: "Context compacted".into(),
+                detail: Some("Earlier schema probe summarized".into()),
+                tone: DividerTone::Neutral,
+            },
+            TranscriptItem::AssistantMessage {
+                id: "rt1-a1".into(),
+                text: "`thread/items/list` exists in the generated default schema but returns *not supported yet* at runtime in `0.172.0`. Use `thread/turns/list` with `itemsView: \"full\"` in 10-turn pages.".into(),
+                timestamp: Some("9:16 PM".into()),
+                streaming: false,
+                interrupted: false,
+            },
+        ],
+    }
+}
+
+fn error_recovery_transcript() -> ThreadTranscript {
+    ThreadTranscript {
+        has_older: false,
+        loading_older: false,
+        items: vec![
+            TranscriptItem::UserMessage {
+                id: "rt2-u1".into(),
+                text: "Check what happens when a command emits output larger than the 16 KiB activity cap.".into(),
+                timestamp: Some("Yesterday".into()),
+                attachments: Vec::new(),
+            },
+            TranscriptItem::ActivityCard {
+                entry: WorkEntry {
+                    id: "rt2-cmd1".into(),
+                    status: EntryStatus::Failed,
+                    duration_ms: Some(10_000),
+                    kind: WorkEntryKind::Command {
+                        command: "codex app-server --stdio < oversized-probe.jsonl".into(),
+                        cwd: Some("C:/dev/codex-runtime".into()),
+                        exit_code: Some(1),
+                        output: "App Server message exceeded 4 MiB wire-line bound\n… output preview limit reached".into(),
+                    },
+                },
+            },
+            TranscriptItem::AssistantMessage {
+                id: "rt2-a1".into(),
+                text: "The protocol reader enforces the `4 MiB` wire bound before unbounded allocation and surfaces an explicit disconnect notice rather than crashing the UI.".into(),
+                timestamp: Some("Yesterday".into()),
+                streaming: false,
+                interrupted: false,
+            },
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_scenarios_include_rich_m3_transcripts_and_remain_isolated() {
+        let ws = build_scenario_state(PreviewScenario::Workspace, Preferences::default());
+        assert!(ws.connection.is_connected());
+        assert_eq!(ws.threads.len(), 5);
+        assert_eq!(ws.selected_thread.as_deref(), Some("prev-pin-1"));
+        let t = ws
+            .transcripts
+            .get("prev-pin-1")
+            .expect("showcase transcript");
+        assert!(t.has_older);
+        assert!(t.items.len() >= 6);
+        assert!(!older_fixture_items("prev-pin-1").is_empty());
+
+        let appr = build_scenario_state(PreviewScenario::Approvals, Preferences::default());
+        let model = appr.sidebar_model();
+        let runtime = model
+            .projects
+            .iter()
+            .find(|g| g.name == "codex-runtime")
+            .expect("collapsed runtime group present");
+        assert!(runtime.collapsed);
+        assert!(runtime.folder_dot.is_some());
+
+        let disc = build_scenario_state(PreviewScenario::Disconnected, Preferences::default());
+        assert!(!disc.connection.is_connected());
+
+        let empty = build_scenario_state(PreviewScenario::Empty, Preferences::default());
+        assert!(empty.threads.is_empty());
+    }
+}
