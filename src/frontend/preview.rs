@@ -9,6 +9,14 @@ use std::{collections::HashMap, path::PathBuf};
 use crate::codex::ThreadSummary;
 
 use super::{
+    composer::{
+        model::{
+            ActivePlanProgress, ApprovalKind, AttachmentKind, BannerTone, ComposerState,
+            DraftAttachment, PendingApprovalRequest, PendingQuestion, PlanStep, PlanStepStatus,
+            QuestionOption, QuestionValidation, ThreadErrorAlert,
+        },
+        plan_card::PlanDecision,
+    },
     state::{AppState, ConnectionState, Preferences, ThreadMeta, ThreadStatus, project_key},
     transcript::model::{
         DividerTone, EntryStatus, FileOp, ThreadTranscript, TranscriptItem, WorkEntry,
@@ -187,6 +195,165 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
             };
             state.navigate_to(Some(initial_id));
             state
+        }
+    }
+}
+
+/// Populates isolated M4 composer fixtures (approvals, multi-question forms,
+/// active plan progress, per-thread drafts + attachments, and error banners).
+pub(crate) fn populate_composer_fixtures(scenario: PreviewScenario, composer: &mut ComposerState) {
+    *composer = ComposerState::default();
+    match scenario {
+        PreviewScenario::Empty | PreviewScenario::Disconnected => {}
+        PreviewScenario::Workspace | PreviewScenario::Approvals => {
+            // Active multi-step plan tucked above the composer on prev-pin-1.
+            composer.active_plans.insert(
+                "prev-pin-1".into(),
+                ActivePlanProgress {
+                    explanation: Some("Port M4 composer components".into()),
+                    steps: vec![
+                        PlanStep {
+                            label: "Inspect T3 Code composer & EffortGlyph sources".into(),
+                            status: PlanStepStatus::Completed,
+                        },
+                        PlanStep {
+                            label: "Implement native multi-line editor and model/effort picker"
+                                .into(),
+                            status: PlanStepStatus::Completed,
+                        },
+                        PlanStep {
+                            label: "Attach approval, question, review, and plan banners".into(),
+                            status: PlanStepStatus::InProgress,
+                        },
+                        PlanStep {
+                            label: "Verify formatting, clippy, and unit tests".into(),
+                            status: PlanStepStatus::Pending,
+                        },
+                    ],
+                    expanded: false,
+                },
+            );
+
+            // Pre-populated unsent draft + sample attachment on prev-oc-3 to demonstrate
+            // per-thread draft persistence when switching conversations.
+            let draft = composer.draft_mut("prev-oc-3");
+            draft.text = "Compare Inter Variable glyph baselines at 12px and 14px against Geist Mono inline code.".into();
+            let _ = draft.try_add_attachment(DraftAttachment {
+                id: "prev-att-1".into(),
+                name: "typography-baseline.png".into(),
+                mime: "image/png".into(),
+                size_bytes: 184 * 1024,
+                kind: AttachmentKind::Image,
+                path: None,
+                preview_caption: Some("Preview fixture attachment".into()),
+            });
+
+            // Interactive 2-question Tool User-Input / MCP Form on prev-rt-1.
+            composer.approvals.insert(
+                "prev-rt-1".into(),
+                PendingApprovalRequest {
+                    key: 4001,
+                    thread_id: "prev-rt-1".into(),
+                    kind: ApprovalKind::ToolQuestion,
+                    title: "Schema probe configuration".into(),
+                    summary: "Answer 2 short questions to continue the protocol check.".into(),
+                    detail: String::new(),
+                    allow_session_option: false,
+                    questions: vec![
+                        PendingQuestion {
+                            id: "q-history-mode".into(),
+                            header: "History pagination".into(),
+                            prompt: "Which `thread/turns/list` page size should the preview fixture simulate?".into(),
+                            options: vec![
+                                QuestionOption {
+                                    value: "10 turns (Codex default)".into(),
+                                    label: "10 turns (Recommended)".into(),
+                                    description: Some("Matches Open Codex's existing bounded page size.".into()),
+                                },
+                                QuestionOption {
+                                    value: "25 turns".into(),
+                                    label: "25 turns".into(),
+                                    description: Some("Fewer pagination clicks for long sessions.".into()),
+                                },
+                                QuestionOption {
+                                    value: "5 turns".into(),
+                                    label: "5 turns".into(),
+                                    description: Some("Fastest initial paint on constrained machines.".into()),
+                                },
+                            ],
+                            multi_select: false,
+                            free_text: true,
+                            optional: false,
+                            validation: QuestionValidation::Text {
+                                min_chars: 1,
+                                max_chars: 120,
+                            },
+                        },
+                        PendingQuestion {
+                            id: "q-max-bytes".into(),
+                            header: "Wire line limit (MiB)".into(),
+                            prompt: "Enter the maximum JSON-RPC line size in MiB (integer between 1 and 16):".into(),
+                            options: vec![
+                                QuestionOption {
+                                    value: "4".into(),
+                                    label: "4 MiB".into(),
+                                    description: Some("Current strict wire guard in src/codex/mod.rs.".into()),
+                                },
+                                QuestionOption {
+                                    value: "8".into(),
+                                    label: "8 MiB".into(),
+                                    description: Some("Headroom for large inline diffs.".into()),
+                                },
+                            ],
+                            multi_select: false,
+                            free_text: true,
+                            optional: false,
+                            validation: QuestionValidation::Number {
+                                integer: true,
+                                min: Some(1.0),
+                                max: Some(16.0),
+                            },
+                        },
+                    ],
+                    answers: HashMap::new(),
+                    question_index: 0,
+                    expanded: true,
+                    responding: false,
+                    validation_error: None,
+                },
+            );
+
+            // Thread error alert on prev-rt-2 (`ThreadErrorBanner.tsx`).
+            composer.thread_errors.insert(
+                "prev-rt-2".into(),
+                ThreadErrorAlert {
+                    tone: BannerTone::Error,
+                    title: "Turn failed · Wire limit exceeded".into(),
+                    message: "App Server emitted a 4.6 MiB payload line exceeding the 4 MiB safety cap. Narrow the command output and retry.".into(),
+                },
+            );
+
+            // Command execution approval banner in Approvals scenario (and on prev-oc-2).
+            if scenario == PreviewScenario::Approvals {
+                composer.approvals.insert(
+                    "prev-oc-2".into(),
+                    PendingApprovalRequest {
+                        key: 4002,
+                        thread_id: "prev-oc-2".into(),
+                        kind: ApprovalKind::Command,
+                        title: "Run cargo test across workspace".into(),
+                        summary: "Codex wants to execute a shell command inside C:/dev/OpenCodex.".into(),
+                        detail: "$ cargo test --all-targets -- --nocapture frontend::composer\ncwd: C:/dev/OpenCodex\nsandbox: workspace-write".into(),
+                        allow_session_option: true,
+                        questions: Vec::new(),
+                        answers: HashMap::new(),
+                        question_index: 0,
+                        expanded: true,
+                        responding: false,
+                        validation_error: None,
+                    },
+                );
+            }
         }
     }
 }
@@ -422,6 +589,20 @@ fn review_and_failure_transcript() -> ThreadTranscript {
                 streaming: false,
                 interrupted: true,
             },
+            TranscriptItem::ProposedPlan {
+                id: "oc2-plan-1".into(),
+                title: "Wire M4 Composer to Codex 0.172.0 in Phase 2".into(),
+                markdown: "\
+### Proposed Integration Steps
+
+1. **Prompt submission** — Map `ComposerState` draft text + image attachments to `codex::Client::send` (`turn/start`).
+2. **Model & reasoning** — Populate `ComposerState::catalog` from `Event::Models` and persist workspace overrides via `Event::WorkspaceSettings`.
+3. **Approvals & forms** — Route `Event::Approval` directly into `composer.approvals` and send typed `ApprovalAnswer` responses back through `Client::reply`.
+4. **Inline review** — Map `ReviewSetupState` directly to `codex::ReviewTarget` and invoke `Client::review`.
+
+> All Phase 2 backend wiring remains deferred until the complete frontend (M4–M6) is manually approved.".into(),
+                decision: PlanDecision::Pending,
+            },
             TranscriptItem::SystemDivider {
                 id: "oc2-div1".into(),
                 label: "Turn interrupted".into(),
@@ -571,5 +752,26 @@ mod tests {
 
         let empty = build_scenario_state(PreviewScenario::Empty, Preferences::default());
         assert!(empty.threads.is_empty());
+
+        let mut composer = ComposerState::default();
+        populate_composer_fixtures(PreviewScenario::Workspace, &mut composer);
+        assert!(composer.active_plans.contains_key("prev-pin-1"));
+        assert!(composer.draft("prev-oc-3").has_content());
+        assert_eq!(composer.draft("prev-oc-3").attachments.len(), 1);
+        assert!(
+            composer
+                .approvals
+                .get("prev-rt-1")
+                .is_some_and(|req| req.is_question_flow() && req.questions.len() == 2)
+        );
+        assert!(composer.thread_errors.contains_key("prev-rt-2"));
+
+        populate_composer_fixtures(PreviewScenario::Approvals, &mut composer);
+        assert!(
+            composer
+                .approvals
+                .get("prev-oc-2")
+                .is_some_and(|req| req.kind == ApprovalKind::Command)
+        );
     }
 }

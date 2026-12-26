@@ -70,6 +70,10 @@ impl SingleLineInput {
         self.palette = palette;
     }
 
+    pub(crate) fn set_placeholder(&mut self, placeholder: impl Into<String>) {
+        self.placeholder = placeholder.into();
+    }
+
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
         if !self.value.is_empty() {
             self.value.clear();

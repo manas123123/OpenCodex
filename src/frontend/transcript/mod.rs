@@ -227,6 +227,14 @@ fn render_list_slot(
         TranscriptItem::ActivityCard { entry } => {
             work_log::work_entry_row(entry, true, shell, p, cx)
         }
+        TranscriptItem::ProposedPlan {
+            id,
+            title,
+            markdown,
+            decision,
+        } => crate::frontend::composer::plan_card::proposed_plan_card(
+            id, title, markdown, *decision, shell, p, cx,
+        ),
         TranscriptItem::SystemDivider {
             label,
             detail,

@@ -10,6 +10,8 @@
 
 use std::collections::HashSet;
 
+use crate::frontend::composer::plan_card::PlanDecision;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(dead_code)]
 pub(crate) enum EntryStatus {
@@ -178,6 +180,13 @@ pub(crate) enum TranscriptItem {
     },
     /// Standalone activity card kept directly visible (failed command, file diff, review).
     ActivityCard { entry: WorkEntry },
+    /// Collapsible Proposed Plan card (`ProposedPlanCard.tsx`) with Implement/Dismiss actions.
+    ProposedPlan {
+        id: String,
+        title: String,
+        markdown: String,
+        decision: PlanDecision,
+    },
     SystemDivider {
         #[allow(dead_code)]
         id: String,
@@ -205,6 +214,12 @@ impl TranscriptItem {
                 .searchable_text()
                 .to_ascii_lowercase()
                 .contains(query_lower),
+            Self::ProposedPlan {
+                title, markdown, ..
+            } => {
+                title.to_ascii_lowercase().contains(query_lower)
+                    || markdown.to_ascii_lowercase().contains(query_lower)
+            }
             Self::SystemDivider { label, detail, .. } => {
                 label.to_ascii_lowercase().contains(query_lower)
                     || detail
