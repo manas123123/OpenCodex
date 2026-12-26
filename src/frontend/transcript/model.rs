@@ -188,7 +188,6 @@ pub(crate) enum TranscriptItem {
         decision: PlanDecision,
     },
     SystemDivider {
-        #[allow(dead_code)]
         id: String,
         label: String,
         detail: Option<String>,
@@ -197,6 +196,17 @@ pub(crate) enum TranscriptItem {
 }
 
 impl TranscriptItem {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::UserMessage { id, .. }
+            | Self::AssistantMessage { id, .. }
+            | Self::WorkGroup { id, .. }
+            | Self::ProposedPlan { id, .. }
+            | Self::SystemDivider { id, .. } => id.as_str(),
+            Self::ActivityCard { entry } => entry.id.as_str(),
+        }
+    }
+
     pub(crate) fn matches_query(&self, query_lower: &str) -> bool {
         if query_lower.is_empty() {
             return false;
@@ -306,6 +316,9 @@ impl ThreadFindState {
     }
 }
 
+/// Maximum number of newly inserted transcript item IDs retained for entrance motion.
+pub(crate) const MAX_RECENT_ITEMS: usize = 32;
+
 /// Tracks per-item UI disclosures (work groups, individual entries, code wrap,
 /// Mermaid source view, copied confirmations) without mutating underlying items.
 #[derive(Clone, Debug, Default)]
@@ -314,6 +327,7 @@ pub(crate) struct TranscriptViewState {
     pub expanded_commands: HashSet<String>,
     pub unwrapped_code_blocks: HashSet<String>,
     pub mermaid_source_ids: HashSet<String>,
+    pub recent_item_ids: Vec<String>,
     pub copied_id: Option<String>,
     pub find: ThreadFindState,
     pub modal_mermaid: Option<String>,
@@ -321,6 +335,27 @@ pub(crate) struct TranscriptViewState {
 }
 
 impl TranscriptViewState {
+    /// Marks a newly appended transcript item for one-shot entrance motion.
+    /// Deduplicated and FIFO-bounded to `MAX_RECENT_ITEMS`.
+    pub(crate) fn mark_recent(&mut self, id: impl Into<String>) {
+        let id = id.into();
+        if let Some(pos) = self
+            .recent_item_ids
+            .iter()
+            .position(|existing| existing == &id)
+        {
+            self.recent_item_ids.remove(pos);
+        }
+        if self.recent_item_ids.len() >= MAX_RECENT_ITEMS {
+            self.recent_item_ids.remove(0);
+        }
+        self.recent_item_ids.push(id);
+    }
+
+    pub(crate) fn is_recent(&self, id: &str) -> bool {
+        self.recent_item_ids.iter().any(|existing| existing == id)
+    }
+
     pub(crate) fn toggle_expanded(&mut self, id: &str) {
         if !self.expanded_ids.remove(id) {
             self.expanded_ids.insert(id.to_owned());
@@ -434,5 +469,26 @@ mod tests {
         assert_eq!(format_duration(450), "450ms");
         assert_eq!(format_duration(6400), "6.4s");
         assert_eq!(format_duration(72_000), "1m 12s");
+    }
+
+    #[test]
+    fn recent_items_deduplicate_and_evict_fifo_at_bound() {
+        let mut view = TranscriptViewState::default();
+        for i in 0..(MAX_RECENT_ITEMS + 3) {
+            view.mark_recent(format!("item-{i}"));
+        }
+        assert_eq!(view.recent_item_ids.len(), MAX_RECENT_ITEMS);
+        assert!(!view.is_recent("item-0"));
+        assert!(!view.is_recent("item-2"));
+        assert!(view.is_recent("item-3"));
+        assert!(view.is_recent(&format!("item-{}", MAX_RECENT_ITEMS + 2)));
+
+        // Re-marking an existing entry moves it to the end without duplicating or evicting.
+        view.mark_recent("item-3");
+        assert_eq!(view.recent_item_ids.len(), MAX_RECENT_ITEMS);
+        assert_eq!(
+            view.recent_item_ids.last().map(String::as_str),
+            Some("item-3")
+        );
     }
 }

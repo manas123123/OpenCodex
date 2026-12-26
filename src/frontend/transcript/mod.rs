@@ -14,12 +14,13 @@ pub(crate) mod rows;
 pub(crate) mod work_log;
 
 use gpui::{
-    AnyElement, Context, Div, Window, div, linear_color_stop, linear_gradient, list, prelude::*,
-    px, rgba,
+    AnyElement, Context, Div, SharedString, Window, div, linear_color_stop, linear_gradient, list,
+    prelude::*, px, rgba,
 };
 
 use crate::frontend::{
     icons::Icon,
+    motion::step_in_block,
     primitives::{
         ButtonSize, ButtonVariant, EmptySize, SkeletonShape, animated_overlay, button, empty_state,
         icon_button, popover_surface, skeleton,
@@ -253,9 +254,22 @@ fn render_list_slot(
         } => rows::system_divider_row(label, detail.as_deref(), *tone, p),
     };
 
+    let item_id = item.id();
+    let rm = shell.state.prefs.reduced_motion;
+    let is_recent = shell.transcript_view.is_recent(item_id);
     let is_last = item_ix + 1 == transcript.items.len();
+    let content = if is_recent {
+        step_in_block(
+            SharedString::from(format!("row-in:{item_id}")),
+            row_el,
+            6.0,
+            rm,
+        )
+    } else {
+        row_el.into_any_element()
+    };
     centered_lane(
-        div().when(is_last, |d| d.pb(rem(32.0))).child(row_el),
+        div().when(is_last, |d| d.pb(rem(32.0))).child(content),
         is_find_match,
         is_active_match,
         p,

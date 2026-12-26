@@ -3,10 +3,11 @@
 //! Reference (`pingdotgg/t3code` commit `ac5b1a90c1f54f702863aa65dd91047645248774`):
 //! - `apps/web/src/components/chat/ProposedPlanCard.tsx`
 
-use gpui::{Context, Div, div, linear_color_stop, linear_gradient, prelude::*, rgba};
+use gpui::{Context, Div, SharedString, div, linear_color_stop, linear_gradient, prelude::*, rgba};
 
 use crate::frontend::{
-    icons::Icon,
+    icons::{Icon, icon},
+    motion::animated_chevron,
     primitives::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button},
     shell::AppShell,
     theme::{Palette, Radius, TypeScale, rem, with_alpha},
@@ -172,6 +173,7 @@ pub(crate) fn proposed_plan_card(
                 .gap(rem(8.0))
                 .child(div().when(can_collapse, |slot| {
                     let toggle_key = expand_key.clone();
+                    let rm = shell.state.prefs.reduced_motion;
                     slot.child(
                         button(
                             ("toggle-plan", id.len()),
@@ -183,13 +185,15 @@ pub(crate) fn proposed_plan_card(
                             } else {
                                 "Expand plan"
                             }),
-                            Some(if expanded {
-                                Icon::ChevronUp
-                            } else {
-                                Icon::ChevronDown
-                            }),
+                            None,
                             false,
                         )
+                        .child(animated_chevron(
+                            SharedString::from(format!("plan-chev:{id}")),
+                            icon(Icon::ChevronDown, rem(13.0), p.foreground),
+                            expanded,
+                            rm,
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.transcript_view.toggle_expanded(&toggle_key);
                             cx.notify();

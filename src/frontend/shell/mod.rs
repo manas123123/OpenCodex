@@ -1061,6 +1061,7 @@ impl AppShell {
             },
         };
         if let Some(t) = self.state.transcripts.get_mut(&thread_id) {
+            self.transcript_view.mark_recent(entry.id.clone());
             t.items.push(TranscriptItem::ActivityCard { entry });
         }
         self.sync_transcript_list();
@@ -1144,9 +1145,11 @@ impl AppShell {
                 .collect::<Vec<_>>()
                 .join("\n");
             if let Some(t) = self.state.transcripts.get_mut(thread_key) {
+                let entry_id = format!("prev-q-ans-{seq}");
+                self.transcript_view.mark_recent(entry_id.clone());
                 t.items.push(TranscriptItem::ActivityCard {
                     entry: WorkEntry {
-                        id: format!("prev-q-ans-{seq}"),
+                        id: entry_id,
                         status: EntryStatus::Completed,
                         duration_ms: None,
                         kind: WorkEntryKind::ToolCall {
@@ -1191,9 +1194,11 @@ impl AppShell {
         if let Some(t) = self.state.transcripts.get_mut(thread_key) {
             match decision {
                 "accept" | "acceptForSession" => {
+                    let entry_id = format!("prev-appr-{seq}");
+                    self.transcript_view.mark_recent(entry_id.clone());
                     t.items.push(TranscriptItem::ActivityCard {
                         entry: WorkEntry {
-                            id: format!("prev-appr-{seq}"),
+                            id: entry_id,
                             status: EntryStatus::Completed,
                             duration_ms: Some(1120),
                             kind: WorkEntryKind::Command {
@@ -1208,8 +1213,10 @@ impl AppShell {
                     });
                 }
                 _ => {
+                    let div_id = format!("prev-appr-div-{seq}");
+                    self.transcript_view.mark_recent(div_id.clone());
                     t.items.push(TranscriptItem::SystemDivider {
-                        id: format!("prev-appr-div-{seq}"),
+                        id: div_id,
                         label: if decision == "cancel" {
                             "Approval cancelled".into()
                         } else {
@@ -1316,8 +1323,10 @@ impl AppShell {
                     _ => {}
                 }
             }
+            let div_id = format!("prev-int-{seq}");
+            self.transcript_view.mark_recent(div_id.clone());
             transcript.items.push(TranscriptItem::SystemDivider {
-                id: format!("prev-int-{seq}"),
+                id: div_id,
                 label: "Turn interrupted".into(),
                 detail: Some("Stopped from composer".into()),
                 tone: DividerTone::Danger,
@@ -1375,14 +1384,18 @@ impl AppShell {
             self.preview_turn_seq += 1;
             let seq = self.preview_turn_seq;
             if let Some(t) = self.state.transcripts.get_mut(&key) {
+                let div_id = format!("prev-decl-fb-{seq}");
+                let user_id = format!("prev-u-{seq}");
+                self.transcript_view.mark_recent(div_id.clone());
+                self.transcript_view.mark_recent(user_id.clone());
                 t.items.push(TranscriptItem::SystemDivider {
-                    id: format!("prev-decl-fb-{seq}"),
+                    id: div_id,
                     label: "Approval declined with feedback".into(),
                     detail: Some(req.title),
                     tone: DividerTone::Danger,
                 });
                 t.items.push(TranscriptItem::UserMessage {
-                    id: format!("prev-u-{seq}"),
+                    id: user_id,
                     text: prompt_text,
                     timestamp: Some("Just now".into()),
                     attachments: attachment_names,
@@ -1421,8 +1434,11 @@ impl AppShell {
                     }
                 }
             }
+            let user_id = format!("prev-u-{seq}");
+            self.transcript_view.mark_recent(user_id.clone());
+            self.transcript_view.mark_recent(assistant_id.clone());
             t.items.push(TranscriptItem::UserMessage {
-                id: format!("prev-u-{seq}"),
+                id: user_id,
                 text: prompt_text.clone(),
                 timestamp: Some("Just now".into()),
                 attachments: attachment_names,

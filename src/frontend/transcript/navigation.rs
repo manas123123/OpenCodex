@@ -13,12 +13,13 @@ use std::{
 };
 
 use gpui::{
-    Bounds, Context, Div, FollowMode, ListOffset, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Window, canvas, div, fill, point,
-    prelude::*, px, rgba, size,
+    AnimationExt, Bounds, Context, Div, FollowMode, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Render, SharedString, Stateful, Window, canvas, div,
+    fill, point, prelude::*, px, rgba, size,
 };
 
 use crate::frontend::{
+    motion::{Springs, spring_bool},
     primitives::popover_surface,
     shell::AppShell,
     theme::{Palette, TypeScale, rem, with_alpha},
@@ -261,20 +262,22 @@ impl Render for TurnHint {
 }
 
 /// Right-edge draggable overlay scrollbar styled with `p.scrollbar_thumb` /
-/// `p.scrollbar_thumb_hover`.
+/// `p.scrollbar_thumb_hover`, smoothly fading opacity and widening on hover/drag.
 pub(crate) fn transcript_scrollbar(
     shell: &AppShell,
     p: &Palette,
     cx: &mut Context<AppShell>,
-) -> Stateful<Div> {
+) -> impl IntoElement {
     let scroll = shell.transcript_list.clone();
+    let rm = shell.state.prefs.reduced_motion;
     let active = shell.transcript_nav.scrollbar_hovered || shell.transcript_nav.is_dragging();
     let thumb_color = if active {
         p.scrollbar_thumb_hover
     } else {
         p.scrollbar_thumb
     };
-    let thumb_width = if active { px(6.0) } else { px(5.0) };
+    let thumb_phase = Rc::new(Cell::new(if active { 1.0_f32 } else { 0.0_f32 }));
+    let thumb_phase_paint = Rc::clone(&thumb_phase);
 
     div()
         .id("transcript-scrollbar")
@@ -292,6 +295,7 @@ pub(crate) fn transcript_scrollbar(
                 |bounds, _, _| bounds,
                 move |bounds, _, window, _| {
                     if let Some((top, height)) = thumb_geometry(bounds, &scroll) {
+                        let thumb_width = px(5.0 + thumb_phase_paint.get().clamp(0.0, 1.0));
                         window.paint_quad(
                             fill(
                                 Bounds::new(
@@ -326,6 +330,14 @@ pub(crate) fn transcript_scrollbar(
                     this.move_transcript_scrollbar(event.position.y, cx);
                 }
             }),
+        )
+        .with_spring(
+            "transcript-sb-vis",
+            spring_bool(Springs::SNAPPY, active, rm),
+            move |el, phase| {
+                thumb_phase.set(phase.0);
+                el.opacity(phase.interpolate_clamped(0.42, 1.0))
+            },
         )
 }
 
