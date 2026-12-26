@@ -133,7 +133,7 @@ pub(crate) fn settings_view(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pa
         SettingsSection::Appearance => appearance_section(shell, cx, p).into_any_element(),
         SettingsSection::Composer => composer_section(shell, cx, p).into_any_element(),
         SettingsSection::Workspace => workspace_section(shell, cx, p).into_any_element(),
-        SettingsSection::About => about_section(shell, p).into_any_element(),
+        SettingsSection::About => about_section(shell, cx, p).into_any_element(),
     };
 
     div()
@@ -689,7 +689,7 @@ fn workspace_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) 
         .child(settings_group(p, rows))
 }
 
-fn about_section(shell: &AppShell, p: &Palette) -> Div {
+fn about_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
     let (conn_variant, conn_label) = match &shell.state.connection {
         ConnectionState::Connected => (BadgeVariant::Success, "Connected"),
         ConnectionState::Connecting => (BadgeVariant::Warning, "Connecting"),
@@ -734,6 +734,24 @@ fn about_section(shell: &AppShell, p: &Palette) -> Div {
                         .text_size(TypeScale::XS)
                         .text_color(rgba(p.muted_foreground))
                         .child(short_commit.to_owned()),
+                ),
+                setting_row(
+                    p,
+                    "Keyboard shortcuts",
+                    "View navigation, panel, zoom, and composer shortcuts.",
+                    button(
+                        "about-open-shortcuts",
+                        p,
+                        ButtonVariant::Outline,
+                        ButtonSize::Xs,
+                        Some("View shortcuts"),
+                        Some(Icon::Code),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shortcuts_open = true;
+                        cx.notify();
+                    })),
                 ),
                 setting_row(
                     p,

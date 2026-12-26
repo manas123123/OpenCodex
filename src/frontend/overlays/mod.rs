@@ -10,8 +10,8 @@ use gpui::{AnyElement, Context, div, prelude::*, px, rgba};
 use crate::frontend::{
     icons::{Icon, icon},
     primitives::{
-        ButtonSize, ButtonVariant, animated_overlay, button, dialog_surface, icon_button,
-        popover_surface,
+        ButtonSize, ButtonVariant, KbdVariant, animated_overlay, button, dialog_surface,
+        icon_button, kbd, popover_surface,
     },
     shell::AppShell,
     theme::{Palette, TypeScale, rem},
@@ -271,6 +271,157 @@ pub(crate) fn confirm_dialog(
                 }),
             )
             .child(animated_overlay("anim-confirm-dialog", card, rm))
+            .into_any_element(),
+    )
+}
+
+/// Centered keyboard shortcuts reference modal (`Ctrl+/`).
+pub(crate) fn shortcuts_dialog(
+    shell: &AppShell,
+    p: &Palette,
+    cx: &mut Context<AppShell>,
+) -> Option<AnyElement> {
+    if !shell.shortcuts_open {
+        return None;
+    }
+    let rm = shell.state.prefs.reduced_motion;
+
+    let groups: [(&str, &[(&str, &str)]); 3] = [
+        (
+            "Navigation",
+            &[
+                ("New thread", "Ctrl+N"),
+                ("Focus thread search", "Ctrl+K"),
+                ("History back / forward", "Alt+Left / Right"),
+                ("Step sidebar threads", "Up / Down"),
+                ("Rename active thread", "F2"),
+                ("Settings", "Ctrl+,"),
+                ("Usage & Context", "Ctrl+Shift+U"),
+                ("Skills, Plugins & MCP", "Ctrl+Shift+E"),
+            ],
+        ),
+        (
+            "Panels & View",
+            &[
+                ("Toggle sidebar", "Ctrl+B"),
+                ("Toggle right panel", "Ctrl+]"),
+                ("Toggle terminal drawer", "Ctrl+`"),
+                ("Find in thread", "Ctrl+F"),
+                ("Zoom in / out / reset", "Ctrl+= / - / 0"),
+                ("Keyboard shortcuts", "Ctrl+/"),
+            ],
+        ),
+        (
+            "Composer",
+            &[
+                ("Send / Steer", "Enter"),
+                ("Insert newline", "Shift+Enter"),
+                ("Always send", "Ctrl+Enter"),
+                ("Select question option", "Alt+1..9"),
+                ("Dismiss overlay / modal", "Esc"),
+            ],
+        ),
+    ];
+
+    let mut body = div().flex().flex_col().gap(rem(14.0));
+    for (heading, entries) in groups {
+        let mut rows = div().flex().flex_col().gap(rem(6.0));
+        for (label, chord) in entries {
+            rows = rows.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(rem(12.0))
+                    .text_size(TypeScale::XS)
+                    .child(
+                        div()
+                            .text_color(rgba(p.foreground))
+                            .child((*label).to_owned()),
+                    )
+                    .child(kbd(p, KbdVariant::Outline, *chord)),
+            );
+        }
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(rem(6.0))
+                .child(
+                    div()
+                        .text_size(TypeScale::XS2)
+                        .font_weight(TypeScale::WEIGHT_MEDIUM)
+                        .text_color(rgba(p.muted_foreground))
+                        .child(heading.to_owned()),
+                )
+                .child(rows),
+        );
+    }
+
+    let card = dialog_surface(p)
+        .id("shortcuts-dialog-surface")
+        .occlude()
+        .w(rem(460.0))
+        .max_h(rem(580.0))
+        .p(rem(20.0))
+        .gap(rem(14.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(rem(12.0))
+                .child(
+                    div()
+                        .text_size(TypeScale::BASE)
+                        .font_weight(TypeScale::WEIGHT_SEMIBOLD)
+                        .text_color(rgba(p.foreground))
+                        .child("Keyboard shortcuts"),
+                )
+                .child(
+                    icon_button(
+                        "shortcuts-dialog-close",
+                        p,
+                        ButtonVariant::GhostMuted,
+                        ButtonSize::IconXs,
+                        Icon::X,
+                        "Close shortcuts dialog",
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shortcuts_open = false;
+                        cx.notify();
+                    })),
+                ),
+        )
+        .child(
+            div()
+                .id("shortcuts-dialog-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body),
+        );
+
+    Some(
+        div()
+            .id("shortcuts-dialog-backdrop")
+            .occlude()
+            .absolute()
+            .inset_0()
+            .bg(rgba(p.backdrop))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.shortcuts_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(animated_overlay("anim-shortcuts-dialog", card, rm))
             .into_any_element(),
     )
 }

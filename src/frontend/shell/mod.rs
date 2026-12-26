@@ -103,6 +103,7 @@ pub(crate) struct AppShell {
     pub(crate) settings_section: SettingsSection,
     pub(crate) toasts: ToastQueue,
     pub(crate) confirm_dialog: Option<ConfirmDialogState>,
+    pub(crate) shortcuts_open: bool,
     resizing_right_panel: bool,
     resizing_terminal: bool,
     pub(crate) transcript_list: ListState,
@@ -381,6 +382,7 @@ impl AppShell {
             settings_section: SettingsSection::default(),
             toasts: ToastQueue::default(),
             confirm_dialog: None,
+            shortcuts_open: false,
             resizing_right_panel: false,
             resizing_terminal: false,
             transcript_list,
@@ -1823,6 +1825,8 @@ impl AppShell {
                 self.transcript_view.modal_mermaid = None;
             } else if self.confirm_dialog.is_some() {
                 self.confirm_dialog = None;
+            } else if self.shortcuts_open {
+                self.shortcuts_open = false;
             } else if self.transcript_view.find.open {
                 self.transcript_view.find.open = false;
             } else if self.thread_menu_target.is_some()
@@ -1866,6 +1870,23 @@ impl AppShell {
             return;
         }
 
+        if mods.control && !mods.alt && mods.shift {
+            match key {
+                "u" | "U" => {
+                    self.state.route = ShellRoute::Usage;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+                "e" | "E" => {
+                    self.state.route = ShellRoute::Extensions;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+            return;
+        }
+
         if mods.control && !mods.alt && !mods.shift {
             match key {
                 "b" => self.toggle_sidebar(window, cx),
@@ -1874,6 +1895,18 @@ impl AppShell {
                     cx.notify();
                 }
                 "`" => self.toggle_terminal(window, cx),
+                "," => {
+                    self.state.route = if self.state.route == ShellRoute::Settings {
+                        ShellRoute::Thread
+                    } else {
+                        ShellRoute::Settings
+                    };
+                    cx.notify();
+                }
+                "/" | "?" => {
+                    self.shortcuts_open = !self.shortcuts_open;
+                    cx.notify();
+                }
                 "=" | "+" => self.adjust_ui_scale(UI_SCALE_STEP, window, cx),
                 "-" => self.adjust_ui_scale(-UI_SCALE_STEP, window, cx),
                 "0" => self.reset_ui_scale(window, cx),
@@ -1906,6 +1939,12 @@ impl AppShell {
             || self.composer_editor.focus_handle(cx).is_focused(window);
         if !editing_text && !mods.control && !mods.alt && !mods.platform {
             match key {
+                "f2" => {
+                    if let Some(id) = self.state.selected_thread.clone() {
+                        self.begin_rename(id, window, cx);
+                        cx.stop_propagation();
+                    }
+                }
                 "up" => {
                     if self.state.step_thread_selection(-1) {
                         self.sync_transcript_list();
@@ -2149,24 +2188,44 @@ impl AppShell {
             );
         }
 
-        surface = surface.child(separator(p, Orientation::Horizontal)).child(
-            button(
-                "prev-toggle-motion",
-                p,
-                ButtonVariant::Ghost,
-                ButtonSize::Xs,
-                Some(if rm {
-                    "Reduced motion: On"
-                } else {
-                    "Reduced motion: Off"
-                }),
-                None,
-                false,
+        surface = surface
+            .child(separator(p, Orientation::Horizontal))
+            .child(
+                button(
+                    "prev-shortcuts",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("Keyboard shortcuts"),
+                    Some(Icon::Code),
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.scenario_menu_open = false;
+                    this.shortcuts_open = true;
+                    cx.notify();
+                })),
             )
-            .w_full()
-            .justify_start()
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_reduced_motion(cx))),
-        );
+            .child(
+                button(
+                    "prev-toggle-motion",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some(if rm {
+                        "Reduced motion: On"
+                    } else {
+                        "Reduced motion: Off"
+                    }),
+                    None,
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_reduced_motion(cx))),
+            );
 
         Some(animated_overlay("anim-scenario-menu", surface, rm))
     }
@@ -2489,6 +2548,7 @@ impl Render for AppShell {
             .children(composer::composer_popovers(self, &p, cx))
             .children(overlays::toast_stack(self, &p, cx))
             .children(overlays::confirm_dialog(self, &p, cx))
+            .children(overlays::shortcuts_dialog(self, &p, cx))
             .children(mermaid_modal(self, &p, cx))
     }
 }
