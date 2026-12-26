@@ -196,7 +196,9 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
 
     let body: AnyElement = match shell.right_panel.active_tab {
         RightPanelTab::Details => details_tab(shell, cx, p).into_any_element(),
-        RightPanelTab::Usage => usage_placeholder_tab(shell, cx, p).into_any_element(),
+        RightPanelTab::Usage => {
+            crate::frontend::usage::usage_compact_panel(shell, cx, p).into_any_element()
+        }
         RightPanelTab::Changes => changes_tab(shell, cx, p).into_any_element(),
     };
 
@@ -473,40 +475,6 @@ fn details_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div
         .child(section_card(p, "Session context", context_rows))
         .child(section_card(p, "Thread activity", activity_rows))
         .child(section_card(p, "Quick actions", quick_actions))
-}
-
-fn usage_placeholder_tab(_shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
-    section_card(
-        p,
-        "Usage & Context",
-        div()
-            .flex()
-            .flex_col()
-            .gap(rem(8.0))
-            .child(
-                div()
-                    .text_size(TypeScale::XS)
-                    .text_color(rgba(p.muted_foreground))
-                    .child("Context window meter, token mix breakdown, and rate-limit windows land in Increment 5.2."),
-            )
-            .child(
-                button(
-                    "rp-open-usage-route",
-                    p,
-                    ButtonVariant::Outline,
-                    ButtonSize::Xs,
-                    Some("View Usage page"),
-                    Some(Icon::ChartNoAxesColumn),
-                    false,
-                )
-                .w_full()
-                .justify_start()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.state.route = crate::frontend::state::ShellRoute::Usage;
-                    cx.notify();
-                })),
-            ),
-    )
 }
 
 fn changes_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {

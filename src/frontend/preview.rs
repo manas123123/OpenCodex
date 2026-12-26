@@ -22,6 +22,7 @@ use super::{
         DividerTone, EntryStatus, FileOp, ThreadTranscript, TranscriptItem, WorkEntry,
         WorkEntryKind,
     },
+    usage::model::{RateLimitGroup, RateWindowDisplay, ThreadTokenSnapshot, UsageState},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -354,6 +355,73 @@ pub(crate) fn populate_composer_fixtures(scenario: PreviewScenario, composer: &m
                     },
                 );
             }
+        }
+    }
+}
+
+/// Populates isolated M5 usage & rate-limit fixtures for `--preview`.
+pub(crate) fn populate_usage_fixtures(scenario: PreviewScenario, usage: &mut UsageState) {
+    *usage = UsageState::default();
+    match scenario {
+        PreviewScenario::Empty | PreviewScenario::Disconnected => {}
+        PreviewScenario::Workspace | PreviewScenario::Approvals => {
+            usage.account_label = Some("ChatGPT".into());
+            usage.plan_label = Some("Pro".into());
+            usage.account_tokens = Some(1_842_900);
+            usage.last_refreshed = "Just now (preview fixture)".into();
+            usage.per_thread_tokens.insert(
+                "prev-pin-1".into(),
+                ThreadTokenSnapshot {
+                    context_window: Some(200_000),
+                    latest_request: Some(64_200),
+                    input: Some(182_400),
+                    cached_input: Some(118_000),
+                    output: Some(38_600),
+                    reasoning_output: Some(14_200),
+                    total: Some(221_000),
+                },
+            );
+            usage.per_thread_tokens.insert(
+                "prev-oc-2".into(),
+                ThreadTokenSnapshot {
+                    context_window: Some(200_000),
+                    latest_request: Some(158_400),
+                    input: Some(294_000),
+                    cached_input: Some(142_000),
+                    output: Some(52_100),
+                    reasoning_output: Some(19_400),
+                    total: Some(346_100),
+                },
+            );
+            usage.per_thread_tokens.insert(
+                "prev-oc-3".into(),
+                ThreadTokenSnapshot {
+                    context_window: Some(200_000),
+                    latest_request: Some(31_500),
+                    input: Some(48_200),
+                    cached_input: Some(22_000),
+                    output: Some(12_900),
+                    reasoning_output: Some(3_400),
+                    total: Some(61_100),
+                },
+            );
+            usage.rate_limits = vec![RateLimitGroup {
+                name: "Codex".into(),
+                windows: vec![
+                    RateWindowDisplay {
+                        label: "5-hour window".into(),
+                        used_percent: 42.0,
+                        duration_minutes: Some(300),
+                        reset_label: "Resets in 2h 48m".into(),
+                    },
+                    RateWindowDisplay {
+                        label: "Weekly window".into(),
+                        used_percent: 84.0,
+                        duration_minutes: Some(10_080),
+                        reset_label: "Resets Thu 9:00 AM".into(),
+                    },
+                ],
+            }];
         }
     }
 }

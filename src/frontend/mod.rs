@@ -18,6 +18,7 @@ pub(crate) mod shell;
 pub(crate) mod state;
 pub(crate) mod theme;
 pub(crate) mod transcript;
+pub(crate) mod usage;
 
 use std::borrow::Cow;
 

@@ -36,6 +36,7 @@ use crate::{
         panels::{self, RightPanelState, clamp_right_panel_width},
         preview::{
             PreviewScenario, build_scenario_state, older_fixture_items, populate_composer_fixtures,
+            populate_usage_fixtures,
         },
         primitives::{
             ButtonSize, ButtonVariant, EmptySize, Orientation, animated_overlay, button,
@@ -56,6 +57,7 @@ use crate::{
                 WorkEntry, WorkEntryKind,
             },
         },
+        usage::{self, model::UsageState},
     },
 };
 
@@ -86,6 +88,7 @@ pub(crate) struct AppShell {
     pub(crate) composer_editor: Entity<ComposerEditor>,
     pub(crate) composer: ComposerState,
     pub(crate) right_panel: RightPanelState,
+    pub(crate) usage: UsageState,
     resizing_right_panel: bool,
     pub(crate) transcript_list: ListState,
     pub(crate) transcript_view: TranscriptViewState,
@@ -273,8 +276,10 @@ impl AppShell {
         .detach();
 
         let mut composer = ComposerState::default();
+        let mut usage = UsageState::default();
         if let Some(scenario) = preview_scenario {
             populate_composer_fixtures(scenario, &mut composer);
+            populate_usage_fixtures(scenario, &mut usage);
         }
 
         let initial_slots = state
@@ -296,6 +301,7 @@ impl AppShell {
             composer_editor,
             composer,
             right_panel: RightPanelState::default(),
+            usage,
             resizing_right_panel: false,
             transcript_list,
             transcript_view: TranscriptViewState::default(),
@@ -1410,6 +1416,17 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(crate) fn refresh_usage_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(scenario) = self.preview_scenario {
+            populate_usage_fixtures(scenario, &mut self.usage);
+            self.usage.last_refreshed = "Refreshed just now (preview)".into();
+        } else {
+            self.state.notice =
+                Some("Live usage polling connects to codex app-server in Phase 2.".into());
+        }
+        cx.notify();
+    }
+
     fn switch_preview_scenario(&mut self, scenario: PreviewScenario, cx: &mut Context<Self>) {
         if !matches!(self.backend, BackendPort::Preview) {
             return;
@@ -1418,6 +1435,7 @@ impl AppShell {
         self.preview_scenario = Some(scenario);
         self.state = build_scenario_state(scenario, self.state.prefs.clone());
         populate_composer_fixtures(scenario, &mut self.composer);
+        populate_usage_fixtures(scenario, &mut self.usage);
         self.transcript_view = TranscriptViewState::default();
         self.renaming_thread = None;
         self.close_popovers();
@@ -1818,7 +1836,9 @@ impl AppShell {
     }
 
     fn main_canvas(&self, window: &Window, cx: &mut Context<Self>, p: &Palette) -> gpui::Div {
-        let body = if self.state.route.is_utility() {
+        let body = if self.state.route == ShellRoute::Usage {
+            usage::usage_full_view(self, cx, p).into_any_element()
+        } else if self.state.route.is_utility() {
             empty_state(
                 p,
                 EmptySize::Default,
@@ -1829,7 +1849,7 @@ impl AppShell {
                     ShellRoute::Thread => Icon::MessageSquare,
                 }),
                 self.state.route.label(),
-                "Utility views (Settings, Usage, Skills/Plugins/MCP) land in M5.",
+                "This view lands in the next M5 increment.",
                 Some(
                     button(
                         "utility-back-btn",
@@ -1847,6 +1867,7 @@ impl AppShell {
                     .into_any_element(),
                 ),
             )
+            .into_any_element()
         } else if self.state.selected().is_some() {
             div()
                 .flex_1()
@@ -1856,8 +1877,9 @@ impl AppShell {
                 .flex_col()
                 .child(transcript::timeline_view(self, window, cx, p))
                 .child(composer::composer_dock(self, window, cx, p))
+                .into_any_element()
         } else {
-            composer::draft_hero(self, window, cx, p)
+            composer::draft_hero(self, window, cx, p).into_any_element()
         };
 
         div()
