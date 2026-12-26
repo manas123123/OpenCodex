@@ -7,10 +7,11 @@
 //!
 //! Reuses proven non-visual Win32 Snap Layouts hit-testing from `crate::ui::titlebar`.
 
-use gpui::{Context, Div, Window, WindowControlArea, div, prelude::*, px, rgba};
+use gpui::{AnimationExt, Context, Div, Window, WindowControlArea, div, prelude::*, px, rgba};
 
 use crate::frontend::{
     icons::{Icon, brand_mark, icon},
+    motion::{Springs, spring_bool},
     primitives::{ButtonSize, ButtonVariant, InputSize, InputState, icon_button, input_frame},
     state::{ShellRoute, project_display_name},
     theme::{Layout, Palette, Radius, TypeScale, rem},
@@ -155,11 +156,19 @@ pub(super) fn chat_header(
                         }
                     }))
                     .child(div().min_w_0().truncate().child(title))
-                    // Always present to avoid width jump; fades opacity on hover/open (ChatHeader.tsx:447-451).
+                    // Always present to avoid width jump; smoothly fades opacity via spring (ChatHeader.tsx:447-451).
                     .child(
                         div()
                             .flex_shrink_0()
-                            .opacity(if show_chevron { 1.0 } else { 0.0 })
+                            .with_spring(
+                                "header-title-chevron",
+                                spring_bool(
+                                    Springs::SNAPPY,
+                                    show_chevron,
+                                    shell.state.prefs.reduced_motion,
+                                ),
+                                |el, phase| el.opacity(phase.interpolate_clamped(0.0, 1.0)),
+                            )
                             .child(icon(Icon::ChevronDown, rem(14.0), p.muted_foreground)),
                     )
                     .into_any_element()

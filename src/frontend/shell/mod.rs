@@ -33,7 +33,7 @@ use crate::{
         },
         extensions::{self, model::ExtensionsState},
         icons::Icon,
-        motion::drawer_animation,
+        motion::{Springs, drawer_animation, fade_backdrop, spring_rem, step_in},
         overlays::{self, ConfirmAction, ConfirmDialogState, ToastQueue, ToastTone},
         panels::{
             self, RIGHT_PANEL_DEFAULT_WIDTH, RightPanelState, TerminalDrawerState,
@@ -2254,6 +2254,13 @@ impl AppShell {
     }
 
     fn main_canvas(&self, window: &Window, cx: &mut Context<Self>, p: &Palette) -> gpui::Div {
+        let rm = self.state.prefs.reduced_motion;
+        let route_tag: usize = match self.state.route {
+            ShellRoute::Thread => 0,
+            ShellRoute::Settings => 1,
+            ShellRoute::Usage => 2,
+            ShellRoute::Extensions => 3,
+        };
         let body = if self.state.route == ShellRoute::Usage {
             usage::usage_full_view(self, cx, p).into_any_element()
         } else if self.state.route == ShellRoute::Settings {
@@ -2304,6 +2311,21 @@ impl AppShell {
             composer::draft_hero(self, window, cx, p).into_any_element()
         };
 
+        let animated_body = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(step_in(("route-view", route_tag), body, 4.0, rm));
+
+        let term_target_h = if self.terminal.open {
+            rem(f32::from(self.terminal.height))
+        } else {
+            rem(0.0)
+        };
+        let term_instant = rm || self.resizing_terminal;
+
         div()
             .relative()
             .flex_1()
@@ -2312,7 +2334,7 @@ impl AppShell {
             .flex()
             .flex_col()
             .bg(rgba(p.background))
-            .child(body)
+            .child(animated_body)
             .when(self.terminal.open, |col| {
                 col.child(
                     div()
@@ -2331,8 +2353,19 @@ impl AppShell {
                             }),
                         ),
                 )
-                .child(panels::terminal_drawer(self, cx, p))
             })
+            .child(
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .with_spring(
+                        "terminal-drawer-height",
+                        spring_rem(Springs::DRAWER, term_target_h, term_instant),
+                        |el, h| el.h(h),
+                    )
+                    .child(panels::terminal_drawer(self, cx, p)),
+            )
     }
 }
 
@@ -2413,24 +2446,45 @@ impl Render for AppShell {
                     this.finish_transcript_scrollbar(cx);
                 }),
             )
-            .when(show_docked, |root| {
-                root.child(sidebar::sidebar(self, window, cx, &p)).child(
+            .when(wide, |root| {
+                let rm = self.state.prefs.reduced_motion;
+                let sb_target_w = if show_docked {
+                    rem(f32::from(self.state.prefs.left_width))
+                } else {
+                    rem(0.0)
+                };
+                let sb_instant = rm || self.resizing_sidebar;
+                root.child(
                     div()
-                        .id("sidebar-resize-handle")
-                        .w(px(4.0))
-                        .ml(px(-2.0))
                         .h_full()
                         .flex_shrink_0()
-                        .cursor(gpui::CursorStyle::ResizeLeftRight)
-                        .hover(|s| s.bg(rgba(p.ring)))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.resizing_sidebar = true;
-                                cx.notify();
-                            }),
-                        ),
+                        .overflow_hidden()
+                        .with_spring(
+                            "docked-sidebar-width",
+                            spring_rem(Springs::DRAWER, sb_target_w, sb_instant),
+                            |el, w| el.w(w),
+                        )
+                        .child(sidebar::sidebar(self, window, cx, &p)),
                 )
+                .when(show_docked, |r| {
+                    r.child(
+                        div()
+                            .id("sidebar-resize-handle")
+                            .w(px(4.0))
+                            .ml(px(-2.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                            .hover(|s| s.bg(rgba(p.ring)))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.resizing_sidebar = true;
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                })
             })
             .child(
                 div()
@@ -2449,25 +2503,45 @@ impl Render for AppShell {
                             .flex()
                             .flex_row()
                             .child(self.main_canvas(window, cx, &p))
-                            .when(self.right_panel.open && wide, |row| {
-                                row.child(
+                            .when(wide, |row| {
+                                let rm = self.state.prefs.reduced_motion;
+                                let rp_target_w = if self.right_panel.open {
+                                    rem(f32::from(self.right_panel.width))
+                                } else {
+                                    rem(0.0)
+                                };
+                                let rp_instant = rm || self.resizing_right_panel;
+                                row.when(self.right_panel.open, |r| {
+                                    r.child(
+                                        div()
+                                            .id("right-panel-resize-handle")
+                                            .w(px(4.0))
+                                            .mr(px(-2.0))
+                                            .h_full()
+                                            .flex_shrink_0()
+                                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                                            .hover(|s| s.bg(rgba(p.ring)))
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.resizing_right_panel = true;
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                    )
+                                })
+                                .child(
                                     div()
-                                        .id("right-panel-resize-handle")
-                                        .w(px(4.0))
-                                        .mr(px(-2.0))
                                         .h_full()
                                         .flex_shrink_0()
-                                        .cursor(gpui::CursorStyle::ResizeLeftRight)
-                                        .hover(|s| s.bg(rgba(p.ring)))
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.resizing_right_panel = true;
-                                                cx.notify();
-                                            }),
-                                        ),
+                                        .overflow_hidden()
+                                        .with_spring(
+                                            "docked-right-panel-width",
+                                            spring_rem(Springs::DRAWER, rp_target_w, rp_instant),
+                                            |el, w| el.w(w),
+                                        )
+                                        .child(panels::right_panel(self, cx, &p)),
                                 )
-                                .child(panels::right_panel(self, cx, &p))
                             }),
                     ),
             )
@@ -2501,15 +2575,7 @@ impl Render for AppShell {
                         this.mobile_sidebar_open = false;
                         cx.notify();
                     }));
-                let backdrop = if let Some(anim) = drawer_animation(rm) {
-                    backdrop_base
-                        .with_animation("anim-overlay-backdrop", anim, |el, delta| {
-                            el.opacity(delta)
-                        })
-                        .into_any_element()
-                } else {
-                    backdrop_base.into_any_element()
-                };
+                let backdrop = fade_backdrop("anim-overlay-backdrop", backdrop_base, rm);
                 root.child(backdrop).child(sheet)
             })
             .when(self.right_panel.open && !wide, |root| {
@@ -2542,15 +2608,7 @@ impl Render for AppShell {
                         this.right_panel.open = false;
                         cx.notify();
                     }));
-                let backdrop = if let Some(anim) = drawer_animation(rm) {
-                    backdrop_base
-                        .with_animation("anim-overlay-rp-backdrop", anim, |el, delta| {
-                            el.opacity(delta)
-                        })
-                        .into_any_element()
-                } else {
-                    backdrop_base.into_any_element()
-                };
+                let backdrop = fade_backdrop("anim-overlay-rp-backdrop", backdrop_base, rm);
                 root.child(backdrop).child(sheet)
             })
             .when(any_popover, |root| {

@@ -9,15 +9,15 @@
 //! - `apps/web/src/components/ui/sidebar.tsx`
 
 use gpui::{
-    Context, Div, Focusable, Window, WindowControlArea, div, linear_color_stop, linear_gradient,
-    prelude::*, px, rgba,
+    AnimationExt, Context, Div, Focusable, SharedString, Window, WindowControlArea, div,
+    linear_color_stop, linear_gradient, prelude::*, px, rgba,
 };
 
 use crate::{
     codex::ThreadSummary,
     frontend::{
         icons::{Icon, brand_mark, icon},
-        motion::animated_chevron,
+        motion::{Springs, animated_chevron, spring_bool},
         primitives::{
             AlertVariant, ButtonSize, ButtonVariant, EmptySize, SectionTone, SkeletonShape,
             SpinnerSize, alert, button, collapsible_content, collapsible_section_header,
@@ -726,13 +726,12 @@ fn thread_row(
     let thread_id_hover = thread.id.clone();
     let thread_id_menu = thread.id.clone();
 
-    let bg = if active {
-        p.sidebar_row_active
-    } else if hovered || menu_open {
+    let active_bg = rgba(p.sidebar_row_active);
+    let rest_bg = rgba(if hovered || menu_open {
         p.sidebar_row_hover
     } else {
         0x0000_0000
-    };
+    });
 
     // Settled inactive rows subtly recede (SidebarThreadRow.tsx:1322-1324).
     let recedes = !active && !hovered && meta.status == ThreadStatus::Settled && !meta.has_draft;
@@ -748,6 +747,7 @@ fn thread_row(
         Vec::new()
     };
     let focus_ring = p.focus_ring_inset();
+    let row_spring_id = SharedString::from(format!("row-bg:{}:{}", id.0, id.1));
 
     let status_indicator = match meta.status {
         ThreadStatus::Working => Some(
@@ -803,7 +803,6 @@ fn thread_row(
                 .px(Layout::SIDEBAR_ROW_INSET)
                 .py(rem(6.0))
                 .rounded(Radius::MD)
-                .bg(rgba(bg))
                 .shadow(selected_ring)
                 .cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring.clone()))
@@ -883,7 +882,12 @@ fn thread_row(
                                 )
                             }),
                     )
-                }),
+                })
+                .with_spring(
+                    row_spring_id,
+                    spring_bool(Springs::SNAPPY, active, reduced_motion),
+                    move |el, phase| el.bg(phase.interpolate_clamped(rest_bg, active_bg)),
+                ),
         )
         // Overlaid trailing `...` menu button (never shifts row text!).
         .when(hovered || menu_open, |wrapper| {
