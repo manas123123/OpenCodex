@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::{animated_chevron, fast_animation, reveal_step_offset},
+    motion::{animated_chevron, drawer_animation, fast_animation, reveal_step_offset},
     theme::{Palette, Radius, TypeScale, rem, with_alpha},
 };
 
@@ -61,6 +61,25 @@ pub(crate) fn animated_overlay(
                 el.opacity(delta).mt(reveal_step_offset(delta, rem(-4.0)))
             })
             .into_any_element()
+    }
+}
+
+/// Wraps a modal dialog surface with T3 Code's `200ms --ease-drawer` entrance
+/// (`opacity: 0 -> 1`, `6px` vertical settle), honoring `reduced_motion`.
+#[allow(dead_code)]
+pub(crate) fn animated_dialog(
+    id: impl Into<ElementId>,
+    surface: Stateful<Div>,
+    reduced_motion: bool,
+) -> AnyElement {
+    if let Some(anim) = drawer_animation(reduced_motion) {
+        surface
+            .with_animation(id, anim, |el, delta| {
+                el.opacity(delta).mt(reveal_step_offset(delta, rem(6.0)))
+            })
+            .into_any_element()
+    } else {
+        surface.into_any_element()
     }
 }
 
@@ -438,9 +457,8 @@ pub(crate) fn collapsible_section_header(
         )
         .when_some(accessory, |d, el| d.child(el))
         .when_some(expanded, |d, is_open| {
-            let state_tag = if is_open { "open" } else { "closed" };
             d.child(animated_chevron(
-                (id, state_tag),
+                (id, "chev"),
                 icon(Icon::ChevronDown, rem(12.0), label_fg),
                 is_open,
                 reduced_motion,

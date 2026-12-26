@@ -11,7 +11,73 @@
 
 use std::{f32::consts::FRAC_PI_2, time::Duration};
 
-use gpui::{Animation, AnimationExt, ElementId, IntoElement, Rems, Svg, Transformation, radians};
+use gpui::{
+    Animation, AnimationExt, AnyElement, ElementId, IntoElement, Rems, SpringAnimation,
+    SpringConfig, SpringPlayback, Svg, Transformation, div, prelude::*, radians,
+};
+
+use super::theme::rem;
+
+/// Critically-damped (`ζ ≈ 1.0`, zero bounce) spring presets for velocity-preserving
+/// native GPUI transitions. Interrupted interactions smoothly reverse mid-flight
+/// and stop requesting frames automatically once settled.
+pub(crate) struct Springs;
+#[allow(dead_code)]
+impl Springs {
+    /// Snappy micro-interactions: switches, chevrons, focus rings, opacity (~150ms settle).
+    pub(crate) const SNAPPY: SpringConfig = SpringConfig::new(420.0, 41.0, 1.0);
+    /// Structural drawers and panels: sidebar, right panel, terminal drawer (~200ms settle).
+    pub(crate) const DRAWER: SpringConfig = SpringConfig::new(300.0, 34.6, 1.0);
+    /// Smooth gauges and meters: context bar, rate-limit bars, effort bars (~240ms settle).
+    pub(crate) const METER: SpringConfig = SpringConfig::new(220.0, 29.6, 1.0);
+}
+
+/// Returns `Completed` when `reduced_motion` is true so springs snap instantly.
+pub(crate) const fn spring_playback(reduced_motion: bool) -> SpringPlayback {
+    if reduced_motion {
+        SpringPlayback::Completed
+    } else {
+        SpringPlayback::Running
+    }
+}
+
+/// Returns a spring targeting a boolean phase (`0.0` ↔ `1.0`), honoring `reduced_motion`.
+pub(crate) fn spring_bool(
+    config: SpringConfig,
+    target: bool,
+    reduced_motion: bool,
+) -> SpringAnimation<bool> {
+    SpringAnimation::new(config)
+        .to(target)
+        .with_epsilon(0.005)
+        .playback(spring_playback(reduced_motion))
+}
+
+/// Returns a spring targeting a `Rems` length (panel widths/heights), honoring `reduced_motion`.
+#[allow(dead_code)]
+pub(crate) fn spring_rem(
+    config: SpringConfig,
+    target: Rems,
+    reduced_motion: bool,
+) -> SpringAnimation<Rems> {
+    SpringAnimation::new(config)
+        .to(target)
+        .with_epsilon(0.02)
+        .playback(spring_playback(reduced_motion))
+}
+
+/// Returns a spring targeting a scalar `f32` (progress ratios, opacity), honoring `reduced_motion`.
+#[allow(dead_code)]
+pub(crate) fn spring_f32(
+    config: SpringConfig,
+    target: f32,
+    reduced_motion: bool,
+) -> SpringAnimation<f32> {
+    SpringAnimation::new(config)
+        .to(target)
+        .with_epsilon(0.004)
+        .playback(spring_playback(reduced_motion))
+}
 
 /// Standard interactive transition timings (matching T3 Code CSS durations).
 #[allow(dead_code)]
@@ -147,9 +213,48 @@ pub(crate) fn drawer_animation(reduced_motion: bool) -> Option<Animation> {
     }
 }
 
+/// One-shot `step-in` entrance animation (`150ms ease-out`, opacity `0 -> 1`,
+/// subtle vertical settle matching T3 Code `@keyframes step-in`).
+#[allow(dead_code)]
+pub(crate) fn step_in(
+    id: impl Into<ElementId>,
+    element: impl IntoElement + 'static,
+    travel_px: f32,
+    reduced_motion: bool,
+) -> AnyElement {
+    if reduced_motion {
+        element.into_any_element()
+    } else {
+        div()
+            .with_animation(id, fast_animation(), move |el, delta| {
+                el.opacity(delta)
+                    .mt(reveal_step_offset(delta, rem(travel_px)))
+            })
+            .child(element)
+            .into_any_element()
+    }
+}
+
+/// Smooth backdrop fade (`200ms --ease-drawer`, opacity `0 -> 1`).
+#[allow(dead_code)]
+pub(crate) fn fade_backdrop(
+    id: impl Into<ElementId>,
+    backdrop: gpui::Stateful<gpui::Div>,
+    reduced_motion: bool,
+) -> AnyElement {
+    if let Some(anim) = drawer_animation(reduced_motion) {
+        backdrop
+            .with_animation(id, anim, |el, delta| el.opacity(delta))
+            .into_any_element()
+    } else {
+        backdrop.into_any_element()
+    }
+}
+
 /// Interpolated rotation angle (in radians) for a `ChevronDown` rotating to `-90deg`
 /// when collapsed, matching `SidebarProjectFolderHeader.tsx:196` and
 /// `collapsible-section-header.tsx:46`.
+#[allow(dead_code)]
 pub(crate) fn chevron_radians(expanded: bool, progress: f32) -> f32 {
     let p = progress.clamp(0.0, 1.0);
     if expanded {
@@ -160,29 +265,24 @@ pub(crate) fn chevron_radians(expanded: bool, progress: f32) -> f32 {
 }
 
 /// Animates a `ChevronDown` SVG smoothly between `0deg` (expanded) and `-90deg`
-/// (collapsed). Key the `ElementId` with `expanded` so toggling triggers the
-/// `150ms ease-out` rotation; falls back to static rotation when `reduced_motion`.
+/// (collapsed) using a **velocity-preserving spring** under a stable `ElementId`.
+/// Rapidly toggling reverses smoothly mid-flight and respects `reduced_motion`.
 pub(crate) fn animated_chevron(
     id: impl Into<ElementId>,
     chevron_down: Svg,
     expanded: bool,
     reduced_motion: bool,
-) -> gpui::AnyElement {
-    if reduced_motion {
-        chevron_down
-            .with_transformation(Transformation::rotate(radians(chevron_radians(
-                expanded, 1.0,
-            ))))
-            .into_any_element()
-    } else {
-        chevron_down
-            .with_animation(id, fast_animation(), move |svg, delta| {
-                svg.with_transformation(Transformation::rotate(radians(chevron_radians(
-                    expanded, delta,
-                ))))
-            })
-            .into_any_element()
-    }
+) -> AnyElement {
+    chevron_down
+        .with_spring(
+            id,
+            spring_bool(Springs::SNAPPY, expanded, reduced_motion),
+            move |svg, phase| {
+                let angle = -FRAC_PI_2 * (1.0 - phase.0.clamp(0.0, 1.0));
+                svg.with_transformation(Transformation::rotate(radians(angle)))
+            },
+        )
+        .into_any_element()
 }
 
 /// Interpolates a collapsible reveal progress (`opacity` + small vertical settle)
@@ -235,5 +335,34 @@ mod tests {
     fn reduced_motion_suppresses_drawer_animation() {
         assert!(drawer_animation(true).is_none());
         assert!(drawer_animation(false).is_some());
+        assert_eq!(spring_playback(true), SpringPlayback::Completed);
+        assert_eq!(spring_playback(false), SpringPlayback::Running);
+    }
+
+    #[test]
+    fn spring_presets_are_critically_damped_and_settle_quickly() {
+        for (name, cfg) in [
+            ("SNAPPY", Springs::SNAPPY),
+            ("DRAWER", Springs::DRAWER),
+            ("METER", Springs::METER),
+        ] {
+            let (_omega, zeta) = cfg.canonical();
+            assert!(
+                (0.95..=1.05).contains(&zeta),
+                "{name} damping ratio {zeta} should be near-critical"
+            );
+            let settle = cfg.settle_time(
+                gpui::SpringState {
+                    position: 0.0,
+                    velocity: 0.0,
+                },
+                1.0,
+                0.005,
+            );
+            assert!(
+                settle <= Duration::from_millis(600),
+                "{name} settle time {settle:?} too slow"
+            );
+        }
     }
 }

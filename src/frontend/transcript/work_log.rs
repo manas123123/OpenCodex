@@ -94,10 +94,7 @@ pub(crate) fn work_group_row(
         )
         .child(div().min_w_0().truncate().child(summary))
         .child(animated_chevron(
-            SharedString::from(format!(
-                "wg-chev:{group_id}:{}",
-                if expanded { "open" } else { "closed" }
-            )),
+            SharedString::from(format!("wg-chev:{group_id}")),
             icon(Icon::ChevronDown, rem(12.0), p.muted_foreground),
             expanded,
             rm,
@@ -322,11 +319,7 @@ pub(crate) fn work_entry_row(
             )
         })
         .child(animated_chevron(
-            SharedString::from(format!(
-                "we-chev:{}:{}",
-                entry.id,
-                if expanded { "open" } else { "closed" }
-            )),
+            SharedString::from(format!("we-chev:{}", entry.id)),
             icon(Icon::ChevronDown, rem(12.0), p.muted_foreground),
             expanded,
             rm,

@@ -8,7 +8,7 @@ use gpui::{AnimationExt, CursorStyle, Div, ElementId, Stateful, div, prelude::*,
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::fast_animation,
+    motion::{Springs, spring_bool, spring_f32},
     theme::{Palette, Radius, rem, with_alpha},
 };
 
@@ -28,7 +28,7 @@ pub(crate) enum SwitchState {
 }
 
 /// Binary or mixed toggle switch matching T3 Code desktop `sm:` proportions,
-/// with `150ms ease-out` thumb slide animation (honoring `reduced_motion`).
+/// using a velocity-preserving spring for BOTH thumb slide and track color.
 pub(crate) fn switch(
     id: impl Into<ElementId>,
     palette: &Palette,
@@ -46,52 +46,35 @@ pub(crate) fn switch(
     let track_h = thumb_px + 2.0;
     let track_w = thumb_px * 2.0 - 2.0;
     let knob = thumb_px - 2.0;
-    let track_bg = match state {
-        SwitchState::On => palette.primary,
-        SwitchState::Off | SwitchState::Mixed => palette.input,
+    let target_pos = match state {
+        SwitchState::Off => 0.0,
+        SwitchState::Mixed => 0.5,
+        SwitchState::On => 1.0,
     };
+    let off_color = rgba(palette.input);
+    let on_color = rgba(palette.primary);
     let thumb_bg = if palette.is_dark && state == SwitchState::Off {
         palette.muted_foreground
     } else {
         palette.background
     };
     let travel = thumb_px - 4.0;
-    let (start_x, end_x) = match state {
-        SwitchState::Off => (travel, 0.0),
-        SwitchState::Mixed => (0.0, travel * 0.5),
-        SwitchState::On => (0.0, travel),
-    };
     let focus_ring = palette.focus_ring_inset();
 
-    let thumb_base = div()
+    let thumb = div()
         .size(rem(knob))
         .rounded(Radius::FULL)
         .bg(rgba(thumb_bg))
-        .when(state == SwitchState::Mixed, |d| d.opacity(0.7));
+        .when(state == SwitchState::Mixed, |d| d.opacity(0.7))
+        .with_spring(
+            (id.clone(), "thumb"),
+            spring_f32(Springs::SNAPPY, target_pos, reduced_motion),
+            move |el, pos| el.ml(rem(travel * pos.clamp(0.0, 1.0))),
+        );
 
-    let thumb = if reduced_motion {
-        thumb_base.ml(rem(end_x)).into_any_element()
-    } else {
-        // Key by state variant so toggling starts the 150ms ease-out slide.
-        let state_tag = match state {
-            SwitchState::Off => "off",
-            SwitchState::On => "on",
-            SwitchState::Mixed => "mixed",
-        };
-        thumb_base
-            .with_animation(
-                (id.clone(), state_tag),
-                fast_animation(),
-                move |el, delta| {
-                    let x = start_x + (end_x - start_x) * delta;
-                    el.ml(rem(x))
-                },
-            )
-            .into_any_element()
-    };
-
-    div()
-        .id(id)
+    let track_target = state == SwitchState::On;
+    let base = div()
+        .id(id.clone())
         .role(gpui::Role::Switch)
         .aria_label(label)
         .flex()
@@ -101,13 +84,26 @@ pub(crate) fn switch(
         .w(rem(track_w))
         .p(px(2.0))
         .rounded(Radius::FULL)
-        .bg(rgba(track_bg))
         .when(disabled, |d| d.opacity(0.64).cursor(CursorStyle::Arrow))
         .when(!disabled, |d| {
             d.cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring.clone()))
         })
-        .child(thumb)
+        .child(thumb);
+
+    div()
+        .id(id.clone())
+        .flex()
+        .flex_shrink_0()
+        .rounded(Radius::FULL)
+        .child(base.with_spring(
+            (id, "track"),
+            spring_bool(Springs::SNAPPY, track_target, reduced_motion),
+            move |el, phase| {
+                let bg = phase.interpolate_clamped(off_color, on_color);
+                el.bg(bg)
+            },
+        ))
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

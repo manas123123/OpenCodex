@@ -408,7 +408,6 @@ pub(super) fn sidebar(
             FolderDot::Unread => p.success,
         });
         let focus_ring = p.focus_ring_inset();
-        let chevron_state = if group.collapsed { "closed" } else { "open" };
 
         let folder_row = div()
             .relative()
@@ -479,10 +478,7 @@ pub(super) fn sidebar(
                             .child(count_text),
                     )
                     .child(animated_chevron(
-                        (
-                            "proj-chev",
-                            g_idx * 2 + usize::from(chevron_state == "open"),
-                        ),
+                        ("proj-chev", g_idx),
                         icon(Icon::ChevronDown, rem(12.0), p.sidebar_muted_foreground),
                         !group.collapsed,
                         rm,
