@@ -548,7 +548,47 @@ impl AppState {
                 self.connection = ConnectionState::Disconnected(reason);
                 false
             }
-            _ => false,
+            // Phase 2 integration events: matched exhaustively (no wildcard `_`) so new
+            // `codex::Event` variants force an explicit decision. Debug builds log the
+            // variant name only (never payloads, prompts, tokens, or secrets).
+            other => {
+                let variant = match other {
+                    Event::CommandOutput { .. } => "CommandOutput",
+                    Event::LibraryChanged(_) => "LibraryChanged",
+                    Event::Library { .. } => "Library",
+                    Event::Models(_) => "Models",
+                    Event::WorkspaceSettings(_, _) => "WorkspaceSettings",
+                    Event::Approval(_) => "Approval",
+                    Event::ApprovalResolved(_) => "ApprovalResolved",
+                    Event::ApprovalRejected(_) => "ApprovalRejected",
+                    Event::RateLimits(_) => "RateLimits",
+                    Event::AccountTokens(_) => "AccountTokens",
+                    Event::ThreadTokens { .. } => "ThreadTokens",
+                    Event::History { .. } => "History",
+                    Event::HistoryFailed { .. } => "HistoryFailed",
+                    Event::TurnAccepted { .. } => "TurnAccepted",
+                    Event::SendRejected(_) => "SendRejected",
+                    Event::ReviewAccepted { .. } => "ReviewAccepted",
+                    Event::ReviewRejected(_) => "ReviewRejected",
+                    Event::ActivityOutput { .. } => "ActivityOutput",
+                    Event::Delta { .. } => "Delta",
+                    Event::AgentMessage { .. } => "AgentMessage",
+                    Event::TurnFinished { .. } => "TurnFinished",
+                    Event::InterruptAccepted { .. } => "InterruptAccepted",
+                    Event::InterruptFailed { .. } => "InterruptFailed",
+                    Event::Connected
+                    | Event::Threads(_)
+                    | Event::ThreadRenamed { .. }
+                    | Event::ThreadArchived(_)
+                    | Event::ThreadArchiveFailed(_, _)
+                    | Event::Notice(_)
+                    | Event::Disconnected(_) => unreachable!("handled above"),
+                };
+                #[cfg(debug_assertions)]
+                eprintln!("[frontend] deferred Phase 2 codex::Event::{variant}");
+                let _ = variant;
+                false
+            }
         }
     }
 }
@@ -576,6 +616,35 @@ mod tests {
             resolve_rename_commit("  New Title  ", "Old"),
             RenameCommit::Commit("New Title".into())
         );
+    }
+
+    #[test]
+    fn deferred_phase2_events_leave_state_and_prefs_unchanged() {
+        let mut state = AppState::new(Preferences::default(), None);
+        let before_prefs = state.prefs.clone();
+        let before_conn = state.connection.clone();
+        for ev in [
+            Event::Models(Ok(Vec::new())),
+            Event::AccountTokens(Ok(Some(42))),
+            Event::Delta {
+                item_id: "i1".into(),
+                thread_id: "t1".into(),
+                turn_id: "u1".into(),
+                text: "tok".into(),
+            },
+            Event::TurnFinished {
+                thread_id: "t1".into(),
+                turn_id: "u1".into(),
+                status: crate::codex::TurnStatus::Completed,
+                duration_ms: Some(100),
+            },
+        ] {
+            assert!(!state.apply_event(ev));
+        }
+        assert_eq!(state.prefs, before_prefs);
+        assert_eq!(state.connection, before_conn);
+        assert!(state.threads.is_empty());
+        assert!(state.notice.is_none());
     }
 
     #[test]

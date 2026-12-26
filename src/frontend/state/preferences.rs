@@ -77,7 +77,7 @@ impl ThemePreference {
 
 /// Compatible local preferences persisted separately from Codex storage.
 /// Never written in `--preview` mode.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Preferences {
     pub theme: ThemePreference,

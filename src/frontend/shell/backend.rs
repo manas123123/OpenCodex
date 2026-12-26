@@ -42,3 +42,15 @@ impl AppShell {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::BackendPort;
+
+    #[test]
+    fn preview_backend_never_persists_production_preferences() {
+        let port = BackendPort::Preview;
+        assert!(port.is_preview());
+        assert!(!port.should_persist_prefs());
+    }
+}
