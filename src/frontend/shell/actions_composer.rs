@@ -59,7 +59,29 @@ impl AppShell {
     pub(crate) fn load_older_turns(&mut self, cx: &mut Context<Self>) {
         if self.backend.is_preview() {
             preview::actions::load_older_turns(self, cx);
+            return;
         }
+        let Some(thread_id) = self.state.selected_thread.clone() else {
+            return;
+        };
+        let Some(cursor) = self.live.older_cursors.get(&thread_id).cloned() else {
+            return;
+        };
+        if let Some(transcript) = self.state.transcripts.get_mut(&thread_id) {
+            if transcript.loading_older {
+                return;
+            }
+            transcript.loading_older = true;
+        }
+        if let super::BackendPort::Live(client) = &self.backend
+            && let Err(err) = client.load_older(thread_id.clone(), cursor)
+        {
+            if let Some(transcript) = self.state.transcripts.get_mut(&thread_id) {
+                transcript.loading_older = false;
+            }
+            self.state.notice = Some(format!("Could not load older turns: {err}"));
+        }
+        cx.notify();
     }
 
     pub(super) fn open_thread_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {

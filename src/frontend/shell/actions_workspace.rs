@@ -204,10 +204,16 @@ impl AppShell {
     }
 
     pub(super) fn select_thread(&mut self, id: String, cx: &mut Context<Self>) {
-        self.state.navigate_to(Some(id));
+        self.state.navigate_to(Some(id.clone()));
         self.renaming_thread = None;
         self.close_popovers();
         self.mobile_sidebar_open = false;
+        if let BackendPort::Live(client) = &self.backend
+            && !self.live.loaded_threads.contains(&id)
+            && let Err(err) = client.load(id)
+        {
+            self.state.notice = Some(format!("Could not load thread history: {err}"));
+        }
         self.sync_transcript_list();
         self.sync_composer_editor_for_active_thread(cx);
         cx.notify();

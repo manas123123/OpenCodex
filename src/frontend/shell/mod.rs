@@ -57,7 +57,7 @@ use crate::{
     },
 };
 
-use backend::BackendPort;
+use backend::{BackendPort, LiveSessionState};
 pub(crate) use menus::ThreadMenuAnchor;
 use text_input::{SingleLineInput, TextInputEvent};
 
@@ -65,6 +65,7 @@ pub(crate) struct AppShell {
     pub(crate) state: AppState,
     pub(super) theme: ThemeMode,
     pub(in crate::frontend::shell) backend: BackendPort,
+    pub(in crate::frontend::shell) live: LiveSessionState,
     pub(crate) preview_scenario: Option<PreviewScenario>,
     pub(crate) search_input: Entity<SingleLineInput>,
     pub(super) rename_input: Entity<SingleLineInput>,
@@ -363,6 +364,7 @@ impl AppShell {
             state,
             theme,
             backend,
+            live: LiveSessionState::default(),
             preview_scenario,
             search_input,
             rename_input,
