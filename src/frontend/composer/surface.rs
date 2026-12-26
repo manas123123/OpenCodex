@@ -14,7 +14,7 @@ use gpui::{
 
 use crate::frontend::{
     icons::{Icon, brand_mark, icon},
-    motion::{Springs, spring_bool, step_in},
+    motion::{Springs, spring_bool, step_in, step_in_block},
     primitives::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button, icon_button},
     shell::AppShell,
     state::project_display_name,
@@ -78,6 +78,7 @@ pub(crate) fn draft_hero(
         .map(project_display_name)
         .unwrap_or_else(|| "No workspace selected".into());
 
+    let rm = shell.state.prefs.reduced_motion;
     let mut chips = div()
         .mt(rem(14.0))
         .flex()
@@ -87,7 +88,8 @@ pub(crate) fn draft_hero(
 
     for (idx, (label, prompt)) in HERO_SUGGESTIONS.into_iter().enumerate() {
         let prompt_owned = prompt.to_owned();
-        chips = chips.child(
+        chips = chips.child(step_in(
+            ("hero-chip-in", idx),
             button(
                 ("hero-suggestion", idx),
                 p,
@@ -100,7 +102,9 @@ pub(crate) fn draft_hero(
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply_hero_suggestion(prompt_owned.clone(), window, cx);
             })),
-        );
+            10.0,
+            rm,
+        ));
     }
 
     div()
@@ -127,15 +131,26 @@ pub(crate) fn draft_hero(
                         .flex_col()
                         .items_center()
                         .gap(rem(8.0))
-                        .child(brand_mark(36.0, p))
-                        .child(
+                        .child(step_in(
+                            "hero-brand-in",
                             div()
-                                .text_size(TypeScale::X2L)
-                                .font_weight(TypeScale::WEIGHT_SEMIBOLD)
-                                .text_color(rgba(p.foreground))
-                                .child("Open Codex"),
-                        )
-                        .child(
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(rem(8.0))
+                                .child(brand_mark(36.0, p))
+                                .child(
+                                    div()
+                                        .text_size(TypeScale::X2L)
+                                        .font_weight(TypeScale::WEIGHT_SEMIBOLD)
+                                        .text_color(rgba(p.foreground))
+                                        .child("Open Codex"),
+                                ),
+                            4.0,
+                            rm,
+                        ))
+                        .child(step_in(
+                            "hero-badges-in",
                             div()
                                 .flex()
                                 .items_center()
@@ -156,9 +171,16 @@ pub(crate) fn draft_hero(
                                         None,
                                     ))
                                 }),
-                        ),
+                            6.0,
+                            rm,
+                        )),
                 )
-                .child(composer_column(shell, window, cx, p))
+                .child(step_in_block(
+                    "hero-composer-in",
+                    composer_column(shell, window, cx, p),
+                    8.0,
+                    rm,
+                ))
                 .child(chips),
         )
 }
@@ -248,7 +270,8 @@ fn composer_column(
             } else {
                 format!("{bytes} / {MAX_PROMPT_BYTES} bytes")
             };
-            c.child(
+            c.child(step_in_block(
+                "composer-inline-note",
                 div()
                     .px(rem(16.0))
                     .pb(rem(6.0))
@@ -275,7 +298,9 @@ fn composer_column(
                                 .child(icon(Icon::X, rem(11.0), p.muted_foreground)),
                         )
                     }),
-            )
+                3.0,
+                rm,
+            ))
         })
         // Footer controls bar (`px-2 pb-2`) matching `ComposerControlsBar.tsx` + `ComposerPrimaryActions.tsx`
         .child(composer_footer_bar(
@@ -391,6 +416,7 @@ fn composer_footer_bar(
     let at_att_limit = attachments.len() >= MAX_ATTACHMENTS;
     let question_flow = pending_approval.filter(|a| a.is_question_flow());
 
+    let rm = shell.state.prefs.reduced_motion;
     // Left controls: Attach + Inline Review toggle
     let left_controls = div()
         .flex()
@@ -403,6 +429,7 @@ fn composer_footer_bar(
                 false,
                 !connected || at_att_limit,
                 "Attach files",
+                rm,
             )
             .child(icon(Icon::Paperclip, rem(14.0), p.muted_foreground))
             .when(!attachments.is_empty(), |chip| {
@@ -425,6 +452,7 @@ fn composer_footer_bar(
                 shell.composer.review.open,
                 !connected || pending_approval.is_some(),
                 "Inline code review",
+                rm,
             )
             .child(icon(Icon::GitCompare, rem(13.0), p.muted_foreground))
             .child("Review")
@@ -441,7 +469,6 @@ fn composer_footer_bar(
         .child(model_effort_trigger(shell, p, cx))
         .child(permissions_trigger(shell, p, cx));
 
-    let rm = shell.state.prefs.reduced_motion;
     // Pending multi-question navigation (`Back` + `Next` / `Submit`)
     if let Some(req) = question_flow {
         let can_back = req.question_index > 0;

@@ -15,7 +15,9 @@ use crate::{
     codex::Access,
     frontend::{
         icons::{Icon, icon},
-        motion::{Springs, spring_bool, spring_f32},
+        motion::{
+            Springs, animated_flip_chevron, animated_swap, spring_bg_layer, spring_bool, spring_f32,
+        },
         primitives::{
             BadgeSize, BadgeVariant, Orientation, animated_overlay, badge, popover_surface,
             separator,
@@ -91,12 +93,14 @@ pub(crate) fn composer_control_chip(
     pressed: bool,
     disabled: bool,
     aria_label: &'static str,
+    reduced_motion: bool,
 ) -> Stateful<Div> {
     let focus_ring = p.focus_ring_inset();
     let mut el = div()
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(aria_label)
+        .relative()
         .h(rem(26.0))
         .px(rem(8.0))
         .rounded(Radius::LG)
@@ -111,7 +115,14 @@ pub(crate) fn composer_control_chip(
         } else {
             p.muted_foreground
         }))
-        .when(pressed, |d| d.bg(rgba(p.accent)));
+        .child(spring_bg_layer(
+            SharedString::from(format!("{id}-bg")),
+            Radius::LG,
+            pressed,
+            0x0000_0000,
+            p.accent,
+            reduced_motion,
+        ));
 
     if disabled {
         el = el.opacity(0.5);
@@ -140,12 +151,14 @@ pub(crate) fn model_effort_trigger(
     let efforts: Vec<String> = model.map(|m| m.efforts.clone()).unwrap_or_default();
     let active_effort = shell.composer.selected_effort.clone();
 
+    let rm = shell.state.prefs.reduced_motion;
     composer_control_chip(
         "composer-model-trigger",
         p,
         open,
         false,
         "Select model and reasoning effort",
+        rm,
     )
     .child(
         div()
@@ -155,22 +168,13 @@ pub(crate) fn model_effort_trigger(
             .child(label),
     )
     .when(!efforts.is_empty(), |chip| {
-        chip.child(effort_glyph(
-            "trigger-eff",
-            &efforts,
-            &active_effort,
-            p,
-            shell.state.prefs.reduced_motion,
-        ))
+        chip.child(effort_glyph("trigger-eff", &efforts, &active_effort, p, rm))
     })
-    .child(icon(
-        if open {
-            Icon::ChevronUp
-        } else {
-            Icon::ChevronDown
-        },
-        rem(12.0),
-        p.muted_foreground,
+    .child(animated_flip_chevron(
+        "model-trigger-chev",
+        icon(Icon::ChevronDown, rem(12.0), p.muted_foreground),
+        open,
+        rm,
     ))
     .on_click(cx.listener(|this, _, _, cx| {
         this.toggle_composer_popover(ComposerPopover::ModelEffort, cx);
@@ -195,6 +199,7 @@ pub(crate) fn permissions_trigger(
         open,
         false,
         "Select permissions mode",
+        shell.state.prefs.reduced_motion,
     )
     .child(icon(
         access_icon(mode),
@@ -241,6 +246,7 @@ pub(crate) fn model_effort_popover(
                 .id(("model-opt", idx))
                 .role(gpui::Role::Button)
                 .aria_label(entry.name.clone())
+                .relative()
                 .w_full()
                 .px(rem(8.0))
                 .py(rem(6.0))
@@ -250,7 +256,14 @@ pub(crate) fn model_effort_popover(
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .when(is_selected, |row| row.bg(rgba(p.accent)))
+                .child(spring_bg_layer(
+                    ("model-opt-bg", idx),
+                    Radius::MD,
+                    is_selected,
+                    0x0000_0000,
+                    p.accent,
+                    rm,
+                ))
                 .hover(move |s| s.bg(rgba(hover_bg)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.composer.select_model(&model_id);
@@ -321,6 +334,7 @@ pub(crate) fn model_effort_popover(
                 .id(("effort-opt", idx))
                 .role(gpui::Role::Button)
                 .aria_label(effort_label(effort))
+                .relative()
                 .flex_1()
                 .h(rem(26.0))
                 .px(rem(6.0))
@@ -342,7 +356,14 @@ pub(crate) fn model_effort_popover(
                 } else {
                     p.muted_foreground
                 }))
-                .when(selected, |d| d.bg(rgba(selected_bg)))
+                .child(spring_bg_layer(
+                    ("effort-opt-bg", idx),
+                    Radius::MD,
+                    selected,
+                    0x0000_0000,
+                    selected_bg,
+                    rm,
+                ))
                 .when(!selected, |d| d.hover(move |s| s.bg(rgba(hover_bg))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.composer.select_effort(&effort_clone);
@@ -390,12 +411,14 @@ pub(crate) fn model_effort_popover(
                                 .text_color(rgba(p.muted_foreground))
                                 .child("Reasoning effort"),
                         )
-                        .child(
+                        .child(animated_swap(
+                            SharedString::from(format!("effort-label-{active_effort}")),
                             div()
                                 .text_size(TypeScale::XS2)
                                 .text_color(rgba(p.foreground))
                                 .child(effort_label(active_effort)),
-                        ),
+                            rm,
+                        )),
                 )
                 .child(effort_row)
         });
@@ -444,6 +467,7 @@ pub(crate) fn permissions_popover(
                 .id(("perm-seg", idx))
                 .role(gpui::Role::Button)
                 .aria_label(desc.label)
+                .relative()
                 .flex_1()
                 .h(rem(26.0))
                 .rounded(Radius::MD)
@@ -452,7 +476,14 @@ pub(crate) fn permissions_popover(
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(selected, |d| d.bg(rgba(selected_bg)))
+                .child(spring_bg_layer(
+                    ("perm-seg-bg", idx),
+                    Radius::MD,
+                    selected,
+                    0x0000_0000,
+                    selected_bg,
+                    rm,
+                ))
                 .when(!selected, |d| d.hover(move |s| s.bg(rgba(hover_bg))))
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if *hovered {
@@ -499,7 +530,8 @@ pub(crate) fn permissions_popover(
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .child(
+                .child(animated_swap(
+                    ("perm-title", shown_mode as usize),
                     div()
                         .text_size(TypeScale::SM)
                         .font_weight(TypeScale::WEIGHT_MEDIUM)
@@ -509,15 +541,18 @@ pub(crate) fn permissions_popover(
                             p.muted_foreground
                         }))
                         .child(shown.label),
-                )
-                .child(
+                    rm,
+                ))
+                .child(animated_swap(
+                    ("perm-desc", shown_mode as usize),
                     div()
                         .min_h(rem(32.0))
                         .text_size(TypeScale::XS)
                         .line_height(rem(16.0))
                         .text_color(rgba(p.muted_foreground))
                         .child(shown.description),
-                ),
+                    rm,
+                )),
         );
 
     Some(animated_overlay("anim-permissions-popover", surface, rm))

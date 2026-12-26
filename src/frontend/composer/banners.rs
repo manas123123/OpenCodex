@@ -15,10 +15,12 @@ use gpui::{AnimationExt, AnyElement, Context, Div, SharedString, div, prelude::*
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::{Springs, animated_chevron, spring_bool, step_in_block},
+    motion::{
+        Springs, animated_chevron, animated_swap, spring_bg_layer, spring_bool, step_in_block,
+    },
     primitives::{
-        BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, KbdVariant, animated_overlay, badge,
-        button, collapsible_content, icon_button, kbd,
+        BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, KbdVariant, SpinnerSize,
+        animated_overlay, badge, button, collapsible_content, icon_button, kbd, spinner,
     },
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -203,12 +205,24 @@ pub(crate) fn active_plan_banner(
             .gap(rem(5.0));
 
         for (idx, step) in plan.steps.iter().enumerate() {
-            let (ic, ic_color, text_color) = match step.status {
+            let step_glyph = match step.status {
                 PlanStepStatus::Completed => {
-                    (Icon::CircleCheck, p.success_foreground, p.muted_foreground)
+                    icon(Icon::CircleCheck, rem(13.0), p.success_foreground).into_any_element()
                 }
-                PlanStepStatus::InProgress => (Icon::LoaderCircle, p.primary, p.foreground),
-                PlanStepStatus::Pending => (Icon::Minus, p.muted_foreground, p.muted_foreground),
+                PlanStepStatus::InProgress => spinner(
+                    ("plan-step-spin", idx),
+                    SpinnerSize::Xs,
+                    p.primary,
+                    reduced_motion,
+                )
+                .into_any_element(),
+                PlanStepStatus::Pending => {
+                    icon(Icon::Minus, rem(13.0), p.muted_foreground).into_any_element()
+                }
+            };
+            let text_color = match step.status {
+                PlanStepStatus::InProgress => p.foreground,
+                PlanStepStatus::Completed | PlanStepStatus::Pending => p.muted_foreground,
             };
             list = list.child(
                 div()
@@ -218,7 +232,7 @@ pub(crate) fn active_plan_banner(
                     .gap(rem(8.0))
                     .text_size(TypeScale::XS)
                     .text_color(rgba(text_color))
-                    .child(icon(ic, rem(13.0), ic_color))
+                    .child(step_glyph)
                     .child(step.label.clone()),
             );
         }
@@ -256,6 +270,7 @@ pub(crate) fn review_setup_banner(
         p.card
     };
 
+    let rm = shell.state.prefs.reduced_motion;
     let mut targets_row = div()
         .p(px(2.0))
         .rounded(Radius::LG)
@@ -273,6 +288,7 @@ pub(crate) fn review_setup_banner(
                 .id(("review-target", idx))
                 .role(gpui::Role::Button)
                 .aria_label(kind.label())
+                .relative()
                 .flex_1()
                 .h(rem(24.0))
                 .px(rem(8.0))
@@ -293,7 +309,14 @@ pub(crate) fn review_setup_banner(
                 } else {
                     p.muted_foreground
                 }))
-                .when(selected, |d| d.bg(rgba(selected_bg)))
+                .child(spring_bg_layer(
+                    ("review-target-bg", idx),
+                    Radius::MD,
+                    selected,
+                    0x0000_0000,
+                    selected_bg,
+                    rm,
+                ))
                 .when(!selected, |d| d.hover(move |s| s.bg(rgba(hover_bg))))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_review_target(kind, window, cx);
@@ -353,7 +376,8 @@ pub(crate) fn review_setup_banner(
         )
         .child(targets_row)
         .when(active_target.needs_argument(), |col| {
-            col.child(
+            col.child(collapsible_content(
+                "review-arg-in",
                 div()
                     .h(rem(30.0))
                     .px(rem(10.0))
@@ -365,7 +389,8 @@ pub(crate) fn review_setup_banner(
                     .items_center()
                     .text_size(TypeScale::XS)
                     .child(shell.review_arg_input.clone()),
-            )
+                rm,
+            ))
         })
         .child(
             div()
@@ -373,7 +398,8 @@ pub(crate) fn review_setup_banner(
                 .items_center()
                 .justify_between()
                 .gap(rem(8.0))
-                .child(
+                .child(animated_swap(
+                    ("review-desc", active_target as usize),
                     div()
                         .text_size(TypeScale::XS2)
                         .text_color(rgba(p.muted_foreground))
@@ -389,7 +415,8 @@ pub(crate) fn review_setup_banner(
                                 "Runs a guided review using your custom focus instructions."
                             }
                         }),
-                )
+                    rm,
+                ))
                 .child(
                     button(
                         "start-review-btn",
@@ -406,7 +433,6 @@ pub(crate) fn review_setup_banner(
                 ),
         );
 
-    let rm = shell.state.prefs.reduced_motion;
     Some(step_in_block(
         "review-setup-banner-in",
         attached_drawer_shell(p.info_border, surface, body),
