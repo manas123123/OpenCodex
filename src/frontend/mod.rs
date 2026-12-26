@@ -5,7 +5,7 @@
 //! interaction reference, while retaining Open Codex's own branding and the
 //! existing `crate::codex` backend boundary.
 //!
-//! Current scope: **M1–M5** (Design system, Shell, Transcript, Composer, Secondary panels).
+//! Current scope: **M1–M8** (Design system, Shell, Transcript, Composer, Secondary panels, Polish, Motion, Architecture).
 
 pub(crate) mod composer;
 pub(crate) mod extensions;
