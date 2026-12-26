@@ -5,7 +5,7 @@
 //! - `apps/web/src/components/WorkspaceBreadcrumb.tsx`
 //! - `apps/web/src/components/chat/ChatHeader.tsx` (clickable title menu, hover chevron, double-click & blur-save rename)
 //!
-//! Reuses proven non-visual Win32 Snap Layouts hit-testing from `crate::ui::titlebar`.
+//! Reuses proven non-visual Win32 Snap Layouts hit-testing from `crate::titlebar`.
 
 use gpui::{AnimationExt, Context, Div, Window, WindowControlArea, div, prelude::*, px, rgba};
 
@@ -301,7 +301,7 @@ pub(super) fn chat_header(
 
 fn caption_buttons(window: &Window, p: &Palette) -> Div {
     #[cfg(windows)]
-    let hovered = crate::ui::titlebar::hovered(window);
+    let hovered = crate::titlebar::hovered(window);
     #[cfg(not(windows))]
     let hovered = None;
 
@@ -374,9 +374,7 @@ fn caption_button(
             #[cfg(windows)]
             let control = control.child(
                 gpui::canvas(
-                    move |bounds, window, _| {
-                        crate::ui::titlebar::record_bounds(window, area, bounds)
-                    },
+                    move |bounds, window, _| crate::titlebar::record_bounds(window, area, bounds),
                     |_, (), _, _| {},
                 )
                 .absolute()
