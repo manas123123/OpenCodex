@@ -24,14 +24,14 @@ The user-authored Vercel v0 React export is the visual and interaction design re
 - GPUI 0.3.0 from its standalone Apache-2.0 release builds and opens a native Windows gallery here. Keep it pinned. Accessibility, text/input behavior, and release-build performance still need verification. `gpui-component` currently redirects to GPUI Kit; whether to use that component layer is undecided.
 - The frontend rewrite on `feat/gpui-frontend-rewrite` replaces the legacy `src/ui/` module with a from-scratch native GPUI `0.3.0` frontend (`src/frontend/`) modeled after **T3 Code** (`pingdotgg/t3code` commit `ac5b1a90c1f54f702863aa65dd91047645248774`, MIT), keeping Open Codex branding and targeting official Codex CLI `0.172.0`.
 - **Entry points (`src/main.rs`):**
-  - Default launch (no flags) and `--preview`: open `frontend::shell::AppShell::new_preview` (`"Open Codex · Frontend Preview"`), strictly isolated in-memory with zero `codex app-server` child process and zero preference disk writes.
-  - `--live` (alias `--new-app`): open `frontend::shell::AppShell::new_live` (`"Open Codex"`), connecting to `codex app-server` for initial thread listing, rename, archive, and preference persistence. Remaining live actions await Phase 2.
-  - `--design-gallery`: open `frontend::gallery::DesignGallery`.
-- **Legacy cutover:** `src/ui/` has been removed from `feat/gpui-frontend-rewrite` (preserved intact on `main` and in Git history). Non-visual Win32 Snap Layouts caption hit-testing was extracted to `src/titlebar.rs` (`#[cfg(windows)]`). A temporary, documented `#[allow(dead_code)]` on `mod codex;` in `src/main.rs` retains verified backend APIs until Phase 2 connects them to `src/frontend/`.
+  - Default launch (no flags), `--live`, and `--new-app`: open `frontend::shell::AppShell::new_live` (`"Open Codex"`), connecting to `codex app-server` with live history, pagination, model/effort sync, streaming, interrupts, inline review, approvals/user-input forms, sandboxed commands, usage/account telemetry, extensions, and disconnect recovery.
+  - `--preview`: opens `frontend::shell::AppShell::new_preview` (`"Open Codex · Frontend Preview"`), strictly isolated in-memory with zero `codex app-server` child process and zero preference disk writes.
+  - `--design-gallery`: opens `frontend::gallery::DesignGallery`.
+- **Legacy cutover:** `src/ui/` has been removed from `feat/gpui-frontend-rewrite` (preserved intact on `main` and in Git history). Non-visual Win32 Snap Layouts caption hit-testing was extracted to `src/titlebar.rs` (`#[cfg(windows)]`). A temporary, documented `#[allow(dead_code)]` on `mod codex;` in `src/main.rs` retains 10 minor metadata/label/test items (`Client::list`, `TurnFinished::duration_ms`, `InterruptFailed::{thread_id, turn_id}`, `Approval::item_id`, `Access::label`, `ActivityState::label`, `ImageAttachment::name`, `LibraryAction::label`, and `#[cfg(test)]` `Client` helpers).
 - **Frontend module ownership (`src/frontend/`):**
-  - `shell/`: `mod.rs` (`AppShell` layout & `Render`), `backend.rs` (`BackendPort::Live(Client)` vs. `BackendPort::Preview`, `on_event`, `save_prefs`), `actions_workspace.rs`, `actions_composer.rs`, `actions_panels.rs`, `menus.rs`, `shortcuts.rs`, `header.rs`, `sidebar.rs`, `text_input.rs`.
+  - `shell/`: `mod.rs` (`AppShell` layout & `Render`), `backend.rs` (`BackendPort::Live(Client)` vs. `BackendPort::Preview`, `LiveSessionState`, all 30 `codex::Event` mappings, disconnect recovery, `save_prefs`), `actions_workspace.rs`, `actions_composer.rs`, `actions_panels.rs`, `menus.rs`, `shortcuts.rs`, `header.rs`, `sidebar.rs`, `text_input.rs`.
   - `preview/`: `mod.rs` (`PreviewScenario` & fixture populators), `transcripts.rs` (fixture transcript builders), `actions.rs` (all isolated preview simulation handlers). Production action handlers in `shell/` never construct or import preview fixture data directly.
-  - `state/`: `mod.rs` (runtime `AppState`, navigation history, sidebar model, exhaustive `apply_event`), `preferences.rs` (persisted `Preferences`, `ThemePreference`, layout bounds).
+  - `state/`: `mod.rs` (runtime `AppState`, navigation history, sidebar model, `apply_event`), `preferences.rs` (persisted `Preferences`, `ThemePreference`, layout bounds).
   - `primitives/`: centralized native GPUI controls including `grouped_card` and `segmented_track`.
   - `transcript/`: virtualized `ListState` timeline, `work_log.rs`, `navigation.rs` (turn rail), `mermaid.rs`, and `markdown/{mod,parser,highlight}.rs` (`parser.rs` is strictly GPUI-free).
   - `composer/`: `editor.rs`, `model.rs`, `pickers.rs`, `plan_card.rs`, `surface.rs`, and `banners/{mod,plan_review,approvals}.rs`.
@@ -39,22 +39,11 @@ The user-authored Vercel v0 React export is the visual and interaction design re
 - **Dependency boundaries:**
   - Only `shell/mod.rs` and `shell/backend.rs` reference `crate::codex::Client`. Shared thin value types (`ThreadSummary`, `Event`, `Access`, `MAX_IMAGE_BYTES`, `TurnStatus`) are reused directly across `state/`, `composer/model.rs`, and `preview/`.
   - `shell/header.rs` is the sole caller of `crate::titlebar::{hovered, record_bounds}`.
-- **Phase 2 integration backlog (`codex::Event` variants exhaustively matched in `state/mod.rs`):**
-  - Handled today: `Connected`, `Threads`, `ThreadRenamed`, `ThreadArchived`, `ThreadArchiveFailed`, `Notice`, `Disconnected`.
-  - Deferred to Phase 2 (logged by variant name only in debug builds): `CommandOutput`, `LibraryChanged`, `Library`, `Models`, `WorkspaceSettings`, `Approval`, `ApprovalResolved`, `ApprovalRejected`, `RateLimits`, `AccountTokens`, `ThreadTokens`, `History`, `HistoryFailed`, `TurnAccepted`, `SendRejected`, `ReviewAccepted`, `ReviewRejected`, `ActivityOutput`, `Delta`, `AgentMessage`, `TurnFinished`, `InterruptAccepted`, `InterruptFailed`.
-  - Live actions awaiting Phase 2 wiring: prompt submission & image attachments, inline review, pending approval/question replies, proposed plan execution, turn interrupt, load older history, interactive terminal PTY, live extensions refresh, and live usage polling.
+- **Phase 1 & Phase 2 status (on `feat/gpui-frontend-rewrite`; do not merge to `main` without approval):**
+  - **Phase 1 (M1–M8.1):** Complete and approved (checkpoint tag `phase1-frontend-complete`).
+  - **M9 (Backend Integration):** Complete — all 30 `codex::Event` variants and live `codex::Client` actions wired (`016cba7`, `dfee6f0`, `fd6cec4`).
+  - **M10 (Production Readiness):** Complete — default entry point cut over to live mode, preview fixtures cleared from live init, disconnect recovery settles active streams, release idle benchmarks verified, awaiting final manual acceptance.
 - **Font & rendering baseline:** `frontend::register_fonts` registers bundled `Inter Variable` (UI) and `Geist Mono` (code). GPUI `0.3.0` stays pinned. Repeating animations run via `Svg::with_timed_transformation` on the cached GPU scene and pause when minimized/hidden or under `reduced_motion`.
-- **Phase 1 (M1–M8.1) is formally approved and complete** (checkpoint tag `phase1-frontend-complete`).
-- **Accepted technical debt (addressed naturally during Phase 2):**
-  - Strengthen preview isolation tests early in M9.
-  - Progressively remove temporary `#[allow(dead_code)]` suppressions (`mod codex;` in `src/main.rs` and unused design-system variants in `src/frontend/`).
-  - Correct minor documentation inaccuracies as modules are wired.
-  - Monitor idle CPU and memory consumption with consistent measurement methods.
-- **Phase 2 roadmap (on `feat/gpui-frontend-rewrite`; do not merge to `main` without approval):**
-  - **M9.1:** Connection bootstrap, thread history (`Event::History`/`HistoryFailed`), pagination (`load_older`), model catalog (`Event::Models`), workspace settings (`Event::WorkspaceSettings`).
-  - **M9.2:** Live prompt submission & image attachments (`Client::send`), streaming (`TurnAccepted`, `Delta`, `AgentMessage`, `ActivityOutput`, `TurnFinished`, `SendRejected`), interrupt (`Client::interrupt` / `InterruptAccepted` / `InterruptFailed`), inline review (`Client::review` / `ReviewAccepted` / `ReviewRejected`), and approvals/user-input forms (`Approval` / `ApprovalResolved` / `ApprovalRejected`, `Client::answer_approval`).
-  - **M9.3:** Live sandboxed terminal (`Client::run_command` / `CommandOutput`), Usage & Account telemetry (`Client::usage` / `RateLimits` / `AccountTokens` / `ThreadTokens`), Extensions (`Client::library` / `change_library` / `Library` / `LibraryChanged`), and progressive dead-code cleanup.
-  - **M10:** End-to-end verification, error/recovery/cleanup audit, preview/production isolation verification, startup/CPU/RAM benchmarks, default entry-point cutover to live app, and final manual acceptance.
 - **Version compatibility:** `codex-cli 0.172.0` schema verification, experimental API use, packaging/update policy, and license/branding review remain open decisions before public release.
 
 ## Development and verification
