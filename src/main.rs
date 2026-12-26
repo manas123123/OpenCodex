@@ -17,13 +17,12 @@ use gpui_platform::application;
 
 fn main() {
     let mut show_design_gallery = false;
-    let mut show_live = false;
     let mut show_preview = false;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--design-gallery" => show_design_gallery = true,
-            "--live" | "--new-app" => show_live = true,
             "--preview" => show_preview = true,
+            "--live" | "--new-app" => show_preview = false,
             _ => {}
         }
     }
@@ -50,7 +49,17 @@ fn main() {
                     cx.new(|cx| frontend::gallery::DesignGallery::new(window, cx))
                 })
                 .detach_and_log_err(cx);
-            } else if show_live && !show_preview {
+            } else if show_preview {
+                cx.open_window(options, |window, cx| {
+                    window.set_window_title("Open Codex · Frontend Preview");
+                    #[cfg(windows)]
+                    titlebar::install(window, cx);
+                    quit_on_close(window, cx);
+                    cx.new(|cx| frontend::shell::AppShell::new_preview(window, cx))
+                })
+                .detach_and_log_err(cx);
+            } else {
+                // Default production entry point launches the live Codex App Server client.
                 cx.open_window(options, |window, cx| {
                     window.set_window_title("Open Codex");
                     #[cfg(windows)]
@@ -63,17 +72,6 @@ fn main() {
                     }
                     quit_on_close(window, cx);
                     cx.new(|cx| frontend::shell::AppShell::new_live(window, cx))
-                })
-                .detach_and_log_err(cx);
-            } else {
-                // Default launch uses the isolated preview shell until Phase 2 connects
-                // all live codex app-server actions and events.
-                cx.open_window(options, |window, cx| {
-                    window.set_window_title("Open Codex · Frontend Preview");
-                    #[cfg(windows)]
-                    titlebar::install(window, cx);
-                    quit_on_close(window, cx);
-                    cx.new(|cx| frontend::shell::AppShell::new_preview(window, cx))
                 })
                 .detach_and_log_err(cx);
             }

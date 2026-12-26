@@ -37,6 +37,7 @@ use crate::{
         panels::{
             self, RightPanelState, TerminalDrawerState, clamp_right_panel_width,
             clamp_terminal_height,
+            terminal::{TerminalLine, TerminalLineTone},
         },
         preview::{
             PreviewScenario, build_scenario_state, populate_composer_fixtures,
@@ -334,10 +335,22 @@ impl AppShell {
         let mut composer = ComposerState::default();
         let mut usage = UsageState::default();
         let mut extensions = ExtensionsState::default();
+        let mut terminal = TerminalDrawerState::default();
         if let Some(scenario) = preview_scenario {
             populate_composer_fixtures(scenario, &mut composer);
             populate_usage_fixtures(scenario, &mut usage);
             populate_extensions_fixtures(scenario, &mut extensions);
+        } else {
+            // Never display preview model fixtures or simulator banners in live mode.
+            composer.catalog.clear();
+            composer.selected_model.clear();
+            composer.selected_effort.clear();
+            if let Some(tab) = terminal.active_tab_mut() {
+                tab.lines = vec![TerminalLine {
+                    tone: TerminalLineTone::System,
+                    text: "Codex sandboxed command runner — executes commands in the active workspace folder.".into(),
+                }];
+            }
         }
 
         let initial_slots = state
@@ -375,7 +388,7 @@ impl AppShell {
             composer_editor,
             composer,
             right_panel: RightPanelState::default(),
-            terminal: TerminalDrawerState::default(),
+            terminal,
             usage,
             extensions,
             settings_section: SettingsSection::default(),

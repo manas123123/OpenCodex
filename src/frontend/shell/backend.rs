@@ -336,6 +336,35 @@ pub(super) fn codex_mcp_from_entries(entries: Vec<LibraryEntry>) -> Vec<McpServe
         .collect()
 }
 
+/// Settles any in-progress streaming messages and work groups on backend disconnect.
+pub(super) fn settle_streaming_on_disconnect(transcripts: &mut HashMap<String, ThreadTranscript>) {
+    for transcript in transcripts.values_mut() {
+        for item in &mut transcript.items {
+            match item {
+                TranscriptItem::AssistantMessage {
+                    streaming,
+                    interrupted,
+                    ..
+                } if *streaming => {
+                    *streaming = false;
+                    *interrupted = true;
+                }
+                TranscriptItem::WorkGroup {
+                    running, entries, ..
+                } if *running => {
+                    *running = false;
+                    for entry in entries {
+                        if entry.status == EntryStatus::Running {
+                            entry.status = EntryStatus::Interrupted;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Appends a live streaming delta to the matching `AssistantMessage` or inserts a new one.
 pub(super) fn apply_stream_delta(transcript: &mut ThreadTranscript, item_id: String, delta: &str) {
     if let Some(TranscriptItem::AssistantMessage {
@@ -834,6 +863,14 @@ impl AppShell {
                 self.sync_composer_editor_for_active_thread(cx);
                 cx.notify();
             }
+            Event::Disconnected(reason) => {
+                self.live.active_turns.clear();
+                settle_streaming_on_disconnect(&mut self.state.transcripts);
+                self.usage.last_refreshed = "Disconnected — usage stale".into();
+                self.state.apply_event(Event::Disconnected(reason));
+                self.sync_composer_editor_for_active_thread(cx);
+                cx.notify();
+            }
             other => {
                 let should_save = self.state.apply_event(other);
                 if should_save {
@@ -1020,5 +1057,47 @@ mod tests {
         }]);
         assert_eq!(mcp.len(), 1);
         assert_eq!(mcp[0].auth_status, "Authenticated");
+    }
+
+    #[test]
+    fn disconnect_settles_all_streaming_messages_and_work_groups() {
+        let mut transcripts = HashMap::new();
+        let mut t = ThreadTranscript::default();
+        t.items.push(TranscriptItem::AssistantMessage {
+            id: "a1".into(),
+            text: "partial".into(),
+            timestamp: None,
+            streaming: true,
+            interrupted: false,
+        });
+        t.items.push(TranscriptItem::WorkGroup {
+            id: "w1".into(),
+            duration_ms: None,
+            running: true,
+            entries: vec![WorkEntry {
+                id: "e1".into(),
+                status: EntryStatus::Running,
+                duration_ms: None,
+                kind: WorkEntryKind::Reasoning {
+                    summary: "thinking".into(),
+                },
+            }],
+        });
+        transcripts.insert("t1".into(), t);
+        settle_streaming_on_disconnect(&mut transcripts);
+        let items = &transcripts["t1"].items;
+        assert!(matches!(
+            &items[0],
+            TranscriptItem::AssistantMessage {
+                streaming: false,
+                interrupted: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &items[1],
+            TranscriptItem::WorkGroup { running: false, entries, .. }
+                if entries[0].status == EntryStatus::Interrupted
+        ));
     }
 }
