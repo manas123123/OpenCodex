@@ -290,8 +290,8 @@ pub(super) fn chat_header(
                                 false,
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.right_panel.open = !this.right_panel.open;
-                                cx.notify();
+                                let next = !this.right_panel.open;
+                                this.set_right_panel_open(next, cx);
                             })),
                         ),
                 ),

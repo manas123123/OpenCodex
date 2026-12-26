@@ -423,8 +423,7 @@ pub(crate) fn terminal_drawer(
                                 false,
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.terminal.open = false;
-                                cx.notify();
+                                this.set_terminal_open(false, cx);
                             })),
                         ),
                 ),

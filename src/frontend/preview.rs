@@ -130,11 +130,16 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
                 },
             ];
 
+            let is_live = scenario == PreviewScenario::Showcase;
             let mut meta = HashMap::new();
             meta.insert(
                 "prev-pin-1".into(),
                 ThreadMeta {
-                    status: ThreadStatus::Working,
+                    status: if is_live {
+                        ThreadStatus::Working
+                    } else {
+                        ThreadStatus::Unread
+                    },
                     relative_time: Some("now".into()),
                     branch: Some("feat/gpui-frontend-rewrite".into()),
                     has_draft: false,
@@ -165,7 +170,11 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
             meta.insert(
                 "prev-rt-1".into(),
                 ThreadMeta {
-                    status: ThreadStatus::Attention,
+                    status: if is_live || scenario == PreviewScenario::Approvals {
+                        ThreadStatus::Attention
+                    } else {
+                        ThreadStatus::Settled
+                    },
                     relative_time: Some("12m".into()),
                     branch: Some("protocol-v2".into()),
                     has_draft: false,
@@ -182,7 +191,7 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
             );
 
             let mut transcripts = HashMap::new();
-            transcripts.insert("prev-pin-1".into(), rich_showcase_transcript());
+            transcripts.insert("prev-pin-1".into(), rich_showcase_transcript(is_live));
             transcripts.insert("prev-oc-2".into(), review_and_failure_transcript());
             transcripts.insert("prev-oc-3".into(), long_scrollable_transcript());
             transcripts.insert("prev-rt-1".into(), protocol_inspection_transcript());
@@ -229,7 +238,11 @@ pub(crate) fn populate_composer_fixtures(scenario: PreviewScenario, composer: &m
                         },
                         PlanStep {
                             label: "Attach approval, question, review, and plan banners".into(),
-                            status: PlanStepStatus::InProgress,
+                            status: if scenario == PreviewScenario::Showcase {
+                                PlanStepStatus::InProgress
+                            } else {
+                                PlanStepStatus::Completed
+                            },
                         },
                         PlanStep {
                             label: "Verify formatting, clippy, and unit tests".into(),
@@ -580,7 +593,7 @@ pub(crate) fn older_fixture_items(thread_id: &str) -> Vec<TranscriptItem> {
     ]
 }
 
-fn rich_showcase_transcript() -> ThreadTranscript {
+fn rich_showcase_transcript(live: bool) -> ThreadTranscript {
     ThreadTranscript {
         has_older: true,
         loading_older: false,
@@ -708,25 +721,34 @@ flowchart LR
             },
             TranscriptItem::WorkGroup {
                 id: "pin1-wg2".into(),
-                duration_ms: None,
-                running: true,
+                duration_ms: if live { None } else { Some(2400) },
+                running: live,
                 entries: vec![WorkEntry {
                     id: "pin1-c2".into(),
-                    status: EntryStatus::Running,
-                    duration_ms: None,
+                    status: if live {
+                        EntryStatus::Running
+                    } else {
+                        EntryStatus::Completed
+                    },
+                    duration_ms: if live { None } else { Some(2400) },
                     kind: WorkEntryKind::Command {
                         command: "cargo test -- --nocapture frontend::transcript".into(),
                         cwd: Some("C:/dev/OpenCodex".into()),
-                        exit_code: None,
+                        exit_code: if live { None } else { Some(0) },
                         output: "running 5 tests...\nfrontend::transcript::model::tests ... ok".into(),
                     },
                 }],
             },
             TranscriptItem::AssistantMessage {
                 id: "pin1-a2".into(),
-                text: "Streaming tokens render incrementally inside the bottom-anchored lane while keeping the **Scroll to end** pill ready whenever you scroll up to inspect earlier diffs…".into(),
-                timestamp: None,
-                streaming: true,
+                text: if live {
+                    "Streaming tokens render incrementally inside the bottom-anchored lane while keeping the **Scroll to end** pill ready whenever you scroll up to inspect earlier diffs…"
+                } else {
+                    "All transcript rows, code blocks, diffs, tables, and Mermaid diagrams are rendered natively in GPUI. Send a message below to preview live streaming, **Stop**, and **Steer**."
+                }
+                .into(),
+                timestamp: if live { None } else { Some("12:06 AM".into()) },
+                streaming: live,
                 interrupted: false,
             },
         ],
@@ -958,9 +980,38 @@ mod tests {
         assert!(composer.thread_errors.contains_key("prev-rt-2"));
 
         assert_eq!(PreviewScenario::ALL.len(), 5);
+        // Default Workspace scenario starts settled (zero infinite idle spinners/streams).
+        let workspace = build_scenario_state(PreviewScenario::Workspace, Preferences::default());
+        assert_ne!(workspace.meta("prev-pin-1").status, ThreadStatus::Working);
+        assert!(
+            !workspace.transcripts["prev-pin-1"]
+                .items
+                .iter()
+                .any(|item| matches!(
+                    item,
+                    TranscriptItem::AssistantMessage {
+                        streaming: true,
+                        ..
+                    } | TranscriptItem::WorkGroup { running: true, .. }
+                ))
+        );
+
         let showcase = build_scenario_state(PreviewScenario::Showcase, Preferences::default());
         assert!(showcase.connection.is_connected());
         assert_eq!(showcase.threads.len(), 5);
+        assert_eq!(showcase.meta("prev-pin-1").status, ThreadStatus::Working);
+        assert!(
+            showcase.transcripts["prev-pin-1"]
+                .items
+                .iter()
+                .any(|item| matches!(
+                    item,
+                    TranscriptItem::AssistantMessage {
+                        streaming: true,
+                        ..
+                    } | TranscriptItem::WorkGroup { running: true, .. }
+                ))
+        );
 
         populate_composer_fixtures(PreviewScenario::Approvals, &mut composer);
         assert!(

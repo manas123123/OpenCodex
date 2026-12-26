@@ -125,6 +125,10 @@ pub(crate) struct AppShell {
     pub(super) hovered_project: Option<String>,
     mobile_sidebar_open: bool,
     resizing_sidebar: bool,
+    sidebar_mounted: bool,
+    right_panel_mounted: bool,
+    terminal_mounted: bool,
+    panel_unmount_task: Option<gpui::Task<()>>,
     window_visible: bool,
     _visibility_sub: gpui::Subscription,
 }
@@ -299,8 +303,7 @@ impl AppShell {
                     this.submit_terminal_command(cmd, cx);
                 }
                 TextInputEvent::Cancel => {
-                    this.terminal.open = false;
-                    cx.notify();
+                    this.set_terminal_open(false, cx);
                 }
                 TextInputEvent::Changed | TextInputEvent::Blur => {}
             },
@@ -378,6 +381,7 @@ impl AppShell {
             });
         });
 
+        let sidebar_mounted = state.prefs.navigation;
         let mut shell = Self {
             state,
             theme,
@@ -419,6 +423,10 @@ impl AppShell {
             hovered_project: None,
             mobile_sidebar_open: false,
             resizing_sidebar: false,
+            sidebar_mounted,
+            right_panel_mounted: false,
+            terminal_mounted: false,
+            panel_unmount_task: None,
             window_visible,
             _visibility_sub: visibility_sub,
         };
@@ -431,6 +439,70 @@ impl AppShell {
     /// is enabled or the window is minimized/hidden/cloaked.
     pub(crate) fn effective_reduced_motion(&self) -> bool {
         self.state.prefs.reduced_motion || !self.window_visible
+    }
+
+    /// Keeps docked panels mounted only while open or during their close spring (~350ms),
+    /// unmounting them afterward so closed panels incur zero layout/diff-parsing cost.
+    pub(crate) fn sync_panel_mounts(&mut self, cx: &mut Context<Self>) {
+        if self.state.prefs.navigation {
+            self.sidebar_mounted = true;
+        }
+        if self.right_panel.open {
+            self.right_panel_mounted = true;
+        }
+        if self.terminal.open {
+            self.terminal_mounted = true;
+        }
+        let any_closing = (!self.state.prefs.navigation && self.sidebar_mounted)
+            || (!self.right_panel.open && self.right_panel_mounted)
+            || (!self.terminal.open && self.terminal_mounted);
+        if !any_closing {
+            self.panel_unmount_task = None;
+            return;
+        }
+        if self.state.prefs.reduced_motion {
+            self.sidebar_mounted = self.state.prefs.navigation;
+            self.right_panel_mounted = self.right_panel.open;
+            self.terminal_mounted = self.terminal.open;
+            self.panel_unmount_task = None;
+            return;
+        }
+        self.panel_unmount_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let mut changed = false;
+                if !this.state.prefs.navigation && this.sidebar_mounted {
+                    this.sidebar_mounted = false;
+                    changed = true;
+                }
+                if !this.right_panel.open && this.right_panel_mounted {
+                    this.right_panel_mounted = false;
+                    changed = true;
+                }
+                if !this.terminal.open && this.terminal_mounted {
+                    this.terminal_mounted = false;
+                    changed = true;
+                }
+                this.panel_unmount_task = None;
+                if changed {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub(crate) fn set_right_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.right_panel.open = open;
+        self.sync_panel_mounts(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_terminal_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.terminal.open = open;
+        self.sync_panel_mounts(cx);
+        cx.notify();
     }
 
     pub(crate) fn active_transcript(&self) -> Option<&ThreadTranscript> {
@@ -716,6 +788,7 @@ impl AppShell {
             cx.notify();
         } else {
             self.state.prefs.navigation = !self.state.prefs.navigation;
+            self.sync_panel_mounts(cx);
             self.save_prefs(cx);
         }
     }
@@ -1684,6 +1757,7 @@ impl AppShell {
         if self.terminal.open {
             self.terminal_input.focus_handle(cx).focus(window, cx);
         }
+        self.sync_panel_mounts(cx);
         cx.notify();
     }
 
@@ -1816,6 +1890,7 @@ impl AppShell {
             self.right_panel.open = false;
             self.terminal.open = false;
         }
+        self.sync_panel_mounts(cx);
         self.close_popovers();
         self.search_input.update(cx, |i, cx| i.clear(cx));
         self.find_input.update(cx, |i, cx| i.clear(cx));
@@ -1906,6 +1981,7 @@ impl AppShell {
                 && f32::from(window.bounds().size.width) < SIDEBAR_OVERLAY_BREAKPOINT
             {
                 self.right_panel.open = false;
+                self.sync_panel_mounts(cx);
             } else if self.state.route.is_utility() {
                 self.state.route = ShellRoute::Thread;
             } else {
@@ -1952,8 +2028,8 @@ impl AppShell {
             match key {
                 "b" => self.toggle_sidebar(window, cx),
                 "]" => {
-                    self.right_panel.open = !self.right_panel.open;
-                    cx.notify();
+                    let next = !self.right_panel.open;
+                    self.set_right_panel_open(next, cx);
                 }
                 "`" => self.toggle_terminal(window, cx),
                 "," => {
@@ -1978,6 +2054,7 @@ impl AppShell {
                         self.mobile_sidebar_open = true;
                     } else if !self.state.prefs.navigation {
                         self.state.prefs.navigation = true;
+                        self.sync_panel_mounts(cx);
                     }
                     self.search_input.focus_handle(cx).focus(window, cx);
                     cx.notify();
@@ -2396,7 +2473,9 @@ impl AppShell {
                         spring_rem(Springs::DRAWER, term_target_h, term_instant),
                         |el, h| el.h(h),
                     )
-                    .child(panels::terminal_drawer(self, window, cx, p)),
+                    .when(self.terminal.open || self.terminal_mounted, |d| {
+                        d.child(panels::terminal_drawer(self, window, cx, p))
+                    }),
             )
     }
 }
@@ -2433,6 +2512,7 @@ impl Render for AppShell {
                     if should_collapse_sidebar_drag(x) {
                         this.state.prefs.navigation = false;
                         this.resizing_sidebar = false;
+                        this.sync_panel_mounts(cx);
                         this.save_prefs(cx);
                     } else {
                         let next = clamp_sidebar_width(x);
@@ -2496,7 +2576,9 @@ impl Render for AppShell {
                             spring_rem(Springs::DRAWER, sb_target_w, sb_instant),
                             |el, w| el.w(w),
                         )
-                        .child(sidebar::sidebar(self, window, cx, &p, show_docked)),
+                        .when(show_docked || self.sidebar_mounted, |d| {
+                            d.child(sidebar::sidebar(self, window, cx, &p, show_docked))
+                        }),
                 )
                 .when(show_docked, |r| {
                     r.child(
@@ -2572,7 +2654,10 @@ impl Render for AppShell {
                                             spring_rem(Springs::DRAWER, rp_target_w, rp_instant),
                                             |el, w| el.w(w),
                                         )
-                                        .child(panels::right_panel(self, cx, &p)),
+                                        .when(
+                                            self.right_panel.open || self.right_panel_mounted,
+                                            |d| d.child(panels::right_panel(self, cx, &p)),
+                                        ),
                                 )
                             }),
                     ),

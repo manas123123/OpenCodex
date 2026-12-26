@@ -259,8 +259,7 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
                         false,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.right_panel.open = false;
-                        cx.notify();
+                        this.set_right_panel_open(false, cx);
                     })),
                 ),
         )
