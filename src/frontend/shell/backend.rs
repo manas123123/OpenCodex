@@ -452,10 +452,7 @@ impl AppShell {
                     let _ = client.models();
                     let _ = client.usage();
                     let _ = client.read_workspace(self.state.active_project.clone());
-                    let _ = client.library(Library::Account, cwd.clone());
-                    let _ = client.library(Library::Skills, cwd.clone());
-                    let _ = client.library(Library::Plugins, cwd.clone());
-                    let _ = client.library(Library::Mcp, cwd);
+                    let _ = client.library(Library::Account, cwd);
                 }
                 cx.notify();
             }

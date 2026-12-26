@@ -19,7 +19,7 @@ pub(crate) use usage::{RateLimit, TokenUsage};
 const SUPPORTED_VERSION: &str = "codex-cli 0.172.0";
 // SHA-256 of the generated default v2 schema from the supported executable.
 const SCHEMA_SHA256: &str = "0ACEE8C04A62C5F78C81D89AFAE41384833043A1908DEE07EFB22E4DE69DF46C";
-const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PROMPT_BYTES: usize = 16 * 1024;
 
 #[derive(Default)]
