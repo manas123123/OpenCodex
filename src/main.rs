@@ -1,7 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-// Retain verified `codex` backend methods and Event payloads until Phase 2 wires them
-// into `src/frontend/` after the legacy `src/ui/` cutover.
+// Retain a few codex metadata fields, labels, `Client::list`, and test constructors
+// until M10 finalizes refresh/cleanup.
 #[allow(dead_code)]
 mod codex;
 mod frontend;

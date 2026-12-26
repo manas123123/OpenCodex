@@ -6,18 +6,23 @@ use gpui::{Context, ListOffset};
 
 use crate::{
     codex::{
-        ActivityKind, ActivityState, Approval, Client, Event, HistoryTurn, Library, Model, Role,
-        TurnStatus, append_activity,
+        ActivityKind, ActivityState, Approval, Client, Event, HistoryTurn, Library, LibraryAction,
+        LibraryEntry, Model, RateLimit, Role, TokenUsage, TurnStatus, append_activity,
     },
     frontend::{
         composer::model::{
             ApprovalKind, ModelCatalogEntry, PendingApprovalRequest, PendingQuestion,
             QuestionOption, QuestionValidation,
         },
+        extensions::model::{McpServerEntry, PluginEntry, SkillEntry},
+        panels::terminal::{TerminalLine, TerminalLineTone},
         state::ThreadStatus,
         transcript::model::{
             DividerTone, EntryStatus, FileOp, ThreadTranscript, TranscriptItem, WorkEntry,
             WorkEntryKind,
+        },
+        usage::model::{
+            RateLimitGroup, RateWindowDisplay, ThreadTokenSnapshot, format_window_duration,
         },
     },
 };
@@ -47,8 +52,9 @@ pub(in crate::frontend::shell) struct LiveSessionState {
     pub loaded_threads: HashSet<String>,
     pub older_cursors: HashMap<String, String>,
     pub active_turns: HashMap<String, String>,
-    #[allow(dead_code)] // Populated in M9.3 (live sandboxed terminal)
     pub terminal_generation: u64,
+    pub library_actions: HashMap<String, LibraryAction>,
+    pub token_order: Vec<String>,
 }
 
 /// Maps App Server `HistoryTurn` records into frontend `TranscriptItem` rows.
@@ -227,6 +233,109 @@ pub(super) fn codex_approval_to_request(approval: Approval) -> PendingApprovalRe
     }
 }
 
+/// Converts authoritative `codex::RateLimit` groups into display models.
+pub(super) fn codex_rate_limits_to_groups(limits: Vec<RateLimit>) -> Vec<RateLimitGroup> {
+    limits
+        .into_iter()
+        .enumerate()
+        .map(|(idx, g)| RateLimitGroup {
+            name: g.name.unwrap_or_else(|| format!("Limit {}", idx + 1)),
+            windows: g
+                .windows
+                .into_iter()
+                .map(|w| RateWindowDisplay {
+                    label: format_window_duration(w.duration_minutes),
+                    used_percent: w.used_percent,
+                    duration_minutes: w.duration_minutes,
+                    reset_label: w
+                        .resets_at
+                        .map(|ts| format!("Resets at {ts}"))
+                        .unwrap_or_else(|| "Reset time unavailable".into()),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// Converts authoritative `codex::TokenUsage` into a frontend snapshot without
+/// conflating missing values (`None`) with reported zeroes (`Some(0)`).
+pub(super) fn codex_tokens_to_snapshot(u: TokenUsage) -> ThreadTokenSnapshot {
+    ThreadTokenSnapshot {
+        context_window: u.context_window,
+        latest_request: u.latest_request,
+        input: u.input,
+        cached_input: u.cached_input,
+        output: u.output,
+        reasoning_output: u.reasoning_output,
+        total: u.total,
+    }
+}
+
+/// Maps `codex::LibraryEntry` items into skill entries plus their authoritative actions.
+pub(super) fn codex_skills_from_entries(
+    entries: Vec<LibraryEntry>,
+) -> (Vec<SkillEntry>, HashMap<String, LibraryAction>) {
+    let mut skills = Vec::with_capacity(entries.len());
+    let mut actions = HashMap::new();
+    for (idx, e) in entries.into_iter().enumerate() {
+        let id = format!("skill-{idx}-{}", e.name);
+        let enabled = e.status.eq_ignore_ascii_case("enabled");
+        if let Some(action) = e.action {
+            actions.insert(id.clone(), action);
+        }
+        skills.push(SkillEntry {
+            id,
+            name: e.name,
+            description: e.description,
+            path: String::new(),
+            enabled,
+        });
+    }
+    (skills, actions)
+}
+
+/// Maps `codex::LibraryEntry` items into plugin entries plus their authoritative actions.
+pub(super) fn codex_plugins_from_entries(
+    entries: Vec<LibraryEntry>,
+) -> (Vec<PluginEntry>, HashMap<String, LibraryAction>) {
+    let mut plugins = Vec::with_capacity(entries.len());
+    let mut actions = HashMap::new();
+    for (idx, e) in entries.into_iter().enumerate() {
+        let id = format!("plugin-{idx}-{}", e.name);
+        let enabled = e.status.eq_ignore_ascii_case("enabled");
+        let installed = enabled || e.status.eq_ignore_ascii_case("installed");
+        let requires_auth = e.status.to_ascii_lowercase().contains("auth");
+        if let Some(action) = e.action {
+            actions.insert(id.clone(), action);
+        }
+        plugins.push(PluginEntry {
+            id,
+            name: e.name,
+            marketplace: "Codex".into(),
+            description: e.description,
+            installed,
+            enabled,
+            requires_auth,
+        });
+    }
+    (plugins, actions)
+}
+
+/// Maps `codex::LibraryEntry` items into MCP server display entries.
+pub(super) fn codex_mcp_from_entries(entries: Vec<LibraryEntry>) -> Vec<McpServerEntry> {
+    entries
+        .into_iter()
+        .enumerate()
+        .map(|(idx, e)| McpServerEntry {
+            id: format!("mcp-{idx}-{}", e.name),
+            name: e.name,
+            auth_status: e.status,
+            description: e.description,
+            tools: Vec::new(),
+        })
+        .collect()
+}
+
 /// Appends a live streaming delta to the matching `AssistantMessage` or inserts a new one.
 pub(super) fn apply_stream_delta(transcript: &mut ThreadTranscript, item_id: String, delta: &str) {
     if let Some(TranscriptItem::AssistantMessage {
@@ -314,7 +423,113 @@ impl AppShell {
                     let _ = client.models();
                     let _ = client.usage();
                     let _ = client.read_workspace(self.state.active_project.clone());
-                    let _ = client.library(Library::Account, cwd);
+                    let _ = client.library(Library::Account, cwd.clone());
+                    let _ = client.library(Library::Skills, cwd.clone());
+                    let _ = client.library(Library::Plugins, cwd.clone());
+                    let _ = client.library(Library::Mcp, cwd);
+                }
+                cx.notify();
+            }
+            Event::CommandOutput { generation, output } => {
+                if generation == self.live.terminal_generation
+                    && let Some(tab) = self.terminal.active_tab_mut()
+                {
+                    let (tone, text) = match output {
+                        Ok(out) => (TerminalLineTone::Stdout, out),
+                        Err(err) => (TerminalLineTone::Stderr, err),
+                    };
+                    for line in text.lines().take(200) {
+                        tab.lines.push(TerminalLine {
+                            tone,
+                            text: line.to_owned(),
+                        });
+                    }
+                    if tab.lines.len() > 1000 {
+                        let excess = tab.lines.len() - 1000;
+                        tab.lines.drain(0..excess);
+                    }
+                }
+                cx.notify();
+            }
+            Event::RateLimits(Ok(limits)) => {
+                self.usage.rate_limits = codex_rate_limits_to_groups(limits);
+                self.usage.last_refreshed = "Updated just now".into();
+                cx.notify();
+            }
+            Event::RateLimits(Err(err)) => {
+                self.usage.last_refreshed = "Stale — refresh failed".into();
+                self.state.notice = Some(format!("Could not refresh rate limits: {err}"));
+                cx.notify();
+            }
+            Event::AccountTokens(Ok(total)) => {
+                self.usage.account_tokens = total;
+                cx.notify();
+            }
+            Event::AccountTokens(Err(_)) => {
+                self.usage.last_refreshed = "Stale — account tokens unavailable".into();
+                cx.notify();
+            }
+            Event::ThreadTokens { thread_id, usage } => {
+                if !self.live.token_order.iter().any(|id| id == &thread_id) {
+                    if self.live.token_order.len() >= 50 {
+                        let oldest = self.live.token_order.remove(0);
+                        self.usage.per_thread_tokens.remove(&oldest);
+                    }
+                    self.live.token_order.push(thread_id.clone());
+                }
+                self.usage
+                    .per_thread_tokens
+                    .insert(thread_id, codex_tokens_to_snapshot(usage));
+                cx.notify();
+            }
+            Event::Library {
+                kind,
+                entries: Ok(entries),
+            } => {
+                match kind {
+                    Library::Skills => {
+                        self.live
+                            .library_actions
+                            .retain(|k, _| !k.starts_with("skill-"));
+                        let (skills, actions) = codex_skills_from_entries(entries);
+                        self.extensions.skills = skills;
+                        self.live.library_actions.extend(actions);
+                    }
+                    Library::Plugins => {
+                        self.live
+                            .library_actions
+                            .retain(|k, _| !k.starts_with("plugin-"));
+                        let (plugins, actions) = codex_plugins_from_entries(entries);
+                        self.extensions.plugins = plugins;
+                        self.live.library_actions.extend(actions);
+                    }
+                    Library::Mcp => {
+                        self.extensions.mcp_servers = codex_mcp_from_entries(entries);
+                    }
+                    Library::Account => {
+                        if let Some(first) = entries.into_iter().next() {
+                            self.usage.account_label = Some(first.name);
+                            self.usage.plan_label = Some(first.status);
+                        }
+                    }
+                }
+                cx.notify();
+            }
+            Event::Library {
+                kind: _,
+                entries: Err(err),
+            } => {
+                self.state.notice = Some(format!("Could not load library entries: {err}"));
+                cx.notify();
+            }
+            Event::LibraryChanged(kind) => {
+                if let BackendPort::Live(client) = &self.backend {
+                    let cwd = self
+                        .state
+                        .active_project_path()
+                        .map(ToOwned::to_owned)
+                        .unwrap_or_default();
+                    let _ = client.library(kind, cwd);
                 }
                 cx.notify();
             }
@@ -745,5 +960,65 @@ mod tests {
             &t.items[0],
             TranscriptItem::AssistantMessage { text, streaming: false, .. } if text == "Hello world!"
         ));
+    }
+
+    #[test]
+    fn codex_rate_limits_and_tokens_map_preserving_missing_vs_zero() {
+        let snap = codex_tokens_to_snapshot(TokenUsage {
+            context_window: None,
+            latest_request: Some(0),
+            input: Some(120),
+            cached_input: Some(0),
+            output: Some(40),
+            reasoning_output: None,
+            total: Some(160),
+        });
+        assert_eq!(snap.context_window, None);
+        assert_eq!(snap.latest_request, Some(0));
+        assert_eq!(snap.cached_input, Some(0));
+        assert_eq!(snap.reasoning_output, None);
+
+        let groups = codex_rate_limits_to_groups(vec![RateLimit {
+            name: Some("Primary".into()),
+            windows: Vec::new(),
+        }]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Primary");
+    }
+
+    #[test]
+    fn codex_library_entries_map_skills_plugins_and_mcp() {
+        let (skills, s_actions) = codex_skills_from_entries(vec![LibraryEntry {
+            name: "review".into(),
+            description: "Code review helper".into(),
+            status: "Enabled".into(),
+            action: Some(LibraryAction::Skill {
+                path: "/tmp/review".into(),
+                enable: false,
+            }),
+        }]);
+        assert_eq!(skills.len(), 1);
+        assert!(skills[0].enabled);
+        assert!(s_actions.contains_key(&skills[0].id));
+
+        let (plugins, p_actions) = codex_plugins_from_entries(vec![LibraryEntry {
+            name: "git-helper".into(),
+            description: "Git integration".into(),
+            status: "Installed".into(),
+            action: None,
+        }]);
+        assert_eq!(plugins.len(), 1);
+        assert!(plugins[0].installed);
+        assert!(!plugins[0].enabled);
+        assert!(p_actions.is_empty());
+
+        let mcp = codex_mcp_from_entries(vec![LibraryEntry {
+            name: "docs".into(),
+            description: "Local docs server".into(),
+            status: "Authenticated".into(),
+            action: None,
+        }]);
+        assert_eq!(mcp.len(), 1);
+        assert_eq!(mcp[0].auth_status, "Authenticated");
     }
 }

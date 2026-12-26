@@ -6,10 +6,11 @@ use gpui::{Context, Focusable, Window};
 
 use crate::frontend::{
     overlays::{ConfirmAction, ConfirmDialogState, ToastTone},
+    panels::terminal::{TerminalLine, TerminalLineTone},
     preview::{self, PreviewScenario},
 };
 
-use super::AppShell;
+use super::{AppShell, BackendPort};
 
 impl AppShell {
     /// Keeps docked panels mounted only while open or during their close spring (~350ms),
@@ -91,8 +92,36 @@ impl AppShell {
         }
         if self.backend.is_preview() {
             preview::actions::submit_terminal_command(self, &cmd);
-        } else {
-            self.state.notice = Some("Interactive host PTY connects in Phase 2.".into());
+            cx.notify();
+            return;
+        }
+        let Some(cwd) = self
+            .state
+            .active_project_path()
+            .filter(|p| p.is_absolute())
+            .map(ToOwned::to_owned)
+        else {
+            self.state.notice =
+                Some("Select an absolute project folder before running commands.".into());
+            cx.notify();
+            return;
+        };
+        self.live.terminal_generation = self.live.terminal_generation.wrapping_add(1);
+        let generation = self.live.terminal_generation;
+        if let Some(tab) = self.terminal.active_tab_mut() {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Command,
+                text: format!("$ {cmd}"),
+            });
+        }
+        if let BackendPort::Live(client) = &self.backend
+            && let Err(err) = client.run_command(cwd, cmd, generation)
+            && let Some(tab) = self.terminal.active_tab_mut()
+        {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Stderr,
+                text: err,
+            });
         }
         cx.notify();
     }
@@ -100,41 +129,69 @@ impl AppShell {
     pub(crate) fn refresh_extensions_view(&mut self, cx: &mut Context<Self>) {
         if let Some(scenario) = self.preview_scenario {
             preview::actions::refresh_extensions(self, scenario, cx);
-        } else {
-            self.push_toast(
-                ToastTone::Info,
-                "Phase 2 required",
-                Some("Live skills/plugins/MCP queries connect in Phase 2.".into()),
-                cx,
-            );
+        } else if let BackendPort::Live(client) = &self.backend {
+            let cwd = self
+                .state
+                .active_project_path()
+                .map(ToOwned::to_owned)
+                .unwrap_or_default();
+            for kind in [
+                crate::codex::Library::Skills,
+                crate::codex::Library::Plugins,
+                crate::codex::Library::Mcp,
+            ] {
+                if let Err(err) = client.library(kind, cwd.clone()) {
+                    self.state.notice = Some(format!("Could not refresh extensions: {err}"));
+                }
+            }
         }
         cx.notify();
     }
 
     pub(crate) fn toggle_skill_entry(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some((name, enabled)) = self.extensions.toggle_skill(id) {
-            self.push_toast(
-                if enabled {
-                    ToastTone::Success
-                } else {
-                    ToastTone::Info
-                },
-                format!("{} {name}", if enabled { "Enabled" } else { "Disabled" }),
-                None,
-                cx,
-            );
+        if self.backend.is_preview() {
+            if let Some((name, enabled)) = self.extensions.toggle_skill(id) {
+                self.push_toast(
+                    if enabled {
+                        ToastTone::Success
+                    } else {
+                        ToastTone::Info
+                    },
+                    format!("{} {name}", if enabled { "Enabled" } else { "Disabled" }),
+                    None,
+                    cx,
+                );
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(action) = self.live.library_actions.get(id).cloned()
+            && let BackendPort::Live(client) = &self.backend
+            && let Err(err) = client.change_library(action)
+        {
+            self.push_toast(ToastTone::Error, "Could not update skill", Some(err), cx);
         }
         cx.notify();
     }
 
     pub(crate) fn install_plugin_entry(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(name) = self.extensions.install_plugin(id) {
-            self.push_toast(
-                ToastTone::Success,
-                format!("Installed {name}"),
-                Some("Plugin enabled in preview state.".into()),
-                cx,
-            );
+        if self.backend.is_preview() {
+            if let Some(name) = self.extensions.install_plugin(id) {
+                self.push_toast(
+                    ToastTone::Success,
+                    format!("Installed {name}"),
+                    Some("Plugin enabled in preview state.".into()),
+                    cx,
+                );
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(action) = self.live.library_actions.get(id).cloned()
+            && let BackendPort::Live(client) = &self.backend
+            && let Err(err) = client.change_library(action)
+        {
+            self.push_toast(ToastTone::Error, "Could not install plugin", Some(err), cx);
         }
         cx.notify();
     }
@@ -163,13 +220,10 @@ impl AppShell {
     pub(crate) fn refresh_usage_view(&mut self, cx: &mut Context<Self>) {
         if let Some(scenario) = self.preview_scenario {
             preview::actions::refresh_usage(self, scenario, cx);
-        } else {
-            self.push_toast(
-                ToastTone::Info,
-                "Phase 2 required",
-                Some("Live usage polling connects to codex app-server in Phase 2.".into()),
-                cx,
-            );
+        } else if let BackendPort::Live(client) = &self.backend
+            && let Err(err) = client.usage()
+        {
+            self.push_toast(ToastTone::Error, "Could not refresh usage", Some(err), cx);
         }
         cx.notify();
     }
