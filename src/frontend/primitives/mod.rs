@@ -20,11 +20,9 @@ pub(crate) use controls::{CheckState, SwitchSize, SwitchState, checkbox, switch}
 pub(crate) use kbd::{KbdVariant, kbd, kbd_group};
 pub(crate) use separator::{Orientation, separator};
 pub(crate) use status::{SkeletonShape, SpinnerSize, skeleton, spinner, status_dot};
-#[allow(unused_imports)]
-pub(crate) use surface::animated_dialog;
 pub(crate) use surface::{
-    AlertVariant, EmptySize, InputSize, InputState, SectionTone, alert, animated_overlay, card,
-    collapsible_content, collapsible_section_header, dialog_surface, empty_state, input_frame,
-    popover_surface, tooltip_surface,
+    AlertVariant, EmptySize, InputSize, InputState, SectionTone, alert, animated_dialog,
+    animated_overlay, card, collapsible_content, collapsible_section_header, dialog_surface,
+    empty_state, input_frame, popover_surface, tooltip_surface,
 };
 pub(crate) use tab_close::panel_tab_close_button;

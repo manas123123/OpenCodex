@@ -66,7 +66,6 @@ pub(crate) fn animated_overlay(
 
 /// Wraps a modal dialog surface with T3 Code's `200ms --ease-drawer` entrance
 /// (`opacity: 0 -> 1`, `6px` vertical settle), honoring `reduced_motion`.
-#[allow(dead_code)]
 pub(crate) fn animated_dialog(
     id: impl Into<ElementId>,
     surface: Stateful<Div>,

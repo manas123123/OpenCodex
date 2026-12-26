@@ -19,9 +19,8 @@ use gpui::{
 
 use crate::frontend::{
     icons::Icon,
-    primitives::{
-        ButtonSize, ButtonVariant, animated_overlay, button, dialog_surface, icon_button,
-    },
+    motion::fade_backdrop,
+    primitives::{ButtonSize, ButtonVariant, animated_dialog, button, dialog_surface, icon_button},
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
 };
@@ -459,20 +458,26 @@ pub(crate) fn mermaid_modal(
                 ),
         );
 
-    let overlay = div()
+    let backdrop = div()
         .id("mermaid-modal-backdrop")
         .occlude()
+        .absolute()
+        .inset_0()
+        .bg(rgba(p.backdrop))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.transcript_view.modal_mermaid = None;
+            cx.notify();
+        }));
+
+    let overlay = div()
+        .id("mermaid-modal-layer")
         .absolute()
         .inset_0()
         .flex()
         .items_center()
         .justify_center()
-        .bg(rgba(p.backdrop))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.transcript_view.modal_mermaid = None;
-            cx.notify();
-        }))
-        .child(animated_overlay("anim-mermaid-modal", modal_card, rm));
+        .child(fade_backdrop("anim-mermaid-backdrop", backdrop, rm))
+        .child(animated_dialog("anim-mermaid-modal", modal_card, rm));
 
     Some(overlay.into_any_element())
 }

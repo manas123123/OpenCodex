@@ -5,7 +5,7 @@
 //! - `apps/web/src/components/RightPanelTabs.tsx`
 //! - `apps/web/src/components/chat/ThreadDetailsPanel.tsx`
 
-use gpui::{AnyElement, Context, Div, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, rgba};
 
 use crate::frontend::{
     composer::{
@@ -13,7 +13,11 @@ use crate::frontend::{
         pickers::{access_icon, effort_glyph},
     },
     icons::{Icon, icon},
-    primitives::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button, icon_button},
+    motion::{animated_chevron, step_in_block},
+    primitives::{
+        BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button, collapsible_content,
+        icon_button,
+    },
     shell::AppShell,
     state::project_display_name,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -197,6 +201,12 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
         );
     }
 
+    let rm = shell.state.prefs.reduced_motion;
+    let tab_tag: usize = match shell.right_panel.active_tab {
+        RightPanelTab::Details => 0,
+        RightPanelTab::Usage => 1,
+        RightPanelTab::Changes => 2,
+    };
     let body: AnyElement = match shell.right_panel.active_tab {
         RightPanelTab::Details => details_tab(shell, cx, p).into_any_element(),
         RightPanelTab::Usage => {
@@ -204,6 +214,7 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
         }
         RightPanelTab::Changes => changes_tab(shell, cx, p).into_any_element(),
     };
+    let animated_body = step_in_block(("rp-tab-body", tab_tag), body, 4.0, rm);
 
     div()
         .w(rem(f32::from(shell.right_panel.width)))
@@ -257,7 +268,7 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
                 .flex()
                 .flex_col()
                 .gap(rem(12.0))
-                .child(body),
+                .child(animated_body),
         )
 }
 
@@ -528,6 +539,7 @@ fn changes_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div
         );
     }
 
+    let rm = shell.state.prefs.reduced_motion;
     let mut list = div().flex().flex_col().gap(rem(8.0));
     for (idx, change) in changes.into_iter().enumerate() {
         let is_open = shell.right_panel.expanded_diff_id.as_deref() == Some(change.id.as_str());
@@ -603,14 +615,11 @@ fn changes_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div
                                     .child(format!("-{}", change.deletions)),
                             ),
                     )
-                    .child(icon(
-                        if is_open {
-                            Icon::ChevronUp
-                        } else {
-                            Icon::ChevronDown
-                        },
-                        rem(12.0),
-                        p.muted_foreground,
+                    .child(animated_chevron(
+                        SharedString::from(format!("rp-diff-chev:{idx}")),
+                        icon(Icon::ChevronDown, rem(12.0), p.muted_foreground),
+                        is_open,
+                        rm,
                     )),
             );
 
@@ -644,7 +653,11 @@ fn changes_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div
                         .child(line.text),
                 );
             }
-            card = card.child(diff_box);
+            card = card.child(collapsible_content(
+                SharedString::from(format!("rp-diff-body:{idx}")),
+                diff_box,
+                rm,
+            ));
         }
 
         list = list.child(card);

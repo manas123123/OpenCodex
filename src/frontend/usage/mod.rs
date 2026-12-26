@@ -7,10 +7,11 @@
 
 pub(crate) mod model;
 
-use gpui::{Context, Div, Stateful, div, prelude::*, px, rgba};
+use gpui::{AnimationExt, Context, Div, SharedString, Stateful, div, prelude::*, px, rgba};
 
 use crate::frontend::{
     icons::{Icon, icon},
+    motion::{Springs, spring_f32},
     primitives::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button},
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -32,12 +33,13 @@ pub(crate) fn usage_compact_panel(
         .as_deref()
         .and_then(|id| shell.usage.per_thread_tokens.get(id));
 
+    let rm = shell.state.prefs.reduced_motion;
     div()
         .flex()
         .flex_col()
         .gap(rem(12.0))
-        .child(context_window_card(thread_tokens, p))
-        .child(rate_limits_card(shell, cx, p))
+        .child(context_window_card("rp", thread_tokens, p, rm))
+        .child(rate_limits_card("rp", shell, cx, p, rm))
         .child(account_summary_card(shell, cx, p))
 }
 
@@ -58,6 +60,7 @@ pub(crate) fn usage_full_view(
         .map(|t| t.title.clone())
         .unwrap_or_else(|| "No active thread".into());
 
+    let rm = shell.state.prefs.reduced_motion;
     div()
         .id("usage-full-scroll")
         .flex_1()
@@ -129,8 +132,8 @@ pub(crate) fn usage_full_view(
                         ),
                 )
                 .child(account_summary_card(shell, cx, p))
-                .child(context_window_card(thread_tokens, p))
-                .child(rate_limits_card(shell, cx, p)),
+                .child(context_window_card("full", thread_tokens, p, rm))
+                .child(rate_limits_card("full", shell, cx, p, rm)),
         )
 }
 
@@ -249,7 +252,12 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
         )
 }
 
-fn context_window_card(tokens: Option<&ThreadTokenSnapshot>, p: &Palette) -> Div {
+fn context_window_card(
+    id_prefix: &str,
+    tokens: Option<&ThreadTokenSnapshot>,
+    p: &Palette,
+    reduced_motion: bool,
+) -> Div {
     let Some(snap) = tokens else {
         return surface_card(
             p,
@@ -405,16 +413,26 @@ fn context_window_card(tokens: Option<&ThreadTokenSnapshot>, p: &Palette) -> Div
                     .child(
                         div()
                             .h_full()
-                            .w(gpui::relative(ratio))
                             .rounded(Radius::FULL)
-                            .bg(rgba(tone_color(bar_tone, p))),
+                            .bg(rgba(tone_color(bar_tone, p)))
+                            .with_spring(
+                                SharedString::from(format!("{id_prefix}-ctx-bar")),
+                                spring_f32(Springs::METER, ratio, reduced_motion),
+                                |el, r| el.w(gpui::relative(r.clamp(0.0, 1.0))),
+                            ),
                     ),
             )
             .children(mix_section),
     )
 }
 
-fn rate_limits_card(shell: &AppShell, _cx: &mut Context<AppShell>, p: &Palette) -> Div {
+fn rate_limits_card(
+    id_prefix: &str,
+    shell: &AppShell,
+    _cx: &mut Context<AppShell>,
+    p: &Palette,
+    reduced_motion: bool,
+) -> Div {
     if shell.usage.rate_limits.is_empty() {
         return surface_card(
             p,
@@ -440,8 +458,15 @@ fn rate_limits_card(shell: &AppShell, _cx: &mut Context<AppShell>, p: &Palette) 
 
     let show_used = shell.usage.show_used_percent;
     let mut groups_col = div().flex().flex_col().gap(rem(12.0));
-    for group in &shell.usage.rate_limits {
-        groups_col = groups_col.child(rate_limit_group(group, show_used, p));
+    for (group_idx, group) in shell.usage.rate_limits.iter().enumerate() {
+        groups_col = groups_col.child(rate_limit_group(
+            id_prefix,
+            group_idx,
+            group,
+            show_used,
+            p,
+            reduced_motion,
+        ));
     }
 
     surface_card(
@@ -473,7 +498,14 @@ fn rate_limits_card(shell: &AppShell, _cx: &mut Context<AppShell>, p: &Palette) 
     )
 }
 
-fn rate_limit_group(group: &RateLimitGroup, show_used: bool, p: &Palette) -> Div {
+fn rate_limit_group(
+    id_prefix: &str,
+    group_idx: usize,
+    group: &RateLimitGroup,
+    show_used: bool,
+    p: &Palette,
+    reduced_motion: bool,
+) -> Div {
     let mut col = div().flex().flex_col().gap(rem(8.0)).child(
         div()
             .text_size(TypeScale::XS2)
@@ -482,7 +514,7 @@ fn rate_limit_group(group: &RateLimitGroup, show_used: bool, p: &Palette) -> Div
             .child(group.name.clone()),
     );
 
-    for window in &group.windows {
+    for (win_idx, window) in group.windows.iter().enumerate() {
         let tone = window.tone();
         let pct_shown = window.displayed_percent(show_used).round() as u64;
         let fill_ratio = (window.used_percent / 100.0).clamp(0.0, 1.0) as f32;
@@ -523,9 +555,15 @@ fn rate_limit_group(group: &RateLimitGroup, show_used: bool, p: &Palette) -> Div
                         .child(
                             div()
                                 .h_full()
-                                .w(gpui::relative(fill_ratio))
                                 .rounded(Radius::FULL)
-                                .bg(rgba(tone_color(tone, p))),
+                                .bg(rgba(tone_color(tone, p)))
+                                .with_spring(
+                                    SharedString::from(format!(
+                                        "{id_prefix}-rl-{group_idx}-{win_idx}"
+                                    )),
+                                    spring_f32(Springs::METER, fill_ratio, reduced_motion),
+                                    |el, r| el.w(gpui::relative(r.clamp(0.0, 1.0))),
+                                ),
                         ),
                 )
                 .child(

@@ -9,8 +9,9 @@ use gpui::{AnyElement, Context, div, prelude::*, px, rgba};
 
 use crate::frontend::{
     icons::{Icon, icon},
+    motion::{fade_backdrop, step_in_block},
     primitives::{
-        ButtonSize, ButtonVariant, KbdVariant, animated_overlay, button, dialog_surface,
+        ButtonSize, ButtonVariant, KbdVariant, animated_dialog, button, dialog_surface,
         icon_button, kbd, popover_surface,
     },
     shell::AppShell,
@@ -171,7 +172,7 @@ pub(crate) fn toast_stack(
                 })),
             );
 
-        stack = stack.child(animated_overlay(("anim-toast", id as usize), card, rm));
+        stack = stack.child(step_in_block(("anim-toast", id as usize), card, 8.0, rm));
     }
 
     Some(stack.into_any_element())
@@ -253,24 +254,30 @@ pub(crate) fn confirm_dialog(
                 ),
         );
 
+    let backdrop = div()
+        .id("confirm-dialog-backdrop")
+        .occlude()
+        .absolute()
+        .inset_0()
+        .bg(rgba(p.backdrop))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.confirm_dialog = None;
+                cx.notify();
+            }),
+        );
+
     Some(
         div()
-            .id("confirm-dialog-backdrop")
-            .occlude()
+            .id("confirm-dialog-layer")
             .absolute()
             .inset_0()
-            .bg(rgba(p.backdrop))
             .flex()
             .items_center()
             .justify_center()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.confirm_dialog = None;
-                    cx.notify();
-                }),
-            )
-            .child(animated_overlay("anim-confirm-dialog", card, rm))
+            .child(fade_backdrop("anim-confirm-backdrop", backdrop, rm))
+            .child(animated_dialog("anim-confirm-dialog", card, rm))
             .into_any_element(),
     )
 }
@@ -404,24 +411,30 @@ pub(crate) fn shortcuts_dialog(
                 .child(body),
         );
 
+    let backdrop = div()
+        .id("shortcuts-dialog-backdrop")
+        .occlude()
+        .absolute()
+        .inset_0()
+        .bg(rgba(p.backdrop))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.shortcuts_open = false;
+                cx.notify();
+            }),
+        );
+
     Some(
         div()
-            .id("shortcuts-dialog-backdrop")
-            .occlude()
+            .id("shortcuts-dialog-layer")
             .absolute()
             .inset_0()
-            .bg(rgba(p.backdrop))
             .flex()
             .items_center()
             .justify_center()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.shortcuts_open = false;
-                    cx.notify();
-                }),
-            )
-            .child(animated_overlay("anim-shortcuts-dialog", card, rm))
+            .child(fade_backdrop("anim-shortcuts-backdrop", backdrop, rm))
+            .child(animated_dialog("anim-shortcuts-dialog", card, rm))
             .into_any_element(),
     )
 }

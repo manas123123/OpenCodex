@@ -54,7 +54,6 @@ pub(crate) fn spring_bool(
 }
 
 /// Returns a spring targeting a `Rems` length (panel widths/heights), honoring `reduced_motion`.
-#[allow(dead_code)]
 pub(crate) fn spring_rem(
     config: SpringConfig,
     target: Rems,
@@ -67,7 +66,6 @@ pub(crate) fn spring_rem(
 }
 
 /// Returns a spring targeting a scalar `f32` (progress ratios, opacity), honoring `reduced_motion`.
-#[allow(dead_code)]
 pub(crate) fn spring_f32(
     config: SpringConfig,
     target: f32,
@@ -216,7 +214,6 @@ pub(crate) fn drawer_animation(reduced_motion: bool) -> Option<Animation> {
 /// One-shot `step-in` entrance animation (`150ms ease-out`, opacity `0 -> 1`,
 /// subtle vertical settle matching T3 Code `@keyframes step-in`).
 /// Use for inline / shrink-wrapped items (chips, badges).
-#[allow(dead_code)]
 pub(crate) fn step_in(
     id: impl Into<ElementId>,
     element: impl IntoElement + 'static,
@@ -238,7 +235,6 @@ pub(crate) fn step_in(
 
 /// Full-width block `step-in` entrance animation (`150ms ease-out`, opacity `0 -> 1`).
 /// Use for transcript rows, banners, and toast items.
-#[allow(dead_code)]
 pub(crate) fn step_in_block(
     id: impl Into<ElementId>,
     element: impl IntoElement + 'static,
@@ -287,7 +283,6 @@ pub(crate) fn step_in_fill(
 }
 
 /// Smooth backdrop fade (`200ms --ease-drawer`, opacity `0 -> 1`).
-#[allow(dead_code)]
 pub(crate) fn fade_backdrop(
     id: impl Into<ElementId>,
     backdrop: gpui::Stateful<gpui::Div>,

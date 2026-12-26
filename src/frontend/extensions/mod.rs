@@ -6,13 +6,15 @@
 
 pub(crate) mod model;
 
-use gpui::{AnyElement, Context, Div, Stateful, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgba};
 
 use crate::frontend::{
     icons::{Icon, icon},
+    motion::{animated_chevron, step_in_block},
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, EmptySize, InputSize, InputState,
-        SwitchSize, SwitchState, badge, button, empty_state, input_frame, switch,
+        SwitchSize, SwitchState, badge, button, collapsible_content, empty_state, input_frame,
+        switch,
     },
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -90,11 +92,18 @@ pub(crate) fn extensions_view(
         );
     }
 
+    let rm = shell.state.prefs.reduced_motion;
+    let tab_tag: usize = match shell.extensions.active_tab {
+        ExtensionsTab::Skills => 0,
+        ExtensionsTab::Plugins => 1,
+        ExtensionsTab::Mcp => 2,
+    };
     let list_body: AnyElement = match shell.extensions.active_tab {
         ExtensionsTab::Skills => skills_list(shell, cx, p),
         ExtensionsTab::Plugins => plugins_list(shell, cx, p),
         ExtensionsTab::Mcp => mcp_list(shell, cx, p),
     };
+    let animated_list = step_in_block(("ext-tab-body", tab_tag), list_body, 4.0, rm);
 
     div()
         .id("extensions-scroll")
@@ -171,7 +180,7 @@ pub(crate) fn extensions_view(
                             ),
                         ),
                 )
-                .child(list_body),
+                .child(animated_list),
         )
 }
 
@@ -429,6 +438,7 @@ fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyEle
         .into_any_element();
     }
 
+    let rm = shell.state.prefs.reduced_motion;
     let mut rows = Vec::with_capacity(servers.len());
     for (idx, server) in servers.into_iter().enumerate() {
         let id = server.id.clone();
@@ -509,14 +519,11 @@ fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyEle
                             "{tool_count} tool{}",
                             if tool_count == 1 { "" } else { "s" }
                         ))
-                        .child(icon(
-                            if expanded {
-                                Icon::ChevronUp
-                            } else {
-                                Icon::ChevronDown
-                            },
-                            rem(13.0),
-                            p.muted_foreground,
+                        .child(animated_chevron(
+                            SharedString::from(format!("ext-mcp-chev:{idx}")),
+                            icon(Icon::ChevronDown, rem(13.0), p.muted_foreground),
+                            expanded,
+                            rm,
                         )),
                 ),
         );
@@ -543,7 +550,11 @@ fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyEle
                         .child(tool.clone()),
                 );
             }
-            row = row.child(chips);
+            row = row.child(collapsible_content(
+                SharedString::from(format!("ext-mcp-body:{idx}")),
+                chips,
+                rm,
+            ));
         }
 
         rows.push(row);

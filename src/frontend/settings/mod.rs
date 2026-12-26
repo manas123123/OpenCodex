@@ -13,6 +13,7 @@ use crate::frontend::{
         pickers::{access_icon, effort_glyph},
     },
     icons::{Icon, icon},
+    motion::step_in_block,
     panels::RIGHT_PANEL_DEFAULT_WIDTH,
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, SwitchSize, SwitchState, badge, button,
@@ -129,12 +130,20 @@ pub(crate) fn settings_view(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pa
         );
     }
 
+    let rm = shell.state.prefs.reduced_motion;
+    let sec_tag: usize = match shell.settings_section {
+        SettingsSection::Appearance => 0,
+        SettingsSection::Composer => 1,
+        SettingsSection::Workspace => 2,
+        SettingsSection::About => 3,
+    };
     let content: AnyElement = match shell.settings_section {
         SettingsSection::Appearance => appearance_section(shell, cx, p).into_any_element(),
         SettingsSection::Composer => composer_section(shell, cx, p).into_any_element(),
         SettingsSection::Workspace => workspace_section(shell, cx, p).into_any_element(),
         SettingsSection::About => about_section(shell, cx, p).into_any_element(),
     };
+    let animated_content = step_in_block(("settings-tab-body", sec_tag), content, 4.0, rm);
 
     div()
         .flex_1()
@@ -161,7 +170,7 @@ pub(crate) fn settings_view(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pa
                         .flex()
                         .flex_col()
                         .gap(rem(20.0))
-                        .child(content),
+                        .child(animated_content),
                 ),
         )
 }
