@@ -51,12 +51,13 @@ pub(crate) fn work_group_row(
         format!("Worked · {step_count} {steps_word}")
     };
 
+    let live_rm = shell.effective_reduced_motion();
     let lead_icon = if running {
         spinner(
             SharedString::from(format!("wg-spin:{group_id}")),
             SpinnerSize::Xs,
             p.info,
-            rm,
+            live_rm,
         )
         .into_any_element()
     } else {
@@ -261,12 +262,13 @@ pub(crate) fn work_entry_row(
             ),
         };
 
+    let live_rm = shell.effective_reduced_motion();
     let lead = if entry.status == EntryStatus::Running {
         spinner(
             SharedString::from(format!("we-spin:{}", entry.id)),
             SpinnerSize::Xs,
             p.info,
-            rm,
+            live_rm,
         )
         .into_any_element()
     } else {

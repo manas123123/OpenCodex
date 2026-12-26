@@ -4,21 +4,23 @@
 //! - `apps/web/src/components/ui/spinner.tsx`
 //! - `apps/web/src/components/ui/skeleton.tsx`
 //! - `apps/web/src/index.css` (`@keyframes skeleton`, `@keyframes status-pulse`)
+//!
+//! Uses GPUI `0.3.0` zero-re-render `Svg::with_timed_transformation` so active
+//! spinners, pulsing dots, and skeletons move directly inside the cached scene
+//! without calling `render()` or Taffy layout on every frame.
 
-use std::f32::consts::TAU;
-
-use gpui::{
-    AnimationExt, ElementId, Rems, Stateful, Transformation, div, prelude::*, radians, rgba,
-};
+use gpui::{ElementId, Rems, Stateful, div, prelude::*, rgba, svg};
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::{
-        skeleton_animation, skeleton_opacity, spinner_animation, status_pulse_animation,
-        status_pulse_opacity,
-    },
+    motion::{skeleton_transformation, spinner_transformation, status_pulse_transformation},
     theme::{Palette, Radius, rem, with_alpha},
 };
+
+const STATUS_DOT_SVG: &[u8] =
+    b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='8' fill='black'/></svg>";
+const SKELETON_SVG: &[u8] =
+    b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' preserveAspectRatio='none'><rect width='16' height='16' fill='black'/></svg>";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[allow(dead_code)]
@@ -50,13 +52,9 @@ pub(crate) fn spinner(
     let id: ElementId = id.into();
     let glyph = icon(Icon::LoaderCircle, size.rems(), color);
     let inner = if reduced_motion {
-        glyph.into_any_element()
-    } else {
         glyph
-            .with_animation(id.clone(), spinner_animation(), |svg, delta| {
-                svg.with_transformation(Transformation::rotate(radians(delta * TAU)))
-            })
-            .into_any_element()
+    } else {
+        glyph.with_timed_transformation(spinner_transformation())
     };
     div()
         .id(id)
@@ -79,7 +77,7 @@ pub(crate) enum SkeletonShape {
 }
 
 pub(crate) fn skeleton(
-    id: impl Into<ElementId>,
+    _id: impl Into<ElementId>,
     palette: &Palette,
     shape: SkeletonShape,
     width: Rems,
@@ -91,7 +89,7 @@ pub(crate) fn skeleton(
         .w(width)
         .h(height)
         .flex_shrink_0()
-        .bg(rgba(fill))
+        .overflow_hidden()
         .map(|d| match shape {
             SkeletonShape::Block => d.rounded(Radius::SM),
             SkeletonShape::Card => d.rounded(Radius::LG),
@@ -99,35 +97,41 @@ pub(crate) fn skeleton(
         });
 
     if reduced_motion {
-        base.into_any_element()
+        base.bg(rgba(fill)).into_any_element()
     } else {
-        base.with_animation(id, skeleton_animation(), |el, delta| {
-            el.opacity(skeleton_opacity(delta))
-        })
+        base.child(
+            svg()
+                .data(SKELETON_SVG)
+                .size_full()
+                .text_color(rgba(fill))
+                .with_timed_transformation(skeleton_transformation()),
+        )
         .into_any_element()
     }
 }
 
-/// Small semantic dot with optional duty-cycled pulse (e.g. active turn indicator).
+/// Small semantic dot with optional scene-level pulse (e.g. active turn indicator).
 pub(crate) fn status_dot(
-    id: impl Into<ElementId>,
+    _id: impl Into<ElementId>,
     color: u32,
     size_px: f32,
     pulse: bool,
     reduced_motion: bool,
 ) -> impl IntoElement {
-    let dot = div()
-        .size(rem(size_px))
-        .flex_shrink_0()
-        .rounded(Radius::FULL)
-        .bg(rgba(color));
-
     if pulse && !reduced_motion {
-        dot.with_animation(id, status_pulse_animation(), |el, delta| {
-            el.opacity(status_pulse_opacity(delta))
-        })
-        .into_any_element()
+        svg()
+            .data(STATUS_DOT_SVG)
+            .size(rem(size_px))
+            .flex_shrink_0()
+            .text_color(rgba(color))
+            .with_timed_transformation(status_pulse_transformation())
+            .into_any_element()
     } else {
-        dot.into_any_element()
+        div()
+            .size(rem(size_px))
+            .flex_shrink_0()
+            .rounded(Radius::FULL)
+            .bg(rgba(color))
+            .into_any_element()
     }
 }

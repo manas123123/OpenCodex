@@ -60,7 +60,7 @@ fn main() {
                 cx.open_window(options, |window, cx| {
                     window.set_window_title("Open Codex · Design System (M1)");
                     quit_on_close(window, cx);
-                    cx.new(|_| frontend::gallery::DesignGallery::default())
+                    cx.new(|cx| frontend::gallery::DesignGallery::new(window, cx))
                 })
                 .detach_and_log_err(cx);
             } else if show_preview {

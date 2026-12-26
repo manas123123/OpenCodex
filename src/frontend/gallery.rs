@@ -20,6 +20,8 @@ use super::{
 pub(crate) struct DesignGallery {
     theme: ThemeMode,
     reduced_motion: bool,
+    window_visible: bool,
+    _visibility_sub: Option<gpui::Subscription>,
     switch_on: bool,
     switch_sm: SwitchState,
     check_state: CheckState,
@@ -33,12 +35,34 @@ impl Default for DesignGallery {
         Self {
             theme: ThemeMode::Dark,
             reduced_motion: false,
+            window_visible: true,
+            _visibility_sub: None,
             switch_on: true,
             switch_sm: SwitchState::Mixed,
             check_state: CheckState::Indeterminate,
             section_open: true,
             tab_hovered: false,
             clicks: 0,
+        }
+    }
+}
+
+impl DesignGallery {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let weak = cx.weak_entity();
+        let sub = window.observe_window_visibility(move |visibility, _window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                let next = visibility.is_visible();
+                if this.window_visible != next {
+                    this.window_visible = next;
+                    cx.notify();
+                }
+            });
+        });
+        Self {
+            window_visible: window.is_visible(),
+            _visibility_sub: Some(sub),
+            ..Self::default()
         }
     }
 }
@@ -97,7 +121,7 @@ impl DesignGallery {
 impl Render for DesignGallery {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.theme.palette();
-        let rm = self.reduced_motion;
+        let rm = self.reduced_motion || !self.window_visible;
 
         let header = div()
             .flex()

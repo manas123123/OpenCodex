@@ -125,6 +125,8 @@ pub(crate) struct AppShell {
     pub(super) hovered_project: Option<String>,
     mobile_sidebar_open: bool,
     resizing_sidebar: bool,
+    window_visible: bool,
+    _visibility_sub: gpui::Subscription,
 }
 
 impl AppShell {
@@ -364,6 +366,18 @@ impl AppShell {
             .map_or(0, slot_count_for);
         let transcript_list = ListState::new(initial_slots, ListAlignment::Bottom, px(360.0));
 
+        let window_visible = window.is_visible();
+        let vis_entity = cx.weak_entity();
+        let visibility_sub = window.observe_window_visibility(move |visibility, _window, cx| {
+            let _ = vis_entity.update(cx, |this, cx| {
+                let next = visibility.is_visible();
+                if this.window_visible != next {
+                    this.window_visible = next;
+                    cx.notify();
+                }
+            });
+        });
+
         let mut shell = Self {
             state,
             theme,
@@ -405,10 +419,18 @@ impl AppShell {
             hovered_project: None,
             mobile_sidebar_open: false,
             resizing_sidebar: false,
+            window_visible,
+            _visibility_sub: visibility_sub,
         };
         shell.rebuild_transcript_prompts();
         shell.sync_composer_editor_for_active_thread(cx);
         shell
+    }
+
+    /// Suppresses repeating scene animations when either user `reduced_motion`
+    /// is enabled or the window is minimized/hidden/cloaked.
+    pub(crate) fn effective_reduced_motion(&self) -> bool {
+        self.state.prefs.reduced_motion || !self.window_visible
     }
 
     pub(crate) fn active_transcript(&self) -> Option<&ThreadTranscript> {

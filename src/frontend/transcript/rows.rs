@@ -165,7 +165,7 @@ pub(crate) fn assistant_message_row(
                         p.primary,
                         7.0,
                         true,
-                        rm,
+                        shell.effective_reduced_motion(),
                     ))
                     .child("Streaming response…"),
                 3.0,

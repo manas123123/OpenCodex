@@ -154,7 +154,7 @@ fn render_list_slot(
     };
     let has_older_slot = transcript.has_older || transcript.loading_older;
     if has_older_slot && slot_ix == 0 {
-        let rm = shell.state.prefs.reduced_motion;
+        let live_rm = shell.effective_reduced_motion();
         let inner = if transcript.loading_older {
             div()
                 .flex()
@@ -167,7 +167,7 @@ fn render_list_slot(
                     SkeletonShape::Block,
                     rem(220.0),
                     rem(14.0),
-                    rm,
+                    live_rm,
                 ))
                 .child(skeleton(
                     "older-sk-2",
@@ -175,7 +175,7 @@ fn render_list_slot(
                     SkeletonShape::Block,
                     rem(320.0),
                     rem(14.0),
-                    rm,
+                    live_rm,
                 ))
                 .into_any_element()
         } else {

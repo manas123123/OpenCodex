@@ -39,8 +39,9 @@ pub(super) fn sidebar(
 ) -> Div {
     let width = rem(f32::from(shell.state.prefs.left_width));
     let rm = shell.state.prefs.reduced_motion;
-    // Pause repeating indicators (spinner, status dot, skeleton) while docked sidebar is collapsed.
-    let live_reduced = rm || !visible;
+    // Pause repeating indicators (spinner, status dot, skeleton) while docked sidebar is collapsed
+    // or when the window itself is minimized/hidden/cloaked.
+    let live_reduced = shell.effective_reduced_motion() || !visible;
     let model = shell.state.sidebar_model();
     let has_query = !shell.state.search_query.trim().is_empty();
     let search_focused = shell.search_input.focus_handle(cx).is_focused(window);

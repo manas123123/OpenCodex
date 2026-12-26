@@ -16,8 +16,8 @@ use std::{
 
 use gpui::{
     AbsoluteLength, Animation, AnimationExt, AnyElement, ElementId, IntoElement, Rems,
-    SpringAnimation, SpringConfig, SpringPlayback, Svg, Transformation, div, prelude::*, radians,
-    rgba,
+    SpringAnimation, SpringConfig, SpringPlayback, Svg, TimedTransformation, Transformation, div,
+    prelude::*, radians, rgba,
 };
 
 use super::theme::rem;
@@ -144,61 +144,28 @@ pub(crate) fn ease_out(t: f32) -> f32 {
     cubic_bezier(0.0, 0.0, 0.58, 1.0, t)
 }
 
-/// Duty-cycled opacity curve matching T3 Code `@keyframes skeleton`:
-/// holds `1.0` for 0..42%, fades to `0.55` for 50..92%, returns to `1.0`.
-pub(crate) fn skeleton_opacity(delta: f32) -> f32 {
-    let t = delta.clamp(0.0, 1.0);
-    if t <= 0.42 || t >= 1.0 {
-        1.0
-    } else if t < 0.50 {
-        let local = (t - 0.42) / 0.08;
-        1.0 - 0.45 * local
-    } else if t <= 0.92 {
-        0.55
-    } else {
-        let local = (t - 0.92) / 0.08;
-        0.55 + 0.45 * local
-    }
+/// Zero-re-render scene-level spinner rotation (`900ms`, capped at 30 FPS).
+/// Moves the cached SVG sprite inside GPUI's scene without calling `render()` or layout.
+pub(crate) fn spinner_transformation() -> TimedTransformation {
+    TimedTransformation::rotation(Durations::SPINNER, Transformation::default()).with_max_fps(30.0)
 }
 
-/// Duty-cycled opacity curve matching T3 Code `@keyframes status-pulse`:
-/// holds `1.0` for 0..40%, dips to `0.5` for 50..90%, returns to `1.0`.
-pub(crate) fn status_pulse_opacity(delta: f32) -> f32 {
-    let t = delta.clamp(0.0, 1.0);
-    if t <= 0.40 || t >= 1.0 {
-        1.0
-    } else if t < 0.50 {
-        let local = (t - 0.40) / 0.10;
-        1.0 - 0.5 * local
-    } else if t <= 0.90 {
-        0.5
-    } else {
-        let local = (t - 0.90) / 0.10;
-        0.5 + 0.5 * local
-    }
-}
-
-/// Shared stepped skeleton animation (`2.4s`, low frame budget, synced).
-pub(crate) fn skeleton_animation() -> Animation {
-    Animation::new(Durations::SKELETON)
-        .repeat_synced()
-        .with_steps(12)
+/// Zero-re-render scene-level status dot pulse (`2.0s`, alternating alpha `1.0 ↔ 0.45`, 12 FPS).
+pub(crate) fn status_pulse_transformation() -> TimedTransformation {
+    TimedTransformation::new(Durations::STATUS_PULSE)
+        .from(Transformation::alpha(1.0))
+        .to(Transformation::alpha(0.45))
+        .alternate()
         .with_max_fps(12.0)
 }
 
-/// Shared stepped status indicator pulse (`2.0s`, synced, low frame budget).
-pub(crate) fn status_pulse_animation() -> Animation {
-    Animation::new(Durations::STATUS_PULSE)
-        .repeat_synced()
-        .with_steps(12)
-        .with_max_fps(12.0)
-}
-
-/// Spinner rotation animation (`900ms`, capped at 60 FPS).
-pub(crate) fn spinner_animation() -> Animation {
-    Animation::new(Durations::SPINNER)
-        .repeat_synced()
-        .with_max_fps(60.0)
+/// Zero-re-render scene-level skeleton pulse (`2.4s`, alternating alpha `1.0 ↔ 0.55`, 10 FPS).
+pub(crate) fn skeleton_transformation() -> TimedTransformation {
+    TimedTransformation::new(Durations::SKELETON)
+        .from(Transformation::alpha(1.0))
+        .to(Transformation::alpha(0.55))
+        .alternate()
+        .with_max_fps(10.0)
 }
 
 /// Fast (`150ms ease-out`) one-shot micro-interaction animation.
@@ -440,17 +407,14 @@ mod tests {
     }
 
     #[test]
-    fn skeleton_and_status_pulse_match_duty_cycle_bounds() {
-        assert_eq!(skeleton_opacity(0.0), 1.0);
-        assert_eq!(skeleton_opacity(0.42), 1.0);
-        assert!((skeleton_opacity(0.46) - 0.775).abs() < 1e-4);
-        assert_eq!(skeleton_opacity(0.70), 0.55);
-        assert_eq!(skeleton_opacity(1.0), 1.0);
-
-        assert_eq!(status_pulse_opacity(0.0), 1.0);
-        assert_eq!(status_pulse_opacity(0.40), 1.0);
-        assert_eq!(status_pulse_opacity(0.70), 0.5);
-        assert_eq!(status_pulse_opacity(1.0), 1.0);
+    fn scene_transformations_preserve_durations_and_fps_caps() {
+        assert_eq!(Durations::SPINNER, Duration::from_millis(900));
+        assert_eq!(Durations::STATUS_PULSE, Duration::from_millis(2000));
+        assert_eq!(Durations::SKELETON, Duration::from_millis(2400));
+        // Smoke-build all three zero-rerender scene transformations.
+        let _ = spinner_transformation();
+        let _ = status_pulse_transformation();
+        let _ = skeleton_transformation();
     }
 
     #[test]

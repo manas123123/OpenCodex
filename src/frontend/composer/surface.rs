@@ -213,7 +213,9 @@ fn composer_column(
     } else if let Some(review_el) = review_setup_banner(shell, p, cx) {
         Some(review_el)
     } else {
-        active_plan.map(|plan| active_plan_banner(&thread_key, plan, p, rm, cx))
+        active_plan.map(|plan| {
+            active_plan_banner(&thread_key, plan, p, shell.effective_reduced_motion(), cx)
+        })
     };
 
     let bytes = draft.prompt_bytes();
