@@ -4,11 +4,13 @@
 //! - `apps/web/src/components/ui/switch.tsx` (`150ms` thumb translate + `focus-visible:ring-2`)
 //! - `apps/web/src/components/ui/checkbox.tsx` (`16px`, `4px` radius, focus ring)
 
-use gpui::{AnimationExt, CursorStyle, Div, ElementId, Stateful, div, prelude::*, px, rgba};
+use gpui::{
+    AnimationExt, AnyElement, CursorStyle, Div, ElementId, Stateful, div, prelude::*, px, rgba,
+};
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::{Springs, spring_bool, spring_f32},
+    motion::{Springs, animated_swap, spring_bool, spring_f32},
     theme::{Palette, Radius, rem, with_alpha},
 };
 
@@ -116,25 +118,41 @@ pub(crate) enum CheckState {
 
 /// Visual-only checkbox indicator (`CheckboxMark` in T3 Code `checkbox.tsx`),
 /// suitable inside a clickable row that owns the button semantics.
-pub(crate) fn checkbox_mark(palette: &Palette, state: CheckState) -> Div {
+/// Animates fill and border via `Springs::SNAPPY` and swaps glyphs cleanly.
+pub(crate) fn checkbox_mark(
+    id: impl Into<ElementId>,
+    palette: &Palette,
+    state: CheckState,
+    reduced_motion: bool,
+) -> AnyElement {
+    let id: ElementId = id.into();
     let checked = state == CheckState::Checked;
     let indeterminate = state == CheckState::Indeterminate;
-    let bg = if checked {
-        palette.primary
-    } else if palette.is_dark {
+    let active = checked || indeterminate;
+    let off_bg = rgba(if palette.is_dark {
         palette.input_surface
     } else {
         palette.background
-    };
-    let border = if checked {
-        palette.primary
+    });
+    let on_bg = rgba(palette.primary);
+    let off_border = rgba(with_alpha(palette.foreground, 0x8C)); // 55% foreground
+    let on_border = rgba(palette.primary);
+    let glyph_color = palette.primary_foreground;
+
+    let glyph: Option<AnyElement> = if checked {
+        Some(animated_swap(
+            (id.clone(), "glyph-check"),
+            icon(Icon::Check, rem(12.0), glyph_color),
+            reduced_motion,
+        ))
+    } else if indeterminate {
+        Some(animated_swap(
+            (id.clone(), "glyph-ind"),
+            icon(Icon::Minus, rem(12.0), glyph_color),
+            reduced_motion,
+        ))
     } else {
-        with_alpha(palette.foreground, 0x8C) // 55% foreground
-    };
-    let glyph_color = if checked {
-        palette.primary_foreground
-    } else {
-        palette.foreground
+        None
     };
 
     div()
@@ -145,15 +163,17 @@ pub(crate) fn checkbox_mark(palette: &Palette, state: CheckState) -> Div {
         .size(rem(16.0))
         .rounded(Radius::SM)
         .border_1()
-        .border_color(rgba(border))
-        .bg(rgba(bg))
-        .when(!checked, |d| d.shadow(palette.control_shadows()))
-        .when(checked, |d| {
-            d.child(icon(Icon::Check, rem(12.0), glyph_color))
-        })
-        .when(indeterminate, |d| {
-            d.child(icon(Icon::Minus, rem(12.0), glyph_color))
-        })
+        .when(!active, |d| d.shadow(palette.control_shadows()))
+        .children(glyph)
+        .with_spring(
+            (id, "mark"),
+            spring_bool(Springs::SNAPPY, active, reduced_motion),
+            move |el, phase| {
+                el.bg(phase.interpolate_clamped(off_bg, on_bg))
+                    .border_color(phase.interpolate_clamped(off_border, on_border))
+            },
+        )
+        .into_any_element()
 }
 
 /// Interactive checkbox control matching T3 Code `checkbox.tsx` (`16px`, `4px` radius).
@@ -163,10 +183,12 @@ pub(crate) fn checkbox(
     state: CheckState,
     label: &'static str,
     disabled: bool,
+    reduced_motion: bool,
 ) -> Stateful<Div> {
+    let id: ElementId = id.into();
     let focus_ring = palette.focus_ring_inset();
     div()
-        .id(id)
+        .id(id.clone())
         .role(gpui::Role::CheckBox)
         .aria_label(label)
         .flex()
@@ -179,5 +201,5 @@ pub(crate) fn checkbox(
             d.cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring.clone()))
         })
-        .child(checkbox_mark(palette, state))
+        .child(checkbox_mark((id, "inner"), palette, state, reduced_motion))
 }

@@ -9,11 +9,15 @@
 //! indicators update a few discrete frames per cycle rather than every vsync,
 //! and all helpers honor `reduced_motion`.
 
-use std::{f32::consts::FRAC_PI_2, time::Duration};
+use std::{
+    f32::consts::{FRAC_PI_2, PI},
+    time::Duration,
+};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ElementId, IntoElement, Rems, SpringAnimation,
-    SpringConfig, SpringPlayback, Svg, Transformation, div, prelude::*, radians,
+    AbsoluteLength, Animation, AnimationExt, AnyElement, ElementId, IntoElement, Rems,
+    SpringAnimation, SpringConfig, SpringPlayback, Svg, Transformation, div, prelude::*, radians,
+    rgba,
 };
 
 use super::theme::rem;
@@ -331,6 +335,77 @@ pub(crate) fn animated_chevron(
         .into_any_element()
 }
 
+/// Smooth 180-degree flip angle for dropdown/menu chevrons (`0deg` closed ↔ `180deg` open).
+pub(crate) fn flip_chevron_radians(phase: f32) -> f32 {
+    PI * phase.clamp(0.0, 1.0)
+}
+
+/// Animates a `ChevronDown` SVG smoothly between `0deg` (closed) and `180deg` (open)
+/// using a velocity-preserving spring under a stable `ElementId`.
+#[allow(dead_code)]
+pub(crate) fn animated_flip_chevron(
+    id: impl Into<ElementId>,
+    chevron_down: Svg,
+    flipped: bool,
+    reduced_motion: bool,
+) -> AnyElement {
+    chevron_down
+        .with_spring(
+            id,
+            spring_bool(Springs::SNAPPY, flipped, reduced_motion),
+            move |svg, phase| {
+                svg.with_transformation(Transformation::rotate(radians(flip_chevron_radians(
+                    phase.0,
+                ))))
+            },
+        )
+        .into_any_element()
+}
+
+/// Crisp `120ms ease-out` fade swap (`opacity: 0.35 -> 1.0`, zero layout shift) for
+/// icon/badge/label state transitions (`Copy <-> Check`, `Diagram <-> Source`, descriptions).
+pub(crate) fn animated_swap(
+    id: impl Into<ElementId>,
+    element: impl IntoElement + 'static,
+    reduced_motion: bool,
+) -> AnyElement {
+    if reduced_motion {
+        element.into_any_element()
+    } else {
+        let anim = Animation::new(Duration::from_millis(120)).with_easing(ease_out);
+        div()
+            .child(element)
+            .with_animation(id, anim, |el, delta| el.opacity(0.35 + 0.65 * delta))
+            .into_any_element()
+    }
+}
+
+/// Absolute full-bleed spring background layer placed as the FIRST child inside a
+/// `.relative()` tab, pill, nav row, or segmented control so callers retain full
+/// `Stateful<Div>` chaining (`.on_click`, `.on_hover`, `.hover`, `.child`).
+#[allow(dead_code)]
+pub(crate) fn spring_bg_layer(
+    id: impl Into<ElementId>,
+    radius: impl Into<AbsoluteLength> + Clone,
+    active: bool,
+    rest_bg: u32,
+    active_bg: u32,
+    reduced_motion: bool,
+) -> AnyElement {
+    let rest = rgba(rest_bg);
+    let act = rgba(active_bg);
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(radius)
+        .with_spring(
+            id,
+            spring_bool(Springs::SNAPPY, active, reduced_motion),
+            move |el, phase| el.bg(phase.interpolate_clamped(rest, act)),
+        )
+        .into_any_element()
+}
+
 /// Interpolates a collapsible reveal progress (`opacity` + small vertical settle)
 /// matching `collapsible.tsx` / `Sidebar.motion.ts` (`150ms ease-out`).
 pub(crate) fn reveal_step_offset(delta: f32, travel: Rems) -> Rems {
@@ -361,6 +436,9 @@ mod tests {
         assert!((chevron_radians(true, 1.0) - 0.0).abs() < 1e-5);
         assert!((chevron_radians(false, 0.0) - 0.0).abs() < 1e-5);
         assert!((chevron_radians(false, 1.0) - (-FRAC_PI_2)).abs() < 1e-5);
+        assert!((flip_chevron_radians(0.0) - 0.0).abs() < 1e-5);
+        assert!((flip_chevron_radians(0.5) - FRAC_PI_2).abs() < 1e-5);
+        assert!((flip_chevron_radians(1.0) - PI).abs() < 1e-5);
     }
 
     #[test]

@@ -290,6 +290,7 @@ pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &
                         Icon::Terminal,
                         is_hovered,
                         "Close terminal tab",
+                        shell.state.prefs.reduced_motion,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.terminal.close_tab(&id_close);

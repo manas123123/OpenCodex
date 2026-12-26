@@ -531,7 +531,7 @@ impl Render for DesignGallery {
                             })),
                         )
                         .child(
-                            checkbox("cb-main", p, self.check_state, "Select item", false)
+                            checkbox("cb-main", p, self.check_state, "Select item", false, rm)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.check_state = match this.check_state {
                                         CheckState::Unchecked => CheckState::Checked,
@@ -574,6 +574,7 @@ impl Render for DesignGallery {
                                 Icon::Terminal,
                                 self.tab_hovered,
                                 "Close tab",
+                                rm,
                             )
                             .on_hover(cx.listener(
                                 |this, hovered: &bool, _, cx| {
