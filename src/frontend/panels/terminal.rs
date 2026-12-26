@@ -6,10 +6,13 @@
 //! Reference (`pingdotgg/t3code` commit `ac5b1a90c1f54f702863aa65dd91047645248774`):
 //! - `apps/web/src/components/ThreadTerminalDrawer.tsx` (`MIN_DRAWER_HEIGHT = 180`, `MAX_DRAWER_HEIGHT_RATIO = 0.75`)
 
-use gpui::{Context, Div, div, prelude::*, px, rgba};
+use gpui::{
+    AnimationExt, Context, Div, Focusable, SharedString, Window, div, prelude::*, px, rgba,
+};
 
 use crate::frontend::{
     icons::{Icon, icon},
+    motion::{Springs, spring_bg_layer, spring_bool, step_in, step_in_block},
     primitives::{ButtonSize, ButtonVariant, icon_button, panel_tab_close_button},
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -229,10 +232,17 @@ pub(crate) fn run_preview_command(tab: &mut TerminalTab, raw_cmd: &str) {
 }
 
 /// Renders the docked bottom terminal drawer (`34px` tab bar, scrollable mono output, prompt input).
-pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
+pub(crate) fn terminal_drawer(
+    shell: &AppShell,
+    window: &Window,
+    cx: &mut Context<AppShell>,
+    p: &Palette,
+) -> Div {
+    let rm = shell.state.prefs.reduced_motion;
     let at_tab_limit = shell.terminal.tabs.len() >= MAX_TERMINAL_TABS;
     let can_close_tabs = shell.terminal.tabs.len() > 1;
     let active_id = shell.terminal.active_tab_id.clone();
+    let input_focused = shell.terminal_input.focus_handle(cx).is_focused(window);
 
     let mut tab_strip = div().flex().flex_1().min_w_0().items_center().gap(px(4.0));
     for (idx, tab) in shell.terminal.tabs.iter().enumerate() {
@@ -241,14 +251,17 @@ pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &
         let id_select = tab.id.clone();
         let id_hover = tab.id.clone();
         let id_close = tab.id.clone();
+        let tab_anim_id = SharedString::from(format!("term-tab-in:{}", tab.id));
         let hover_bg = p.sidebar_row_hover;
         let focus_ring = p.focus_ring_inset();
 
-        tab_strip = tab_strip.child(
+        tab_strip = tab_strip.child(step_in(
+            tab_anim_id,
             div()
                 .id(("term-tab", idx))
                 .role(gpui::Role::Button)
                 .aria_label(tab.title.clone())
+                .relative()
                 .h(rem(24.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)
@@ -269,7 +282,14 @@ pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &
                 } else {
                     p.muted_foreground
                 }))
-                .when(is_active, |el| el.bg(rgba(p.sidebar_row_selected)))
+                .child(spring_bg_layer(
+                    ("term-tab-bg", idx),
+                    Radius::MD,
+                    is_active,
+                    0x0000_0000,
+                    p.sidebar_row_selected,
+                    rm,
+                ))
                 .when(!is_active, |el| el.hover(move |s| s.bg(rgba(hover_bg))))
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if *hovered {
@@ -290,7 +310,7 @@ pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &
                         Icon::Terminal,
                         is_hovered,
                         "Close terminal tab",
-                        shell.state.prefs.reduced_motion,
+                        rm,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.terminal.close_tab(&id_close);
@@ -302,7 +322,9 @@ pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &
                     icon(Icon::Terminal, rem(12.0), p.muted_foreground).into_any_element()
                 })
                 .child(tab.title.clone()),
-        );
+            3.0,
+            rm,
+        ));
     }
 
     let mut lines_col = div()
@@ -417,7 +439,12 @@ pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &
                 .overflow_y_scroll()
                 .px(rem(12.0))
                 .py(rem(8.0))
-                .child(lines_col),
+                .child(step_in_block(
+                    SharedString::from(format!("term-out:{active_id}")),
+                    lines_col,
+                    3.0,
+                    rm,
+                )),
         )
         // Bottom prompt input row
         .child(
@@ -427,14 +454,22 @@ pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &
                 .flex_shrink_0()
                 .px(rem(12.0))
                 .border_t_1()
-                .border_color(rgba(p.border))
                 .flex()
                 .items_center()
                 .gap(rem(8.0))
                 .font_family(FONT_MONO)
                 .text_size(TypeScale::XS)
                 .child(div().text_color(rgba(p.success_foreground)).child("$"))
-                .child(shell.terminal_input.clone()),
+                .child(shell.terminal_input.clone())
+                .with_spring(
+                    "term-input-focus-border",
+                    spring_bool(Springs::SNAPPY, input_focused, rm),
+                    {
+                        let rest = rgba(p.border);
+                        let active = rgba(p.ring);
+                        move |el, phase| el.border_color(phase.interpolate_clamped(rest, active))
+                    },
+                ),
         )
 }
 

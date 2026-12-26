@@ -10,7 +10,7 @@ use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::{animated_chevron, step_in_block},
+    motion::{animated_chevron, animated_swap, spring_bg_layer, step_in_block},
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, EmptySize, InputSize, InputState,
         SwitchSize, SwitchState, badge, button, collapsible_content, empty_state, input_frame,
@@ -49,6 +49,7 @@ pub(crate) fn extensions_view(
         .items_center()
         .gap(px(2.0));
 
+    let rm = shell.state.prefs.reduced_motion;
     for (idx, tab) in ExtensionsTab::ALL.into_iter().enumerate() {
         let active = shell.extensions.active_tab == tab;
         let focus_ring = p.focus_ring_inset();
@@ -57,6 +58,7 @@ pub(crate) fn extensions_view(
                 .id(("ext-tab", idx))
                 .role(gpui::Role::Button)
                 .aria_label(tab.label())
+                .relative()
                 .cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .h(rem(26.0))
@@ -76,7 +78,14 @@ pub(crate) fn extensions_view(
                 } else {
                     p.muted_foreground
                 }))
-                .when(active, |d| d.bg(rgba(active_bg)))
+                .child(spring_bg_layer(
+                    ("ext-tab-bg", idx),
+                    Radius::MD,
+                    active,
+                    0x0000_0000,
+                    active_bg,
+                    rm,
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.extensions.active_tab = tab;
                     cx.notify();
@@ -92,7 +101,6 @@ pub(crate) fn extensions_view(
         );
     }
 
-    let rm = shell.state.prefs.reduced_motion;
     let tab_tag: usize = match shell.extensions.active_tab {
         ExtensionsTab::Skills => 0,
         ExtensionsTab::Plugins => 1,
@@ -254,16 +262,23 @@ fn skills_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Any
                                         .text_color(rgba(p.foreground))
                                         .child(skill.name.clone()),
                                 )
-                                .child(badge(
-                                    p,
-                                    if skill.enabled {
-                                        BadgeVariant::Success
-                                    } else {
-                                        BadgeVariant::Outline
-                                    },
-                                    BadgeSize::Sm,
-                                    if skill.enabled { "Enabled" } else { "Disabled" },
-                                    None,
+                                .child(animated_swap(
+                                    SharedString::from(format!(
+                                        "skill-badge-{idx}-{}",
+                                        skill.enabled
+                                    )),
+                                    badge(
+                                        p,
+                                        if skill.enabled {
+                                            BadgeVariant::Success
+                                        } else {
+                                            BadgeVariant::Outline
+                                        },
+                                        BadgeSize::Sm,
+                                        if skill.enabled { "Enabled" } else { "Disabled" },
+                                        None,
+                                    ),
+                                    rm,
                                 )),
                         )
                         .child(
@@ -401,7 +416,11 @@ fn plugins_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> An
                                         .text_color(rgba(p.foreground))
                                         .child(plugin.name.clone()),
                                 )
-                                .child(badge(p, st_var, BadgeSize::Sm, st_label, None))
+                                .child(animated_swap(
+                                    SharedString::from(format!("plugin-badge-{idx}-{st_label}")),
+                                    badge(p, st_var, BadgeSize::Sm, st_label, None),
+                                    shell.state.prefs.reduced_motion,
+                                ))
                                 .child(
                                     div()
                                         .font_family(FONT_MONO)

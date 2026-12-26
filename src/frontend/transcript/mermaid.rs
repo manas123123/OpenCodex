@@ -13,13 +13,13 @@
 use std::{collections::VecDeque, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Context, Div, Global, ImageCacheError, RenderImage, SharedString, Window, div,
-    img, prelude::*, px, rgba,
+    AnimationExt, AnyElement, App, Context, Div, Global, ImageCacheError, RenderImage,
+    SharedString, Window, div, img, prelude::*, px, rgba,
 };
 
 use crate::frontend::{
     icons::Icon,
-    motion::fade_backdrop,
+    motion::{Springs, fade_backdrop, spring_f32, step_in_block},
     primitives::{ButtonSize, ButtonVariant, animated_dialog, button, dialog_surface, icon_button},
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -168,6 +168,7 @@ pub(crate) fn inline_mermaid_card(
     show_source: bool,
     copied: bool,
     p: &Palette,
+    reduced_motion: bool,
     cx: &mut Context<AppShell>,
 ) -> Div {
     let valid = is_valid_mermaid(source);
@@ -304,7 +305,12 @@ pub(crate) fn inline_mermaid_card(
         .border_color(rgba(frame_border))
         .bg(rgba(frame_bg))
         .child(header)
-        .child(body)
+        .child(step_in_block(
+            SharedString::from(format!("mmd-body:{block_id}:{render_source}")),
+            body,
+            4.0,
+            reduced_motion,
+        ))
 }
 
 /// Fullscreen modal viewer for inspecting a Mermaid diagram matching the active
@@ -452,9 +458,20 @@ pub(crate) fn mermaid_modal(
                 .items_center()
                 .justify_center()
                 .child(
-                    cached_image(src_arc, p.is_dark)
-                        .h(rem(height_px))
-                        .object_fit(gpui::ObjectFit::Contain),
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            cached_image(src_arc, p.is_dark)
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Contain),
+                        )
+                        .with_spring(
+                            "mmd-modal-zoom",
+                            spring_f32(Springs::SNAPPY, height_px, rm),
+                            |el, h| el.h(rem(h.max(100.0))),
+                        ),
                 ),
         );
 

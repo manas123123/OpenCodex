@@ -13,7 +13,7 @@ use crate::frontend::{
         pickers::{access_icon, effort_glyph},
     },
     icons::{Icon, icon},
-    motion::step_in_block,
+    motion::{animated_swap, spring_bg_layer, step_in_block},
     panels::RIGHT_PANEL_DEFAULT_WIDTH,
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, SwitchSize, SwitchState, badge, button,
@@ -90,6 +90,7 @@ pub(crate) fn settings_view(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pa
                 .child("Settings"),
         );
 
+    let rm = shell.state.prefs.reduced_motion;
     for (idx, sec) in SettingsSection::ALL.into_iter().enumerate() {
         let active = shell.settings_section == sec;
         let hover_bg = p.sidebar_row_hover;
@@ -104,6 +105,7 @@ pub(crate) fn settings_view(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pa
                 .id(("settings-nav", idx))
                 .role(gpui::Role::Button)
                 .aria_label(sec.label())
+                .relative()
                 .h(rem(30.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)
@@ -119,7 +121,14 @@ pub(crate) fn settings_view(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pa
                     TypeScale::WEIGHT_NORMAL
                 })
                 .text_color(rgba(fg))
-                .when(active, |el| el.bg(rgba(p.sidebar_row_selected)))
+                .child(spring_bg_layer(
+                    ("settings-nav-bg", idx),
+                    Radius::MD,
+                    active,
+                    0x0000_0000,
+                    p.sidebar_row_selected,
+                    rm,
+                ))
                 .when(!active, |el| el.hover(move |s| s.bg(rgba(hover_bg))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_section = sec;
@@ -130,7 +139,6 @@ pub(crate) fn settings_view(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pa
         );
     }
 
-    let rm = shell.state.prefs.reduced_motion;
     let sec_tag: usize = match shell.settings_section {
         SettingsSection::Appearance => 0,
         SettingsSection::Composer => 1,
@@ -275,6 +283,7 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
         .items_center()
         .gap(px(2.0));
 
+    let rm = shell.state.prefs.reduced_motion;
     for (idx, pref, label, ic) in [
         (0usize, ThemePreference::Dark, "Dark", Icon::Moon),
         (1, ThemePreference::Light, "Light", Icon::Sun),
@@ -287,6 +296,7 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
                 .id(("set-theme", idx))
                 .role(gpui::Role::Button)
                 .aria_label(label)
+                .relative()
                 .cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .h(rem(24.0))
@@ -306,7 +316,14 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
                 } else {
                     p.muted_foreground
                 }))
-                .when(selected, |d| d.bg(rgba(active_bg)))
+                .child(spring_bg_layer(
+                    ("set-theme-bg", idx),
+                    Radius::MD,
+                    selected,
+                    0x0000_0000,
+                    active_bg,
+                    rm,
+                ))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.set_theme_preference(pref, window, cx);
                 }))
@@ -323,7 +340,6 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
         );
     }
 
-    let rm = shell.state.prefs.reduced_motion;
     let scale = shell.state.prefs.ui_scale_percent;
     let layout_modified = shell.state.prefs.left_width != SIDEBAR_DEFAULT_WIDTH
         || shell.right_panel.width != RIGHT_PANEL_DEFAULT_WIDTH;
@@ -346,7 +362,8 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
                 this.adjust_ui_scale(-UI_SCALE_STEP, window, cx);
             })),
         )
-        .child(
+        .child(animated_swap(
+            ("set-zoom-val", usize::from(scale)),
             div()
                 .min_w(rem(44.0))
                 .flex()
@@ -355,7 +372,8 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
                 .text_size(TypeScale::XS)
                 .text_color(rgba(p.foreground))
                 .child(format!("{scale}%")),
-        )
+            rm,
+        ))
         .child(
             icon_button(
                 "set-zoom-in",
@@ -502,16 +520,12 @@ fn composer_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -
                 .aria_label(effort_label(effort))
                 .cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring.clone()))
+                .relative()
                 .h(rem(26.0))
                 .px(rem(8.0))
                 .rounded(Radius::LG)
                 .border_1()
                 .border_color(rgba(if selected { p.primary } else { p.border }))
-                .bg(rgba(if selected {
-                    with_alpha(p.primary, if p.is_dark { 0x24 } else { 0x14 })
-                } else {
-                    0x0000_0000
-                }))
                 .flex()
                 .items_center()
                 .gap(rem(5.0))
@@ -522,6 +536,14 @@ fn composer_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -
                     TypeScale::WEIGHT_NORMAL
                 })
                 .text_color(rgba(p.foreground))
+                .child(spring_bg_layer(
+                    ("set-effort-bg", idx),
+                    Radius::LG,
+                    selected,
+                    0x0000_0000,
+                    with_alpha(p.primary, if p.is_dark { 0x24 } else { 0x14 }),
+                    rm,
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.composer.select_effort(&effort_owned);
                     cx.notify();

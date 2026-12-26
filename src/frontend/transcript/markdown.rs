@@ -18,6 +18,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::frontend::{
     icons::Icon,
+    motion::animated_swap,
     primitives::{ButtonSize, ButtonVariant, button, icon_button},
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -650,6 +651,7 @@ pub(crate) fn render_markdown(
                     show_source,
                     copied,
                     p,
+                    shell.state.prefs.reduced_motion,
                     cx,
                 ));
             }
@@ -703,7 +705,10 @@ pub(crate) fn render_markdown(
                                         .flex()
                                         .items_center()
                                         .gap(px(2.0))
-                                        .child(
+                                        .child(animated_swap(
+                                            SharedString::from(format!(
+                                                "code-wrap-sw:{block_id}:{wrapped}"
+                                            )),
                                             button(
                                                 SharedString::from(format!("code-wrap:{block_id}")),
                                                 p,
@@ -719,8 +724,12 @@ pub(crate) fn render_markdown(
                                                     cx.notify();
                                                 }),
                                             ),
-                                        )
-                                        .child(
+                                            shell.state.prefs.reduced_motion,
+                                        ))
+                                        .child(animated_swap(
+                                            SharedString::from(format!(
+                                                "code-copy-sw:{block_id}:{copied}"
+                                            )),
                                             icon_button(
                                                 SharedString::from(format!("code-copy:{block_id}")),
                                                 p,
@@ -739,7 +748,8 @@ pub(crate) fn render_markdown(
                                                     );
                                                 }),
                                             ),
-                                        ),
+                                            shell.state.prefs.reduced_motion,
+                                        )),
                                 ),
                         )
                         .child(

@@ -40,24 +40,34 @@ pub(crate) fn timeline_view(
     p: &Palette,
 ) -> Div {
     let Some(transcript) = shell.active_transcript() else {
-        return div().flex_1().min_h_0().flex().child(empty_state(
-            p,
-            EmptySize::Default,
-            Some(Icon::MessageSquare),
-            "No messages yet",
-            "Start a conversation or switch to a preview thread in the sidebar.",
-            None,
+        return div().flex_1().min_h_0().flex().child(step_in_block(
+            "timeline-empty-none",
+            empty_state(
+                p,
+                EmptySize::Default,
+                Some(Icon::MessageSquare),
+                "No messages yet",
+                "Start a conversation or switch to a preview thread in the sidebar.",
+                None,
+            ),
+            6.0,
+            shell.state.prefs.reduced_motion,
         ));
     };
 
     if transcript.items.is_empty() && !transcript.has_older {
-        return div().flex_1().min_h_0().flex().child(empty_state(
-            p,
-            EmptySize::Default,
-            Some(Icon::MessageSquare),
-            "Empty conversation",
-            "Messages, tool runs, diffs, and diagrams will appear here.",
-            None,
+        return div().flex_1().min_h_0().flex().child(step_in_block(
+            "timeline-empty-thread",
+            empty_state(
+                p,
+                EmptySize::Default,
+                Some(Icon::MessageSquare),
+                "Empty conversation",
+                "Messages, tool runs, diffs, and diagrams will appear here.",
+                None,
+            ),
+            6.0,
+            shell.state.prefs.reduced_motion,
         ));
     }
 

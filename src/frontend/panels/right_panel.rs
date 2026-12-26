@@ -13,7 +13,7 @@ use crate::frontend::{
         pickers::{access_icon, effort_glyph},
     },
     icons::{Icon, icon},
-    motion::{animated_chevron, step_in_block},
+    motion::{animated_chevron, spring_bg_layer, step_in_block},
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button, collapsible_content,
         icon_button,
@@ -150,6 +150,7 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
         .active_transcript()
         .map_or(0, |t| collect_thread_changes(t).len());
 
+    let rm = shell.state.prefs.reduced_motion;
     let mut tabs_row = div().flex().flex_1().min_w_0().items_center().gap(px(2.0));
     for (idx, tab) in RightPanelTab::ALL.into_iter().enumerate() {
         let active = shell.right_panel.active_tab == tab;
@@ -165,6 +166,7 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
                 .id(("right-panel-tab", idx))
                 .role(gpui::Role::Button)
                 .aria_label(tab.label())
+                .relative()
                 .h(rem(26.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)
@@ -181,7 +183,14 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
                     TypeScale::WEIGHT_NORMAL
                 })
                 .text_color(rgba(fg))
-                .when(active, |el| el.bg(rgba(p.sidebar_row_selected)))
+                .child(spring_bg_layer(
+                    ("rp-tab-bg", idx),
+                    Radius::MD,
+                    active,
+                    0x0000_0000,
+                    p.sidebar_row_selected,
+                    rm,
+                ))
                 .when(!active, |el| el.hover(move |s| s.bg(rgba(hover_bg))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.right_panel.active_tab = tab;
@@ -201,7 +210,6 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
         );
     }
 
-    let rm = shell.state.prefs.reduced_motion;
     let tab_tag: usize = match shell.right_panel.active_tab {
         RightPanelTab::Details => 0,
         RightPanelTab::Usage => 1,

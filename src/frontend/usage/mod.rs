@@ -11,7 +11,7 @@ use gpui::{AnimationExt, Context, Div, SharedString, Stateful, div, prelude::*, 
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::{Springs, spring_f32},
+    motion::{Springs, spring_bg_layer, spring_f32},
     primitives::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button},
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -172,6 +172,7 @@ fn tone_text_color(tone: UsageTone, p: &Palette) -> u32 {
 }
 
 fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
+    let rm = shell.state.prefs.reduced_motion;
     let show_used = shell.usage.show_used_percent;
     let track = with_alpha(p.input, if p.is_dark { 0x2E } else { 0x66 });
     let active_bg = if p.is_dark {
@@ -195,6 +196,7 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
                 .id("usage-mode-used")
                 .role(gpui::Role::Button)
                 .aria_label("Show percent used")
+                .relative()
                 .cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring_used.clone()))
                 .h(rem(22.0))
@@ -213,7 +215,14 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
                 } else {
                     p.muted_foreground
                 }))
-                .when(show_used, |d| d.bg(rgba(active_bg)))
+                .child(spring_bg_layer(
+                    "usage-mode-used-bg",
+                    Radius::MD,
+                    show_used,
+                    0x0000_0000,
+                    active_bg,
+                    rm,
+                ))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.usage.show_used_percent = true;
                     cx.notify();
@@ -225,6 +234,7 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
                 .id("usage-mode-left")
                 .role(gpui::Role::Button)
                 .aria_label("Show percent remaining")
+                .relative()
                 .cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring_left.clone()))
                 .h(rem(22.0))
@@ -243,7 +253,14 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
                 } else {
                     p.muted_foreground
                 }))
-                .when(!show_used, |d| d.bg(rgba(active_bg)))
+                .child(spring_bg_layer(
+                    "usage-mode-left-bg",
+                    Radius::MD,
+                    !show_used,
+                    0x0000_0000,
+                    active_bg,
+                    rm,
+                ))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.usage.show_used_percent = false;
                     cx.notify();
@@ -318,14 +335,14 @@ fn context_window_card(
             .flex()
             .flex_row();
 
-        for (_, val, color) in segs {
+        for (seg_idx, (_, val, color)) in segs.into_iter().enumerate() {
             if val > 0 {
-                bar = bar.child(
-                    div()
-                        .h_full()
-                        .flex_basis(gpui::relative(val as f32 / total))
-                        .bg(rgba(color)),
-                );
+                let target_frac = val as f32 / total;
+                bar = bar.child(div().h_full().bg(rgba(color)).with_spring(
+                    SharedString::from(format!("{id_prefix}-mix-{seg_idx}")),
+                    spring_f32(Springs::METER, target_frac, reduced_motion),
+                    |el, r| el.flex_basis(gpui::relative(r.max(0.0))),
+                ));
             }
         }
 

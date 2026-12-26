@@ -2374,7 +2374,7 @@ impl AppShell {
                         spring_rem(Springs::DRAWER, term_target_h, term_instant),
                         |el, h| el.h(h),
                     )
-                    .child(panels::terminal_drawer(self, cx, p)),
+                    .child(panels::terminal_drawer(self, window, cx, p)),
             )
     }
 }
