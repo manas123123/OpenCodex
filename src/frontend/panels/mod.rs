@@ -5,7 +5,9 @@
 pub(crate) mod right_panel;
 pub(crate) mod terminal;
 
-pub(crate) use right_panel::{RightPanelState, clamp_right_panel_width, right_panel};
+pub(crate) use right_panel::{
+    RIGHT_PANEL_DEFAULT_WIDTH, RightPanelState, clamp_right_panel_width, right_panel,
+};
 pub(crate) use terminal::{
     TerminalDrawerState, clamp_terminal_height, run_preview_command, terminal_drawer,
 };

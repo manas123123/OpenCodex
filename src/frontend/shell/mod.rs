@@ -34,8 +34,8 @@ use crate::{
         icons::{Icon, icon},
         motion::drawer_animation,
         panels::{
-            self, RightPanelState, TerminalDrawerState, clamp_right_panel_width,
-            clamp_terminal_height, run_preview_command,
+            self, RIGHT_PANEL_DEFAULT_WIDTH, RightPanelState, TerminalDrawerState,
+            clamp_right_panel_width, clamp_terminal_height, run_preview_command,
         },
         preview::{
             PreviewScenario, build_scenario_state, older_fixture_items, populate_composer_fixtures,
@@ -45,10 +45,11 @@ use crate::{
             ButtonSize, ButtonVariant, EmptySize, Orientation, animated_overlay, button,
             empty_state, popover_surface, separator,
         },
+        settings::{self, SettingsSection},
         state::{
-            AppState, Preferences, RenameCommit, SIDEBAR_OVERLAY_BREAKPOINT, ShellRoute,
-            ThemePreference, ThreadMeta, ThreadStatus, clamp_sidebar_width, resolve_rename_commit,
-            should_collapse_sidebar_drag,
+            AppState, Preferences, RenameCommit, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT,
+            ShellRoute, ThemePreference, ThreadMeta, ThreadStatus, clamp_sidebar_width,
+            resolve_rename_commit, should_collapse_sidebar_drag,
         },
         theme::{FONT_SANS, Palette, ThemeMode, TypeScale, rem},
         transcript::{
@@ -94,6 +95,7 @@ pub(crate) struct AppShell {
     pub(crate) right_panel: RightPanelState,
     pub(crate) terminal: TerminalDrawerState,
     pub(crate) usage: UsageState,
+    pub(crate) settings_section: SettingsSection,
     resizing_right_panel: bool,
     resizing_terminal: bool,
     pub(crate) transcript_list: ListState,
@@ -337,6 +339,7 @@ impl AppShell {
             right_panel: RightPanelState::default(),
             terminal: TerminalDrawerState::default(),
             usage,
+            settings_section: SettingsSection::default(),
             resizing_right_panel: false,
             resizing_terminal: false,
             transcript_list,
@@ -511,6 +514,34 @@ impl AppShell {
         self.review_arg_input.update(cx, |i, _| i.set_palette(p));
         self.terminal_input.update(cx, |i, _| i.set_palette(p));
         self.composer_editor.update(cx, |e, _| e.set_palette(p));
+        self.save_prefs(cx);
+    }
+
+    pub(super) fn set_theme_preference(
+        &mut self,
+        pref: ThemePreference,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.prefs.theme = pref;
+        let system_dark = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        );
+        self.theme = pref.resolve(system_dark);
+        let p = *self.theme.palette();
+        self.search_input.update(cx, |i, _| i.set_palette(p));
+        self.rename_input.update(cx, |i, _| i.set_palette(p));
+        self.find_input.update(cx, |i, _| i.set_palette(p));
+        self.review_arg_input.update(cx, |i, _| i.set_palette(p));
+        self.terminal_input.update(cx, |i, _| i.set_palette(p));
+        self.composer_editor.update(cx, |e, _| e.set_palette(p));
+        self.save_prefs(cx);
+    }
+
+    pub(super) fn reset_panel_layout(&mut self, cx: &mut Context<Self>) {
+        self.state.prefs.left_width = SIDEBAR_DEFAULT_WIDTH;
+        self.right_panel.width = RIGHT_PANEL_DEFAULT_WIDTH;
         self.save_prefs(cx);
     }
 
@@ -1899,6 +1930,8 @@ impl AppShell {
     fn main_canvas(&self, window: &Window, cx: &mut Context<Self>, p: &Palette) -> gpui::Div {
         let body = if self.state.route == ShellRoute::Usage {
             usage::usage_full_view(self, cx, p).into_any_element()
+        } else if self.state.route == ShellRoute::Settings {
+            settings::settings_view(self, cx, p).into_any_element()
         } else if self.state.route.is_utility() {
             empty_state(
                 p,

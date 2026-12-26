@@ -14,6 +14,7 @@ pub(crate) mod motion;
 pub(crate) mod panels;
 pub(crate) mod preview;
 pub(crate) mod primitives;
+pub(crate) mod settings;
 pub(crate) mod shell;
 pub(crate) mod state;
 pub(crate) mod theme;
