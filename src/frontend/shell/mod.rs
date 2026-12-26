@@ -33,7 +33,10 @@ use crate::{
         },
         icons::{Icon, icon},
         motion::drawer_animation,
-        panels::{self, RightPanelState, clamp_right_panel_width},
+        panels::{
+            self, RightPanelState, TerminalDrawerState, clamp_right_panel_width,
+            clamp_terminal_height, run_preview_command,
+        },
         preview::{
             PreviewScenario, build_scenario_state, older_fixture_items, populate_composer_fixtures,
             populate_usage_fixtures,
@@ -85,11 +88,14 @@ pub(crate) struct AppShell {
     pub(super) rename_input: Entity<SingleLineInput>,
     pub(crate) find_input: Entity<SingleLineInput>,
     pub(crate) review_arg_input: Entity<SingleLineInput>,
+    pub(crate) terminal_input: Entity<SingleLineInput>,
     pub(crate) composer_editor: Entity<ComposerEditor>,
     pub(crate) composer: ComposerState,
     pub(crate) right_panel: RightPanelState,
+    pub(crate) terminal: TerminalDrawerState,
     pub(crate) usage: UsageState,
     resizing_right_panel: bool,
+    resizing_terminal: bool,
     pub(crate) transcript_list: ListState,
     pub(crate) transcript_view: TranscriptViewState,
     pub(crate) markdown_cache: MarkdownCache,
@@ -166,6 +172,16 @@ impl AppShell {
         });
         let review_arg_input =
             cx.new(|cx| SingleLineInput::new("review-arg-input", p, "main", "", window, cx));
+        let terminal_input = cx.new(|cx| {
+            SingleLineInput::new(
+                "terminal-cmd-input",
+                p,
+                "Type a preview command (help, ls, git status)...",
+                "",
+                window,
+                cx,
+            )
+        });
         let composer_editor = cx.new(|cx| ComposerEditor::new(p, cx));
 
         cx.subscribe(
@@ -250,6 +266,23 @@ impl AppShell {
         .detach();
 
         cx.subscribe(
+            &terminal_input,
+            |this, input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Submit => {
+                    let cmd = input.read(cx).value().to_owned();
+                    input.update(cx, |i, cx| i.clear(cx));
+                    this.submit_terminal_command(cmd, cx);
+                }
+                TextInputEvent::Cancel => {
+                    this.terminal.open = false;
+                    cx.notify();
+                }
+                TextInputEvent::Changed | TextInputEvent::Blur => {}
+            },
+        )
+        .detach();
+
+        cx.subscribe(
             &composer_editor,
             |this, editor, event: &ComposerEditorEvent, cx| match event {
                 ComposerEditorEvent::Changed => {
@@ -298,11 +331,14 @@ impl AppShell {
             rename_input,
             find_input,
             review_arg_input,
+            terminal_input,
             composer_editor,
             composer,
             right_panel: RightPanelState::default(),
+            terminal: TerminalDrawerState::default(),
             usage,
             resizing_right_panel: false,
+            resizing_terminal: false,
             transcript_list,
             transcript_view: TranscriptViewState::default(),
             markdown_cache: MarkdownCache::default(),
@@ -473,6 +509,7 @@ impl AppShell {
         self.rename_input.update(cx, |i, _| i.set_palette(p));
         self.find_input.update(cx, |i, _| i.set_palette(p));
         self.review_arg_input.update(cx, |i, _| i.set_palette(p));
+        self.terminal_input.update(cx, |i, _| i.set_palette(p));
         self.composer_editor.update(cx, |e, _| e.set_palette(p));
         self.save_prefs(cx);
     }
@@ -1416,6 +1453,28 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal.open = !self.terminal.open;
+        if self.terminal.open {
+            self.terminal_input.focus_handle(cx).focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn submit_terminal_command(&mut self, cmd: String, cx: &mut Context<Self>) {
+        if cmd.trim().is_empty() {
+            return;
+        }
+        if matches!(self.backend, BackendPort::Preview) {
+            if let Some(tab) = self.terminal.active_tab_mut() {
+                run_preview_command(tab, &cmd);
+            }
+        } else {
+            self.state.notice = Some("Interactive host PTY connects in Phase 2.".into());
+        }
+        cx.notify();
+    }
+
     pub(crate) fn refresh_usage_view(&mut self, cx: &mut Context<Self>) {
         if let Some(scenario) = self.preview_scenario {
             populate_usage_fixtures(scenario, &mut self.usage);
@@ -1546,6 +1605,7 @@ impl AppShell {
                     self.right_panel.open = !self.right_panel.open;
                     cx.notify();
                 }
+                "`" => self.toggle_terminal(window, cx),
                 "n" => self.start_new_thread(window, cx),
                 "f" => self.open_thread_find(window, cx),
                 "k" => {
@@ -1567,6 +1627,7 @@ impl AppShell {
             || self.rename_input.focus_handle(cx).is_focused(window)
             || self.find_input.focus_handle(cx).is_focused(window)
             || self.review_arg_input.focus_handle(cx).is_focused(window)
+            || self.terminal_input.focus_handle(cx).is_focused(window)
             || self.composer_editor.focus_handle(cx).is_focused(window);
         if !editing_text && !mods.control && !mods.alt && !mods.platform {
             match key {
@@ -1891,6 +1952,26 @@ impl AppShell {
             .flex_col()
             .bg(rgba(p.background))
             .child(body)
+            .when(self.terminal.open, |col| {
+                col.child(
+                    div()
+                        .id("terminal-resize-handle")
+                        .h(px(4.0))
+                        .mb(px(-2.0))
+                        .w_full()
+                        .flex_shrink_0()
+                        .cursor(gpui::CursorStyle::ResizeUpDown)
+                        .hover(|s| s.bg(rgba(p.ring)))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.resizing_terminal = true;
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(panels::terminal_drawer(self, cx, p))
+            })
             .when_some(self.state.notice.clone(), |d, note| {
                 d.child(
                     div()
@@ -1967,6 +2048,14 @@ impl Render for AppShell {
                         this.right_panel.width = next;
                         cx.notify();
                     }
+                } else if this.resizing_terminal {
+                    let y = f32::from(event.position.y);
+                    let total_h = f32::from(window.bounds().size.height);
+                    let next = clamp_terminal_height(total_h - y, total_h);
+                    if next != this.terminal.height {
+                        this.terminal.height = next;
+                        cx.notify();
+                    }
                 }
             }))
             .on_mouse_up(
@@ -1978,6 +2067,10 @@ impl Render for AppShell {
                     }
                     if this.resizing_right_panel {
                         this.resizing_right_panel = false;
+                        cx.notify();
+                    }
+                    if this.resizing_terminal {
+                        this.resizing_terminal = false;
                         cx.notify();
                     }
                 }),

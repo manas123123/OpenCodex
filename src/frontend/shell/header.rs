@@ -204,6 +204,24 @@ pub(super) fn chat_header(
                 .pr(rem(6.0))
                 .child(
                     icon_button(
+                        "header-toggle-terminal",
+                        p,
+                        if shell.terminal.open {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::GhostMuted
+                        },
+                        ButtonSize::IconSm,
+                        Icon::Terminal,
+                        "Toggle terminal (Ctrl+`)",
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_terminal(window, cx);
+                    })),
+                )
+                .child(
+                    icon_button(
                         "header-toggle-right-panel",
                         p,
                         if shell.right_panel.open {

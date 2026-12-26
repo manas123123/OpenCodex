@@ -1,0 +1,477 @@
+//! Resizable bottom Terminal Drawer (`ThreadTerminalDrawer`).
+//!
+//! In `--preview` mode, commands run strictly against an in-memory simulator
+//! with ZERO OS process execution. Live PTY integration belongs to Phase 2.
+//!
+//! Reference (`pingdotgg/t3code` commit `ac5b1a90c1f54f702863aa65dd91047645248774`):
+//! - `apps/web/src/components/ThreadTerminalDrawer.tsx` (`MIN_DRAWER_HEIGHT = 180`, `MAX_DRAWER_HEIGHT_RATIO = 0.75`)
+
+use gpui::{Context, Div, div, prelude::*, px, rgba};
+
+use crate::frontend::{
+    icons::{Icon, icon},
+    primitives::{ButtonSize, ButtonVariant, icon_button, panel_tab_close_button},
+    shell::AppShell,
+    theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
+};
+
+pub(crate) const TERMINAL_DEFAULT_HEIGHT: u16 = 236;
+pub(crate) const TERMINAL_MIN_HEIGHT: u16 = 180;
+pub(crate) const TERMINAL_MAX_RATIO: f32 = 0.75;
+pub(crate) const MAX_TERMINAL_TABS: usize = 4;
+
+pub(crate) fn clamp_terminal_height(height: f32, viewport_height: f32) -> u16 {
+    let max_h = (viewport_height * TERMINAL_MAX_RATIO).max(TERMINAL_MIN_HEIGHT as f32);
+    height.round().clamp(TERMINAL_MIN_HEIGHT as f32, max_h) as u16
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TerminalLineTone {
+    Command,
+    Stdout,
+    Stderr,
+    System,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TerminalLine {
+    pub tone: TerminalLineTone,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TerminalTab {
+    pub id: String,
+    pub title: String,
+    pub cwd: String,
+    pub lines: Vec<TerminalLine>,
+}
+
+pub(crate) struct TerminalDrawerState {
+    pub open: bool,
+    pub height: u16,
+    pub tabs: Vec<TerminalTab>,
+    pub active_tab_id: String,
+    pub hovered_tab_id: Option<String>,
+    tab_seq: usize,
+}
+
+impl Default for TerminalDrawerState {
+    fn default() -> Self {
+        let initial_id = "term-1".to_owned();
+        Self {
+            open: false,
+            height: TERMINAL_DEFAULT_HEIGHT,
+            tabs: vec![TerminalTab {
+                id: initial_id.clone(),
+                title: "Shell 1".into(),
+                cwd: "C:/dev/OpenCodex".into(),
+                lines: vec![
+                    TerminalLine {
+                        tone: TerminalLineTone::System,
+                        text: "Preview terminal (isolated in-memory simulator — no commands execute on host)."
+                            .into(),
+                    },
+                    TerminalLine {
+                        tone: TerminalLineTone::System,
+                        text: "Type `help` for available simulated commands.".into(),
+                    },
+                ],
+            }],
+            active_tab_id: initial_id,
+            hovered_tab_id: None,
+            tab_seq: 1,
+        }
+    }
+}
+
+impl TerminalDrawerState {
+    pub(crate) fn active_tab(&self) -> Option<&TerminalTab> {
+        self.tabs
+            .iter()
+            .find(|t| t.id == self.active_tab_id)
+            .or_else(|| self.tabs.first())
+    }
+
+    pub(crate) fn active_tab_mut(&mut self) -> Option<&mut TerminalTab> {
+        let id = self.active_tab_id.clone();
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    pub(crate) fn add_tab(&mut self, cwd: String) -> bool {
+        if self.tabs.len() >= MAX_TERMINAL_TABS {
+            return false;
+        }
+        self.tab_seq += 1;
+        let id = format!("term-{}", self.tab_seq);
+        let title = format!("Shell {}", self.tab_seq);
+        self.tabs.push(TerminalTab {
+            id: id.clone(),
+            title,
+            cwd,
+            lines: vec![TerminalLine {
+                tone: TerminalLineTone::System,
+                text: "Opened new preview shell session. Type `help` for commands.".into(),
+            }],
+        });
+        self.active_tab_id = id;
+        true
+    }
+
+    pub(crate) fn close_tab(&mut self, id: &str) -> bool {
+        if self.tabs.len() <= 1 {
+            return false;
+        }
+        let Some(pos) = self.tabs.iter().position(|t| t.id == id) else {
+            return false;
+        };
+        self.tabs.remove(pos);
+        if self.active_tab_id == id {
+            let next_idx = pos.min(self.tabs.len() - 1);
+            self.active_tab_id = self.tabs[next_idx].id.clone();
+        }
+        true
+    }
+
+    pub(crate) fn clear_active(&mut self) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.lines.clear();
+        }
+    }
+}
+
+/// Strictly in-memory preview command simulator (never spawns a subprocess).
+pub(crate) fn run_preview_command(tab: &mut TerminalTab, raw_cmd: &str) {
+    let cmd = raw_cmd.trim();
+    if cmd.is_empty() {
+        return;
+    }
+    if cmd == "clear" || cmd == "cls" {
+        tab.lines.clear();
+        return;
+    }
+
+    tab.lines.push(TerminalLine {
+        tone: TerminalLineTone::Command,
+        text: format!("$ {cmd}"),
+    });
+
+    match cmd {
+        "help" => {
+            for line in [
+                "Available preview commands:",
+                "  help          Show this help text",
+                "  pwd           Print simulated workspace path",
+                "  ls            List top-level project files",
+                "  git status    Show simulated repository status",
+                "  git branch    Show active branch",
+                "  cargo test    Show simulated test summary",
+                "  echo <text>   Echo text back",
+                "  clear         Clear terminal output",
+            ] {
+                tab.lines.push(TerminalLine {
+                    tone: TerminalLineTone::Stdout,
+                    text: line.into(),
+                });
+            }
+        }
+        "pwd" => {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Stdout,
+                text: tab.cwd.clone(),
+            });
+        }
+        "ls" | "dir" => {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Stdout,
+                text: "Cargo.toml  PROJECT.md  THIRD_PARTY_NOTICES.md  assets/  src/".into(),
+            });
+        }
+        "git status" => {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Stdout,
+                text: "On branch feat/gpui-frontend-rewrite\nnothing to commit, working tree clean (simulated)".into(),
+            });
+        }
+        "git branch" => {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Stdout,
+                text: "* feat/gpui-frontend-rewrite\n  main".into(),
+            });
+        }
+        "cargo test" => {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Stdout,
+                text: "running preview check...\ntest result: ok. 96 passed; 0 failed; 1 ignored (simulated)".into(),
+            });
+        }
+        _ if cmd.starts_with("echo ") => {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Stdout,
+                text: cmd.trim_start_matches("echo ").to_owned(),
+            });
+        }
+        _ => {
+            tab.lines.push(TerminalLine {
+                tone: TerminalLineTone::Stderr,
+                text: format!(
+                    "[preview] Command `{cmd}` is simulated only; live PTY attaches in Phase 2."
+                ),
+            });
+        }
+    }
+
+    // Bound scrollback lines per tab to keep memory tight.
+    if tab.lines.len() > 240 {
+        let drop_n = tab.lines.len() - 240;
+        tab.lines.drain(0..drop_n);
+    }
+}
+
+/// Renders the docked bottom terminal drawer (`34px` tab bar, scrollable mono output, prompt input).
+pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
+    let at_tab_limit = shell.terminal.tabs.len() >= MAX_TERMINAL_TABS;
+    let can_close_tabs = shell.terminal.tabs.len() > 1;
+    let active_id = shell.terminal.active_tab_id.clone();
+
+    let mut tab_strip = div().flex().flex_1().min_w_0().items_center().gap(px(4.0));
+    for (idx, tab) in shell.terminal.tabs.iter().enumerate() {
+        let is_active = tab.id == active_id;
+        let is_hovered = shell.terminal.hovered_tab_id.as_deref() == Some(tab.id.as_str());
+        let id_select = tab.id.clone();
+        let id_hover = tab.id.clone();
+        let id_close = tab.id.clone();
+        let hover_bg = p.sidebar_row_hover;
+
+        tab_strip = tab_strip.child(
+            div()
+                .id(("term-tab", idx))
+                .role(gpui::Role::Button)
+                .h(rem(24.0))
+                .px(rem(8.0))
+                .rounded(Radius::MD)
+                .cursor_pointer()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(rem(6.0))
+                .text_size(TypeScale::XS2)
+                .font_weight(if is_active {
+                    TypeScale::WEIGHT_MEDIUM
+                } else {
+                    TypeScale::WEIGHT_NORMAL
+                })
+                .text_color(rgba(if is_active {
+                    p.foreground
+                } else {
+                    p.muted_foreground
+                }))
+                .when(is_active, |el| el.bg(rgba(p.sidebar_row_selected)))
+                .when(!is_active, |el| el.hover(move |s| s.bg(rgba(hover_bg))))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.terminal.hovered_tab_id = Some(id_hover.clone());
+                    } else if this.terminal.hovered_tab_id.as_deref() == Some(id_hover.as_str()) {
+                        this.terminal.hovered_tab_id = None;
+                    }
+                    cx.notify();
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.terminal.active_tab_id = id_select.clone();
+                    cx.notify();
+                }))
+                .child(if can_close_tabs {
+                    panel_tab_close_button(
+                        ("term-tab-close", idx),
+                        p,
+                        Icon::Terminal,
+                        is_hovered,
+                        "Close terminal tab",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.terminal.close_tab(&id_close);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+                } else {
+                    icon(Icon::Terminal, rem(12.0), p.muted_foreground).into_any_element()
+                })
+                .child(tab.title.clone()),
+        );
+    }
+
+    let mut lines_col = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .font_family(FONT_MONO)
+        .text_size(TypeScale::XS)
+        .line_height(rem(17.0));
+
+    if let Some(tab) = shell.terminal.active_tab() {
+        for line in &tab.lines {
+            let color = match line.tone {
+                TerminalLineTone::Command => p.foreground,
+                TerminalLineTone::Stdout => with_alpha(p.foreground, 0xD8),
+                TerminalLineTone::Stderr => p.error_foreground,
+                TerminalLineTone::System => p.muted_foreground,
+            };
+            lines_col = lines_col.child(div().text_color(rgba(color)).child(line.text.clone()));
+        }
+    }
+
+    div()
+        .w_full()
+        .h(rem(f32::from(shell.terminal.height)))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .bg(rgba(p.code_background))
+        .border_t_1()
+        .border_color(rgba(p.border))
+        // Header bar (`34px`)
+        .child(
+            div()
+                .h(rem(34.0))
+                .w_full()
+                .flex_shrink_0()
+                .px(rem(10.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(rem(6.0))
+                .bg(rgba(p.sidebar))
+                .border_b_1()
+                .border_color(rgba(p.border))
+                .child(tab_strip)
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(2.0))
+                        .child(
+                            icon_button(
+                                "term-add-tab",
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconXs,
+                                Icon::Plus,
+                                "New terminal tab",
+                                at_tab_limit,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let cwd = this
+                                    .state
+                                    .active_project_path()
+                                    .map(|path| path.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| "C:/dev/OpenCodex".into());
+                                this.terminal.add_tab(cwd);
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            icon_button(
+                                "term-clear",
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconXs,
+                                Icon::Trash,
+                                "Clear output",
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.terminal.clear_active();
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            icon_button(
+                                "term-close-drawer",
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconXs,
+                                Icon::X,
+                                "Close terminal (Ctrl+`)",
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.terminal.open = false;
+                                cx.notify();
+                            })),
+                        ),
+                ),
+        )
+        // Scrollable output transcript
+        .child(
+            div()
+                .id("terminal-output-scroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .px(rem(12.0))
+                .py(rem(8.0))
+                .child(lines_col),
+        )
+        // Bottom prompt input row
+        .child(
+            div()
+                .h(rem(32.0))
+                .w_full()
+                .flex_shrink_0()
+                .px(rem(12.0))
+                .border_t_1()
+                .border_color(rgba(p.border))
+                .flex()
+                .items_center()
+                .gap(rem(8.0))
+                .font_family(FONT_MONO)
+                .text_size(TypeScale::XS)
+                .child(div().text_color(rgba(p.success_foreground)).child("$"))
+                .child(shell.terminal_input.clone()),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_height_clamps_to_min_and_75_percent_viewport() {
+        assert_eq!(clamp_terminal_height(80.0, 900.0), TERMINAL_MIN_HEIGHT);
+        assert_eq!(clamp_terminal_height(850.0, 800.0), 600);
+        assert_eq!(clamp_terminal_height(260.2, 900.0), 260);
+    }
+
+    #[test]
+    fn terminal_tabs_enforce_max_count_and_fall_back_on_close() {
+        let mut state = TerminalDrawerState::default();
+        assert_eq!(state.tabs.len(), 1);
+        assert!(!state.close_tab("term-1")); // cannot close last tab
+        assert!(state.add_tab("C:/a".into()));
+        assert!(state.add_tab("C:/b".into()));
+        assert!(state.add_tab("C:/c".into()));
+        assert!(!state.add_tab("C:/d".into())); // capped at 4
+        assert_eq!(state.active_tab_id, "term-4");
+        assert!(state.close_tab("term-4"));
+        assert_eq!(state.active_tab_id, "term-3");
+    }
+
+    #[test]
+    fn preview_command_simulator_handles_builtin_commands_and_clear() {
+        let mut state = TerminalDrawerState::default();
+        let tab = state.active_tab_mut().expect("active tab");
+        run_preview_command(tab, "echo hello world");
+        assert!(tab.lines.iter().any(|l| l.text == "hello world"));
+        run_preview_command(tab, "git branch");
+        assert!(
+            tab.lines
+                .iter()
+                .any(|l| l.text.contains("feat/gpui-frontend-rewrite"))
+        );
+        run_preview_command(tab, "clear");
+        assert!(tab.lines.is_empty());
+    }
+}

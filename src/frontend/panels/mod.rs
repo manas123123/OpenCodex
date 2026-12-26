@@ -3,5 +3,9 @@
 //! - Resizable Bottom Terminal Drawer (`terminal.rs`, Increment 5.3)
 
 pub(crate) mod right_panel;
+pub(crate) mod terminal;
 
 pub(crate) use right_panel::{RightPanelState, clamp_right_panel_width, right_panel};
+pub(crate) use terminal::{
+    TerminalDrawerState, clamp_terminal_height, run_preview_command, terminal_drawer,
+};
