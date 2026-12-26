@@ -59,6 +59,7 @@ pub(crate) fn grouped_card(palette: &Palette, rows: Vec<Div>) -> Div {
 }
 
 /// Pill track container for horizontal segmented controls.
+/// Callers that need vertical centering of mixed-height children should add `.items_center()`.
 pub(crate) fn segmented_track(palette: &Palette) -> Div {
     let track = with_alpha(palette.input, if palette.is_dark { 0x2E } else { 0x66 });
     div()
@@ -66,7 +67,7 @@ pub(crate) fn segmented_track(palette: &Palette) -> Div {
         .rounded(Radius::LG)
         .bg(rgba(track))
         .flex()
-        .items_center()
+        .flex_row()
         .gap(px(2.0))
 }
 

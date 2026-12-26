@@ -40,7 +40,7 @@ pub(crate) fn extensions_view(
         p.card
     };
 
-    let mut tabs = segmented_track(p);
+    let mut tabs = segmented_track(p).items_center();
 
     let rm = shell.state.prefs.reduced_motion;
     for (idx, tab) in ExtensionsTab::ALL.into_iter().enumerate() {

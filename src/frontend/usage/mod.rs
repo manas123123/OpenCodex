@@ -186,6 +186,7 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
     let focus_ring_left = p.focus_ring_inset();
 
     segmented_track(p)
+        .items_center()
         .child(
             div()
                 .id("usage-mode-used")

@@ -112,13 +112,16 @@ impl AppShell {
     }
 
     pub(super) fn recompute_thread_find(&mut self, reveal_active: bool) {
-        let Some(transcript) = self.active_transcript() else {
+        let Some(id) = self.state.selected_thread.as_deref() else {
+            self.transcript_view.find.matched_indices.clear();
+            return;
+        };
+        let Some(transcript) = self.state.transcripts.get(id) else {
             self.transcript_view.find.matched_indices.clear();
             return;
         };
         let has_older_slot = transcript.has_older || transcript.loading_older;
-        let items = transcript.items.clone();
-        self.transcript_view.find.recompute(&items);
+        self.transcript_view.find.recompute(&transcript.items);
         if reveal_active && let Some(item_ix) = self.transcript_view.find.active_item_index() {
             let slot_ix = item_ix + usize::from(has_older_slot);
             self.transcript_list.scroll_to_reveal_item(slot_ix);

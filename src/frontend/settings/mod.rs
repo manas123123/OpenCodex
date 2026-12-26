@@ -249,7 +249,7 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
         p.card
     };
 
-    let mut theme_seg = segmented_track(p);
+    let mut theme_seg = segmented_track(p).items_center();
 
     let rm = shell.state.prefs.reduced_motion;
     for (idx, pref, label, ic) in [
