@@ -44,6 +44,17 @@ The user-authored Vercel v0 React export is the visual and interaction design re
   - Deferred to Phase 2 (logged by variant name only in debug builds): `CommandOutput`, `LibraryChanged`, `Library`, `Models`, `WorkspaceSettings`, `Approval`, `ApprovalResolved`, `ApprovalRejected`, `RateLimits`, `AccountTokens`, `ThreadTokens`, `History`, `HistoryFailed`, `TurnAccepted`, `SendRejected`, `ReviewAccepted`, `ReviewRejected`, `ActivityOutput`, `Delta`, `AgentMessage`, `TurnFinished`, `InterruptAccepted`, `InterruptFailed`.
   - Live actions awaiting Phase 2 wiring: prompt submission & image attachments, inline review, pending approval/question replies, proposed plan execution, turn interrupt, load older history, interactive terminal PTY, live extensions refresh, and live usage polling.
 - **Font & rendering baseline:** `frontend::register_fonts` registers bundled `Inter Variable` (UI) and `Geist Mono` (code). GPUI `0.3.0` stays pinned. Repeating animations run via `Svg::with_timed_transformation` on the cached GPU scene and pause when minimized/hidden or under `reduced_motion`.
+- **Phase 1 (M1–M8.1) is formally approved and complete** (checkpoint tag `phase1-frontend-complete`).
+- **Accepted technical debt (addressed naturally during Phase 2):**
+  - Strengthen preview isolation tests early in M9.
+  - Progressively remove temporary `#[allow(dead_code)]` suppressions (`mod codex;` in `src/main.rs` and unused design-system variants in `src/frontend/`).
+  - Correct minor documentation inaccuracies as modules are wired.
+  - Monitor idle CPU and memory consumption with consistent measurement methods.
+- **Phase 2 roadmap (on `feat/gpui-frontend-rewrite`; do not merge to `main` without approval):**
+  - **M9.1:** Connection bootstrap, thread history (`Event::History`/`HistoryFailed`), pagination (`load_older`), model catalog (`Event::Models`), workspace settings (`Event::WorkspaceSettings`).
+  - **M9.2:** Live prompt submission & image attachments (`Client::send`), streaming (`TurnAccepted`, `Delta`, `AgentMessage`, `ActivityOutput`, `TurnFinished`, `SendRejected`), interrupt (`Client::interrupt` / `InterruptAccepted` / `InterruptFailed`), inline review (`Client::review` / `ReviewAccepted` / `ReviewRejected`), and approvals/user-input forms (`Approval` / `ApprovalResolved` / `ApprovalRejected`, `Client::answer_approval`).
+  - **M9.3:** Live sandboxed terminal (`Client::run_command` / `CommandOutput`), Usage & Account telemetry (`Client::usage` / `RateLimits` / `AccountTokens` / `ThreadTokens`), Extensions (`Client::library` / `change_library` / `Library` / `LibraryChanged`), and progressive dead-code cleanup.
+  - **M10:** End-to-end verification, error/recovery/cleanup audit, preview/production isolation verification, startup/CPU/RAM benchmarks, default entry-point cutover to live app, and final manual acceptance.
 - **Version compatibility:** `codex-cli 0.172.0` schema verification, experimental API use, packaging/update policy, and license/branding review remain open decisions before public release.
 
 ## Development and verification
