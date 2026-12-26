@@ -1,10 +1,11 @@
-//! Bounded Mermaid diagram rendering and fullscreen modal viewer.
+//! Bounded, theme-aware Mermaid diagram rendering and fullscreen modal viewer.
 //!
-//! Uses the existing `mermaid-rs-renderer = "=0.3.1"` crate and GPUI's native
+//! Uses `mermaid-rs-renderer = "=0.3.1"` themed directly from Open Codex's
+//! active T3 Code palette (`DARK` / `LIGHT`) and rasterized via GPUI's native
 //! `svg_renderer().render_single_frame(...)` with an independent bounded LRU
-//! cache (max 8 rasters / 24 MiB) so long histories never grow unboundedly.
+//! cache (max 8 rasters / 24 MiB) keyed by `(source, is_dark)`.
 //!
-//! Reference (`pingdotgg/t3code` commit `ac5b1a90c1f54f702863aa65dd91047645248774`):
+//! References (`pingdotgg/t3code` commit `ac5b1a90c1f54f702863aa65dd91047645248774`):
 //! - `apps/web/src/components/chat/MarkdownCodeBlock.tsx` (`MarkdownCodeBlockFrame`)
 //! - `apps/web/src/components/chat/MarkdownMermaidCodeBlock.tsx`
 //! - `apps/web/src/components/ui/dialog-styles.ts`
@@ -30,13 +31,64 @@ const CACHE_CAPACITY: usize = 8;
 const MAX_CACHE_BYTES: usize = 24 * 1024 * 1024;
 const MAX_RASTER_EDGE: f32 = 1600.0;
 
+type CacheKey = (Arc<str>, bool);
 type CachedRaster = Result<Arc<RenderImage>, ImageCacheError>;
 
 #[derive(Default)]
-struct FrontendDiagramCache(VecDeque<(Arc<str>, CachedRaster)>);
+struct FrontendDiagramCache(VecDeque<(CacheKey, CachedRaster)>);
 impl Global for FrontendDiagramCache {}
 
-fn rasterize(source: &str, cx: &App) -> CachedRaster {
+/// Builds a `mermaid_rs_renderer::Theme` matched to our active Dark/Light palette.
+fn mermaid_theme(is_dark: bool) -> mermaid_rs_renderer::Theme {
+    let mut theme = if is_dark {
+        mermaid_rs_renderer::Theme::dark()
+    } else {
+        mermaid_rs_renderer::Theme::modern()
+    };
+    theme.font_family = "Inter Variable, Segoe UI, sans-serif".into();
+    if is_dark {
+        theme.background = "#0f0f0f".into();
+        theme.primary_color = "#1e1e1e".into();
+        theme.primary_text_color = "#f5f5f5".into();
+        theme.primary_border_color = "#3a3a3f".into();
+        theme.line_color = "#8e8e93".into();
+        theme.secondary_color = "#17171a".into();
+        theme.tertiary_color = "#111111".into();
+        theme.edge_label_background = "#0f0f0f".into();
+        theme.cluster_background = "#141416".into();
+        theme.cluster_border = "#2c2c30".into();
+        theme.text_color = "#f5f5f5".into();
+        theme.sequence_actor_fill = "#1e1e1e".into();
+        theme.sequence_actor_border = "#3a3a3f".into();
+        theme.sequence_actor_line = "#6e6e73".into();
+        theme.sequence_note_fill = "#172138".into();
+        theme.sequence_note_border = "#346bf1".into();
+        theme.sequence_activation_fill = "#18243d".into();
+        theme.sequence_activation_border = "#346bf1".into();
+    } else {
+        theme.background = "#ffffff".into();
+        theme.primary_color = "#f4f4f5".into();
+        theme.primary_text_color = "#18181b".into();
+        theme.primary_border_color = "#d4d4d8".into();
+        theme.line_color = "#71717a".into();
+        theme.secondary_color = "#fafafa".into();
+        theme.tertiary_color = "#fcfcfc".into();
+        theme.edge_label_background = "#ffffff".into();
+        theme.cluster_background = "#fafafa".into();
+        theme.cluster_border = "#e4e4e7".into();
+        theme.text_color = "#18181b".into();
+        theme.sequence_actor_fill = "#f4f4f5".into();
+        theme.sequence_actor_border = "#d4d4d8".into();
+        theme.sequence_actor_line = "#a1a1aa".into();
+        theme.sequence_note_fill = "#eff6ff".into();
+        theme.sequence_note_border = "#1b4ed8".into();
+        theme.sequence_activation_fill = "#dbeafe".into();
+        theme.sequence_activation_border = "#1b4ed8".into();
+    }
+    theme
+}
+
+fn rasterize(source: &str, is_dark: bool, cx: &App) -> CachedRaster {
     use mermaid_rs_renderer::{
         RenderOptions, compute_layout, measure_svg_dimensions, parse_mermaid_strict, render_svg,
     };
@@ -45,7 +97,10 @@ fn rasterize(source: &str, cx: &App) -> CachedRaster {
             "Mermaid source exceeds 8 KiB preview cap".into(),
         ));
     }
-    let options = RenderOptions::default();
+    let options = RenderOptions {
+        theme: mermaid_theme(is_dark),
+        ..RenderOptions::default()
+    };
     let parsed = parse_mermaid_strict(source)
         .map_err(|err| ImageCacheError::Asset(err.to_string().into()))?;
     let layout = compute_layout(&parsed.graph, &options.theme, &options.layout);
@@ -62,16 +117,17 @@ fn rasterize(source: &str, cx: &App) -> CachedRaster {
         .map_err(Into::into)
 }
 
-fn cached_image(source: Arc<str>) -> gpui::Img {
+fn cached_image(source: Arc<str>, is_dark: bool) -> gpui::Img {
     img(move |window: &mut Window, cx: &mut App| {
+        let key: CacheKey = (source.clone(), is_dark);
         let cache = &mut cx.default_global::<FrontendDiagramCache>().0;
-        if let Some(pos) = cache.iter().position(|(key, _)| key == &source) {
+        if let Some(pos) = cache.iter().position(|(existing, _)| existing == &key) {
             let entry = cache.remove(pos).unwrap();
             let result = entry.1.clone();
             cache.push_back(entry);
             return Some(result);
         }
-        let result = rasterize(&source, cx);
+        let result = rasterize(&source, is_dark, cx);
         let entry_bytes = |entry: &CachedRaster| {
             entry
                 .as_ref()
@@ -92,7 +148,7 @@ fn cached_image(source: Arc<str>) -> gpui::Img {
                 evicted.push(image);
             }
         }
-        entries.push_back((source.clone(), result.clone()));
+        entries.push_back((key, result.clone()));
         for image in evicted {
             cx.drop_image(image, Some(window));
         }
@@ -221,19 +277,18 @@ pub(crate) fn inline_mermaid_card(
             .child(source.to_owned())
             .into_any_element()
     } else {
-        // Light crisp paper surface inside the frame keeps default Mermaid node strokes legible in both themes.
         let src_arc: Arc<str> = Arc::from(source);
         div()
-            .m(rem(8.0))
+            .m(rem(6.0))
             .p(rem(12.0))
             .rounded(Radius::MD)
-            .bg(rgba(0xFFFF_FFFF))
+            .bg(rgba(p.code_background))
             .flex()
             .items_center()
             .justify_center()
             .overflow_hidden()
             .child(
-                cached_image(src_arc)
+                cached_image(src_arc, p.is_dark)
                     .max_w_full()
                     .max_h(rem(320.0))
                     .object_fit(gpui::ObjectFit::Contain),
@@ -253,7 +308,8 @@ pub(crate) fn inline_mermaid_card(
         .child(body)
 }
 
-/// Fullscreen modal viewer for inspecting a Mermaid diagram with zoom/fit/copy/Escape.
+/// Fullscreen modal viewer for inspecting a Mermaid diagram matching the active
+/// app theme, with zoom/fit/copy/Escape controls.
 pub(crate) fn mermaid_modal(
     shell: &AppShell,
     p: &Palette,
@@ -392,12 +448,12 @@ pub(crate) fn mermaid_modal(
                 .flex_1()
                 .overflow_scroll()
                 .p(rem(20.0))
-                .bg(rgba(0xFFFF_FFFF))
+                .bg(rgba(p.code_background))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(
-                    cached_image(src_arc)
+                    cached_image(src_arc, p.is_dark)
                         .h(rem(height_px))
                         .object_fit(gpui::ObjectFit::Contain),
                 ),
@@ -429,5 +485,18 @@ mod tests {
     fn mermaid_validator_accepts_flowchart_and_rejects_oversized_or_broken() {
         assert!(is_valid_mermaid("flowchart LR\n  A[UI] --> B[Codex]"));
         assert!(!is_valid_mermaid(&"A".repeat(MAX_SOURCE_BYTES + 1)));
+    }
+
+    #[test]
+    fn mermaid_theme_follows_dark_and_light_app_palettes() {
+        let dark = mermaid_theme(true);
+        assert_eq!(dark.background, "#0f0f0f");
+        assert_eq!(dark.primary_text_color, "#f5f5f5");
+        assert_eq!(dark.primary_color, "#1e1e1e");
+
+        let light = mermaid_theme(false);
+        assert_eq!(light.background, "#ffffff");
+        assert_eq!(light.primary_text_color, "#18181b");
+        assert_eq!(light.primary_color, "#f4f4f5");
     }
 }
