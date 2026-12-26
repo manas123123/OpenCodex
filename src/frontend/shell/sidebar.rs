@@ -17,7 +17,7 @@ use crate::{
     codex::ThreadSummary,
     frontend::{
         icons::{Icon, brand_mark, icon},
-        motion::{Springs, animated_chevron, spring_bool},
+        motion::{Springs, animated_chevron, spring_bool, step_in, step_in_block},
         primitives::{
             AlertVariant, ButtonSize, ButtonVariant, EmptySize, SectionTone, SkeletonShape,
             SpinnerSize, alert, button, collapsible_content, collapsible_section_header,
@@ -135,6 +135,8 @@ pub(super) fn sidebar(
         );
 
     // 2. SidebarThreadHeader (`p-2`, borderless subtle search beside filter + SquarePen).
+    let search_rest_bg = rgba(0x0000_0000);
+    let search_focus_bg = rgba(p.sidebar_row_hover);
     let search_ring = p.focus_ring_inset();
     let thread_header = div()
         .flex()
@@ -161,11 +163,6 @@ pub(super) fn sidebar(
                         .text_size(TypeScale::SM)
                         .font_weight(TypeScale::WEIGHT_MEDIUM)
                         .text_color(rgba(p.sidebar_muted_foreground))
-                        .bg(rgba(if search_focused {
-                            p.sidebar_row_hover
-                        } else {
-                            0x0000_0000
-                        }))
                         .when(search_focused, |d| d.shadow(search_ring.clone()))
                         .hover(|s| {
                             s.bg(rgba(p.sidebar_row_hover))
@@ -177,7 +174,8 @@ pub(super) fn sidebar(
                         .child(icon(Icon::Search, rem(15.0), p.sidebar_muted_foreground))
                         .child(shell.search_input.clone())
                         .when(has_query, |row| {
-                            row.child(
+                            row.child(step_in(
+                                "sidebar-search-clear-in",
                                 icon_button(
                                     "sidebar-search-clear",
                                     p,
@@ -193,8 +191,17 @@ pub(super) fn sidebar(
                                         cx.stop_propagation();
                                     },
                                 )),
-                            )
-                        }),
+                                2.0,
+                                rm,
+                            ))
+                        })
+                        .with_spring(
+                            "sidebar-search-focus",
+                            spring_bool(Springs::SNAPPY, search_focused, rm),
+                            move |el, phase| {
+                                el.bg(phase.interpolate_clamped(search_rest_bg, search_focus_bg))
+                            },
+                        ),
                 )
                 .child(
                     icon_button(
@@ -231,7 +238,8 @@ pub(super) fn sidebar(
                 ),
         )
         .when_some(model.scoped_project_name.clone(), |col, scope_name| {
-            col.child(
+            col.child(step_in(
+                "sidebar-clear-scope-in",
                 div().flex().px(rem(4.0)).child(
                     button(
                         "sidebar-clear-scope",
@@ -248,7 +256,9 @@ pub(super) fn sidebar(
                         cx.notify();
                     })),
                 ),
-            )
+                3.0,
+                rm,
+            ))
         });
 
     // 3. Scrollable list with T3 Code's 0.75rem top/bottom scroll-fade overlays.
@@ -264,15 +274,20 @@ pub(super) fn sidebar(
         .gap(rem(2.0));
 
     if let ConnectionState::Disconnected(reason) = &shell.state.connection {
-        list = list.child(div().mb(rem(6.0)).child(alert(
-            "sidebar-disconnected-alert",
-            p,
-            AlertVariant::Error,
-            Some(Icon::CircleAlert),
-            "Codex disconnected",
-            Some(reason.clone()),
-            None,
-        )));
+        list = list.child(step_in_block(
+            "sidebar-disc-in",
+            div().mb(rem(6.0)).child(alert(
+                "sidebar-disconnected-alert",
+                p,
+                AlertVariant::Error,
+                Some(Icon::CircleAlert),
+                "Codex disconnected",
+                Some(reason.clone()),
+                None,
+            )),
+            4.0,
+            rm,
+        ));
     } else if shell.state.loading_threads && shell.state.threads.is_empty() {
         list = list.child(
             div()
@@ -348,48 +363,58 @@ pub(super) fn sidebar(
 
     if model.total_matches == 0 && !shell.state.loading_threads {
         if has_query {
-            list = list.child(empty_state(
-                p,
-                EmptySize::Compact,
-                Some(Icon::Search),
-                "No matches",
-                "No recent thread titles matched your search.",
-                Some(
-                    button(
-                        "sidebar-empty-clear",
-                        p,
-                        ButtonVariant::Outline,
-                        ButtonSize::Xs,
-                        Some("Clear search"),
-                        None,
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx)))
-                    .into_any_element(),
+            list = list.child(step_in_block(
+                "sidebar-empty-search-in",
+                empty_state(
+                    p,
+                    EmptySize::Compact,
+                    Some(Icon::Search),
+                    "No matches",
+                    "No recent thread titles matched your search.",
+                    Some(
+                        button(
+                            "sidebar-empty-clear",
+                            p,
+                            ButtonVariant::Outline,
+                            ButtonSize::Xs,
+                            Some("Clear search"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx)))
+                        .into_any_element(),
+                    ),
                 ),
+                4.0,
+                rm,
             ));
         } else if shell.state.connection.is_connected() && model.projects.is_empty() {
-            list = list.child(empty_state(
-                p,
-                EmptySize::Compact,
-                Some(Icon::MessageSquare),
-                "No projects yet",
-                "Add a project folder to start working with Codex.",
-                Some(
-                    button(
-                        "sidebar-empty-add",
-                        p,
-                        ButtonVariant::Outline,
-                        ButtonSize::Xs,
-                        Some("Add project"),
-                        Some(Icon::Plus),
-                        false,
-                    )
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)),
-                    )
-                    .into_any_element(),
+            list = list.child(step_in_block(
+                "sidebar-empty-proj-in",
+                empty_state(
+                    p,
+                    EmptySize::Compact,
+                    Some(Icon::MessageSquare),
+                    "No projects yet",
+                    "Add a project folder to start working with Codex.",
+                    Some(
+                        button(
+                            "sidebar-empty-add",
+                            p,
+                            ButtonVariant::Outline,
+                            ButtonSize::Xs,
+                            Some("Add project"),
+                            Some(Icon::Plus),
+                            false,
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)),
+                        )
+                        .into_any_element(),
+                    ),
                 ),
+                4.0,
+                rm,
             ));
         }
     }
@@ -592,89 +617,97 @@ pub(super) fn sidebar(
         .px(Layout::SIDEBAR_CONTENT_INSET)
         .pt(rem(4.0))
         .pb(Layout::SIDEBAR_CONTENT_INSET)
-        .child(if shell.state.route.is_utility() {
-            button(
-                "sidebar-back-main",
-                p,
-                ButtonVariant::Ghost,
-                ButtonSize::Sm,
-                Some("Back"),
-                Some(Icon::ArrowLeft),
-                false,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.state.route = ShellRoute::Thread;
-                cx.notify();
-            }))
-            .into_any_element()
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .gap(rem(2.0))
-                .child(
-                    icon_button(
-                        "footer-settings",
-                        p,
-                        ButtonVariant::GhostMuted,
-                        ButtonSize::Icon,
-                        Icon::Settings,
-                        "Settings",
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.state.route = ShellRoute::Settings;
-                        cx.notify();
-                    })),
+        .child(step_in(
+            (
+                "sidebar-footer-mode",
+                usize::from(shell.state.route.is_utility()),
+            ),
+            if shell.state.route.is_utility() {
+                button(
+                    "sidebar-back-main",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Sm,
+                    Some("Back"),
+                    Some(Icon::ArrowLeft),
+                    false,
                 )
-                .child(
-                    icon_button(
-                        "footer-usage",
-                        p,
-                        ButtonVariant::GhostMuted,
-                        ButtonSize::Icon,
-                        Icon::ChartNoAxesColumn,
-                        "Usage",
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.state.route = ShellRoute::Usage;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    icon_button(
-                        "footer-extensions",
-                        p,
-                        ButtonVariant::GhostMuted,
-                        ButtonSize::Icon,
-                        Icon::Plug,
-                        "Skills, Plugins & MCP",
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.state.route = ShellRoute::Extensions;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    icon_button(
-                        "footer-theme",
-                        p,
-                        ButtonVariant::GhostMuted,
-                        ButtonSize::Icon,
-                        if shell.theme.is_dark() {
-                            Icon::Sun
-                        } else {
-                            Icon::Moon
-                        },
-                        "Toggle theme",
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))),
-                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.state.route = ShellRoute::Thread;
+                    cx.notify();
+                }))
                 .into_any_element()
-        })
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(rem(2.0))
+                    .child(
+                        icon_button(
+                            "footer-settings",
+                            p,
+                            ButtonVariant::GhostMuted,
+                            ButtonSize::Icon,
+                            Icon::Settings,
+                            "Settings",
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.route = ShellRoute::Settings;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        icon_button(
+                            "footer-usage",
+                            p,
+                            ButtonVariant::GhostMuted,
+                            ButtonSize::Icon,
+                            Icon::ChartNoAxesColumn,
+                            "Usage",
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.route = ShellRoute::Usage;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        icon_button(
+                            "footer-extensions",
+                            p,
+                            ButtonVariant::GhostMuted,
+                            ButtonSize::Icon,
+                            Icon::Plug,
+                            "Skills, Plugins & MCP",
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.route = ShellRoute::Extensions;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        icon_button(
+                            "footer-theme",
+                            p,
+                            ButtonVariant::GhostMuted,
+                            ButtonSize::Icon,
+                            if shell.theme.is_dark() {
+                                Icon::Sun
+                            } else {
+                                Icon::Moon
+                            },
+                            "Toggle theme",
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))),
+                    )
+                    .into_any_element()
+            },
+            3.0,
+            rm,
+        ))
         .when_some(shell.preview_scenario, |row, scenario| {
             row.child(
                 button(
@@ -843,15 +876,24 @@ fn thread_row(
                                 .text_color(rgba(title_fg))
                                 .child(thread.title.clone()),
                         )
-                        // Relative time fades cleanly when the overlaid `...` trigger appears (zero layout jump!).
+                        // Relative time smoothly fades when the overlaid `...` trigger appears (zero layout jump!).
                         .when_some(meta.relative_time.clone(), |row, time| {
+                            let time_id = SharedString::from(format!("row-time:{}:{}", id.0, id.1));
                             row.child(
                                 div()
                                     .flex_shrink_0()
                                     .text_size(TypeScale::XS2)
                                     .text_color(rgba(p.sidebar_muted_foreground))
-                                    .opacity(if hovered || menu_open { 0.0 } else { 1.0 })
-                                    .child(time),
+                                    .child(time)
+                                    .with_spring(
+                                        time_id,
+                                        spring_bool(
+                                            Springs::SNAPPY,
+                                            !(hovered || menu_open),
+                                            reduced_motion,
+                                        ),
+                                        |el, phase| el.opacity(phase.interpolate_clamped(0.0, 1.0)),
+                                    ),
                             )
                         }),
                 )
@@ -893,26 +935,34 @@ fn thread_row(
         )
         // Overlaid trailing `...` menu button (never shifts row text!).
         .when(hovered || menu_open, |wrapper| {
+            let more_anim_id = SharedString::from(format!("row-more-in:{}:{}", id.0, id.1));
             wrapper.child(
-                div().absolute().top(rem(6.0)).right(rem(6.0)).child(
-                    icon_button(
-                        (id.0, id.1 * 10 + 9),
-                        p,
-                        ButtonVariant::GhostMuted,
-                        ButtonSize::IconXs,
-                        Icon::Ellipsis,
-                        "Thread actions",
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_thread_menu(
-                            thread_id_menu.clone(),
-                            ThreadMenuAnchor::Sidebar,
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    })),
-                ),
+                div()
+                    .absolute()
+                    .top(rem(6.0))
+                    .right(rem(6.0))
+                    .child(step_in(
+                        more_anim_id,
+                        icon_button(
+                            (id.0, id.1 * 10 + 9),
+                            p,
+                            ButtonVariant::GhostMuted,
+                            ButtonSize::IconXs,
+                            Icon::Ellipsis,
+                            "Thread actions",
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_thread_menu(
+                                thread_id_menu.clone(),
+                                ThreadMenuAnchor::Sidebar,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        })),
+                        2.0,
+                        reduced_motion,
+                    )),
             )
         })
 }

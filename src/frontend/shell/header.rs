@@ -11,7 +11,7 @@ use gpui::{AnimationExt, Context, Div, Window, WindowControlArea, div, prelude::
 
 use crate::frontend::{
     icons::{Icon, brand_mark, icon},
-    motion::{Springs, spring_bool},
+    motion::{Springs, animated_flip_chevron, spring_bg_layer, spring_bool, step_in},
     primitives::{ButtonSize, ButtonVariant, InputSize, InputState, icon_button, input_frame},
     state::{ShellRoute, project_display_name},
     theme::{Layout, Palette, Radius, TypeScale, rem},
@@ -32,154 +32,181 @@ pub(super) fn chat_header(
     let is_renaming =
         shell.renaming_thread.is_some() && shell.renaming_thread == shell.state.selected_thread;
 
-    let collapsed_inset = div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap(rem(8.0))
-        .when(!sidebar_visible, |row| {
-            row.child(
-                icon_button(
-                    "header-toggle-sidebar",
-                    p,
-                    ButtonVariant::Ghost,
-                    ButtonSize::IconSm,
-                    Icon::PanelLeft,
-                    "Show sidebar",
-                    false,
+    let rm = shell.state.prefs.reduced_motion;
+    let route_tag: usize = match shell.state.route {
+        ShellRoute::Thread => 0,
+        ShellRoute::Settings => 1,
+        ShellRoute::Usage => 2,
+        ShellRoute::Extensions => 3,
+    };
+
+    let collapsed_inset = if sidebar_visible {
+        div().flex().flex_shrink_0().into_any_element()
+    } else {
+        step_in(
+            "header-collapsed-inset",
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(rem(8.0))
+                .child(
+                    icon_button(
+                        "header-toggle-sidebar",
+                        p,
+                        ButtonVariant::Ghost,
+                        ButtonSize::IconSm,
+                        Icon::PanelLeft,
+                        "Show sidebar",
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
-            )
-            .child(brand_mark(18.0, p))
-        });
+                .child(brand_mark(18.0, p)),
+            4.0,
+            rm,
+        )
+    };
 
     let left_content = if shell.state.route != ShellRoute::Thread {
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(rem(8.0))
-            .text_size(TypeScale::SM)
-            .font_weight(TypeScale::WEIGHT_MEDIUM)
-            .text_color(rgba(p.foreground))
-            .child(shell.state.route.label())
+        step_in(
+            ("header-route", route_tag),
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(rem(8.0))
+                .text_size(TypeScale::SM)
+                .font_weight(TypeScale::WEIGHT_MEDIUM)
+                .text_color(rgba(p.foreground))
+                .child(shell.state.route.label()),
+            3.0,
+            rm,
+        )
     } else {
         // WorkspaceBreadcrumb (`gap-3 text-sm font-medium`).
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(rem(10.0))
-            .text_size(TypeScale::SM)
-            .font_weight(TypeScale::WEIGHT_MEDIUM)
-            .when_some(project_name, |row, name| {
-                let focus_ring = p.focus_ring_inset();
-                row.child(
-                    div()
-                        .id("breadcrumb-project")
-                        .role(gpui::Role::Button)
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap(rem(6.0))
-                        .max_w(rem(200.0))
-                        .px(rem(4.0))
-                        .py(rem(2.0))
-                        .rounded(Radius::SM)
-                        .text_color(rgba(p.muted_foreground))
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(rgba(p.foreground)))
-                        .focus_visible(move |s| s.shadow(focus_ring.clone()))
-                        // Mirrors `data-abandons-rename` in ChatHeader.tsx:355.
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, _| {
-                                this.abandon_rename_on_blur = true;
-                            }),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.renaming_thread = None;
-                            this.start_new_thread(window, cx);
-                        }))
-                        .child(icon(Icon::Folder, rem(14.0), p.muted_foreground))
-                        .child(div().min_w_0().truncate().child(name)),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(rgba(p.muted_foreground))
-                        .child("/"),
-                )
-            })
-            .child(if is_renaming {
-                div()
-                    .flex_1()
-                    .min_w(rem(140.0))
-                    .max_w(rem(420.0))
-                    .child(
-                        input_frame(p, InputSize::Compact, InputState::Focused)
-                            .child(shell.rename_input.clone()),
+        step_in(
+            ("header-route", route_tag),
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(rem(10.0))
+                .text_size(TypeScale::SM)
+                .font_weight(TypeScale::WEIGHT_MEDIUM)
+                .when_some(project_name, |row, name| {
+                    let focus_ring = p.focus_ring_inset();
+                    row.child(
+                        div()
+                            .id("breadcrumb-project")
+                            .role(gpui::Role::Button)
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(rem(6.0))
+                            .max_w(rem(200.0))
+                            .px(rem(4.0))
+                            .py(rem(2.0))
+                            .rounded(Radius::SM)
+                            .text_color(rgba(p.muted_foreground))
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(rgba(p.foreground)))
+                            .focus_visible(move |s| s.shadow(focus_ring.clone()))
+                            // Mirrors `data-abandons-rename` in ChatHeader.tsx:355.
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, _| {
+                                    this.abandon_rename_on_blur = true;
+                                }),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.renaming_thread = None;
+                                this.start_new_thread(window, cx);
+                            }))
+                            .child(icon(Icon::Folder, rem(14.0), p.muted_foreground))
+                            .child(div().min_w_0().truncate().child(name)),
                     )
-                    .into_any_element()
-            } else if let Some(title) = thread_title {
-                let focus_ring = p.focus_ring_inset();
-                let show_chevron = shell.title_hovered || shell.thread_menu_target.is_some();
-                div()
-                    .id("breadcrumb-title-button")
-                    .role(gpui::Role::Button)
-                    .flex()
-                    .min_w_0()
-                    .max_w(rem(460.0))
-                    .items_center()
-                    .gap(rem(4.0))
-                    .px(rem(4.0))
-                    .py(rem(2.0))
-                    .rounded(Radius::SM)
-                    .text_color(rgba(p.foreground))
-                    .cursor_pointer()
-                    .focus_visible(move |s| s.shadow(focus_ring.clone()))
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        this.title_hovered = *hovered;
-                        cx.notify();
-                    }))
-                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                        let Some(id) = this.state.selected_thread.clone() else {
-                            return;
-                        };
-                        if event.click_count() >= 2 {
-                            this.thread_menu_target = None;
-                            this.begin_rename(id, window, cx);
-                        } else {
-                            this.toggle_thread_menu(id, super::ThreadMenuAnchor::Header, cx);
-                        }
-                    }))
-                    .child(div().min_w_0().truncate().child(title))
-                    // Always present to avoid width jump; smoothly fades opacity via spring (ChatHeader.tsx:447-451).
                     .child(
                         div()
                             .flex_shrink_0()
-                            .with_spring(
-                                "header-title-chevron",
-                                spring_bool(
-                                    Springs::SNAPPY,
-                                    show_chevron,
-                                    shell.state.prefs.reduced_motion,
-                                ),
-                                |el, phase| el.opacity(phase.interpolate_clamped(0.0, 1.0)),
-                            )
-                            .child(icon(Icon::ChevronDown, rem(14.0), p.muted_foreground)),
+                            .text_color(rgba(p.muted_foreground))
+                            .child("/"),
                     )
-                    .into_any_element()
-            } else {
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgba(p.foreground))
-                    .child("New thread")
-                    .into_any_element()
-            })
+                })
+                .child(if is_renaming {
+                    step_in(
+                        "header-rename-in",
+                        div().flex_1().min_w(rem(140.0)).max_w(rem(420.0)).child(
+                            input_frame(p, InputSize::Compact, InputState::Focused)
+                                .child(shell.rename_input.clone()),
+                        ),
+                        3.0,
+                        rm,
+                    )
+                } else if let Some(title) = thread_title {
+                    let focus_ring = p.focus_ring_inset();
+                    let menu_open = shell.thread_menu_target.is_some();
+                    let show_chevron = shell.title_hovered || menu_open;
+                    div()
+                        .id("breadcrumb-title-button")
+                        .role(gpui::Role::Button)
+                        .flex()
+                        .min_w_0()
+                        .max_w(rem(460.0))
+                        .items_center()
+                        .gap(rem(4.0))
+                        .px(rem(4.0))
+                        .py(rem(2.0))
+                        .rounded(Radius::SM)
+                        .text_color(rgba(p.foreground))
+                        .cursor_pointer()
+                        .focus_visible(move |s| s.shadow(focus_ring.clone()))
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            this.title_hovered = *hovered;
+                            cx.notify();
+                        }))
+                        .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                            let Some(id) = this.state.selected_thread.clone() else {
+                                return;
+                            };
+                            if event.click_count() >= 2 {
+                                this.thread_menu_target = None;
+                                this.begin_rename(id, window, cx);
+                            } else {
+                                this.toggle_thread_menu(id, super::ThreadMenuAnchor::Header, cx);
+                            }
+                        }))
+                        .child(div().min_w_0().truncate().child(title))
+                        // Always present to avoid width jump; smoothly fades opacity & flips on open.
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .child(animated_flip_chevron(
+                                    "header-title-chevron-flip",
+                                    icon(Icon::ChevronDown, rem(14.0), p.muted_foreground),
+                                    menu_open,
+                                    rm,
+                                ))
+                                .with_spring(
+                                    "header-title-chevron",
+                                    spring_bool(Springs::SNAPPY, show_chevron, rm),
+                                    |el, phase| el.opacity(phase.interpolate_clamped(0.0, 1.0)),
+                                ),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgba(p.foreground))
+                        .child("New thread")
+                        .into_any_element()
+                }),
+            3.0,
+            rm,
+        )
     };
 
     div()
@@ -212,41 +239,61 @@ pub(super) fn chat_header(
                 .gap(rem(2.0))
                 .pr(rem(6.0))
                 .child(
-                    icon_button(
-                        "header-toggle-terminal",
-                        p,
-                        if shell.terminal.open {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::GhostMuted
-                        },
-                        ButtonSize::IconSm,
-                        Icon::Terminal,
-                        "Toggle terminal (Ctrl+`)",
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_terminal(window, cx);
-                    })),
+                    div()
+                        .relative()
+                        .rounded(Radius::LG)
+                        .child(spring_bg_layer(
+                            "hdr-term-bg",
+                            Radius::LG,
+                            shell.terminal.open,
+                            0x0000_0000,
+                            p.secondary,
+                            rm,
+                        ))
+                        .child(
+                            icon_button(
+                                "header-toggle-terminal",
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconSm,
+                                Icon::Terminal,
+                                "Toggle terminal (Ctrl+`)",
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.toggle_terminal(window, cx);
+                                },
+                            )),
+                        ),
                 )
                 .child(
-                    icon_button(
-                        "header-toggle-right-panel",
-                        p,
-                        if shell.right_panel.open {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::GhostMuted
-                        },
-                        ButtonSize::IconSm,
-                        Icon::PanelRight,
-                        "Toggle right panel (Ctrl+])",
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.right_panel.open = !this.right_panel.open;
-                        cx.notify();
-                    })),
+                    div()
+                        .relative()
+                        .rounded(Radius::LG)
+                        .child(spring_bg_layer(
+                            "hdr-rp-bg",
+                            Radius::LG,
+                            shell.right_panel.open,
+                            0x0000_0000,
+                            p.secondary,
+                            rm,
+                        ))
+                        .child(
+                            icon_button(
+                                "header-toggle-right-panel",
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconSm,
+                                Icon::PanelRight,
+                                "Toggle right panel (Ctrl+])",
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.right_panel.open = !this.right_panel.open;
+                                cx.notify();
+                            })),
+                        ),
                 ),
         )
         .child(caption_buttons(window, p))

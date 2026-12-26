@@ -342,7 +342,6 @@ pub(crate) fn flip_chevron_radians(phase: f32) -> f32 {
 
 /// Animates a `ChevronDown` SVG smoothly between `0deg` (closed) and `180deg` (open)
 /// using a velocity-preserving spring under a stable `ElementId`.
-#[allow(dead_code)]
 pub(crate) fn animated_flip_chevron(
     id: impl Into<ElementId>,
     chevron_down: Svg,
@@ -383,7 +382,6 @@ pub(crate) fn animated_swap(
 /// Absolute full-bleed spring background layer placed as the FIRST child inside a
 /// `.relative()` tab, pill, nav row, or segmented control so callers retain full
 /// `Stateful<Div>` chaining (`.on_click`, `.on_hover`, `.hover`, `.child`).
-#[allow(dead_code)]
 pub(crate) fn spring_bg_layer(
     id: impl Into<ElementId>,
     radius: impl Into<AbsoluteLength> + Clone,
