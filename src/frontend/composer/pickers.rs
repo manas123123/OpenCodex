@@ -7,12 +7,15 @@
 //! - `apps/web/src/components/chat/ComposerFooterControls.tsx` (`ComposerPermissionsSection`)
 //! - `apps/web/src/components/chat/ComposerControl.tsx`
 
-use gpui::{AnyElement, Context, Div, Stateful, div, prelude::*, px, rgba};
+use gpui::{
+    AnimationExt, AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgba,
+};
 
 use crate::{
     codex::Access,
     frontend::{
         icons::{Icon, icon},
+        motion::{Springs, spring_bool, spring_f32},
         primitives::{
             BadgeSize, BadgeVariant, Orientation, animated_overlay, badge, popover_surface,
             separator,
@@ -27,10 +30,20 @@ use super::model::{
 };
 
 /// Rising whole-pixel bar glyph matching T3 Code `EffortGlyph.tsx:16-80`.
-pub(crate) fn effort_glyph(efforts: &[String], active: &str, p: &Palette) -> Div {
+/// Smoothly animates bar heights and fills via `Springs::METER` under stable prefix IDs.
+pub(crate) fn effort_glyph(
+    id_prefix: &str,
+    efforts: &[String],
+    active: &str,
+    p: &Palette,
+    reduced_motion: bool,
+) -> Div {
     let bars = effort_bars(efforts, active);
-    let filled_color = p.foreground;
-    let empty_color = with_alpha(p.foreground, if p.is_dark { 0x38 } else { 0x2E });
+    let filled_color = rgba(p.foreground);
+    let empty_color = rgba(with_alpha(
+        p.foreground,
+        if p.is_dark { 0x38 } else { 0x2E },
+    ));
 
     let mut row = div()
         .flex()
@@ -40,17 +53,22 @@ pub(crate) fn effort_glyph(efforts: &[String], active: &str, p: &Palette) -> Div
         .gap(px(1.5))
         .flex_shrink_0();
 
-    for bar in bars {
+    for (idx, bar) in bars.into_iter().enumerate() {
+        let h_id = SharedString::from(format!("{id_prefix}-h-{idx}"));
+        let c_id = SharedString::from(format!("{id_prefix}-c-{idx}"));
         row = row.child(
             div()
                 .w(px(2.0))
-                .h(px(bar.height_px))
-                .rounded(px(1.0))
-                .bg(rgba(if bar.filled {
-                    filled_color
-                } else {
-                    empty_color
-                })),
+                .child(div().size_full().rounded(px(1.0)).with_spring(
+                    c_id,
+                    spring_bool(Springs::METER, bar.filled, reduced_motion),
+                    move |el, phase| el.bg(phase.interpolate_clamped(empty_color, filled_color)),
+                ))
+                .with_spring(
+                    h_id,
+                    spring_f32(Springs::METER, bar.height_px, reduced_motion),
+                    |el, h| el.h(px(h.max(1.0))),
+                ),
         );
     }
 
@@ -137,7 +155,13 @@ pub(crate) fn model_effort_trigger(
             .child(label),
     )
     .when(!efforts.is_empty(), |chip| {
-        chip.child(effort_glyph(&efforts, &active_effort, p))
+        chip.child(effort_glyph(
+            "trigger-eff",
+            &efforts,
+            &active_effort,
+            p,
+            shell.state.prefs.reduced_motion,
+        ))
     })
     .child(icon(
         if open {
@@ -324,7 +348,13 @@ pub(crate) fn model_effort_popover(
                     this.composer.select_effort(&effort_clone);
                     cx.notify();
                 }))
-                .child(effort_glyph(&active_efforts, effort, p))
+                .child(effort_glyph(
+                    &format!("pop-eff-{effort}"),
+                    &active_efforts,
+                    effort,
+                    p,
+                    shell.state.prefs.reduced_motion,
+                ))
                 .child(effort_label(effort)),
         );
     }

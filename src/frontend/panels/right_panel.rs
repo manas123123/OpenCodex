@@ -375,7 +375,13 @@ fn details_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div
                 .gap(rem(6.0))
                 .child(model_name)
                 .when(!efforts.is_empty(), |r| {
-                    r.child(effort_glyph(&efforts, &active_effort, p))
+                    r.child(effort_glyph(
+                        "rp-eff",
+                        &efforts,
+                        &active_effort,
+                        p,
+                        shell.state.prefs.reduced_motion,
+                    ))
                 }),
         ))
         .child(meta_row(

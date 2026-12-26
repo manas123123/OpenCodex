@@ -11,13 +11,14 @@
 //! - `apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx`
 //! - `apps/web/src/components/chat/ThreadErrorBanner.tsx`
 
-use gpui::{AnyElement, Context, Div, div, prelude::*, px, rgba};
+use gpui::{AnimationExt, AnyElement, Context, Div, SharedString, div, prelude::*, px, rgba};
 
 use crate::frontend::{
     icons::{Icon, icon},
+    motion::{Springs, animated_chevron, spring_bool, step_in_block},
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, KbdVariant, animated_overlay, badge,
-        button, icon_button, kbd,
+        button, collapsible_content, icon_button, kbd,
     },
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -116,6 +117,7 @@ pub(crate) fn active_plan_banner(
     thread_key: &str,
     plan: &ActivePlanProgress,
     p: &Palette,
+    reduced_motion: bool,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
     let completed = plan.completed_count();
@@ -182,14 +184,11 @@ pub(crate) fn active_plan_banner(
                             .text_color(rgba(p.muted_foreground))
                             .child(format!("{completed}/{total}")),
                     )
-                    .child(icon(
-                        if plan.expanded {
-                            Icon::ChevronUp
-                        } else {
-                            Icon::ChevronDown
-                        },
-                        rem(13.0),
-                        p.muted_foreground,
+                    .child(animated_chevron(
+                        "active-plan-chev",
+                        icon(Icon::ChevronDown, rem(13.0), p.muted_foreground),
+                        plan.expanded,
+                        reduced_motion,
                     )),
             ),
     );
@@ -223,10 +222,19 @@ pub(crate) fn active_plan_banner(
                     .child(step.label.clone()),
             );
         }
-        content = content.child(list);
+        content = content.child(collapsible_content(
+            "active-plan-body",
+            list,
+            reduced_motion,
+        ));
     }
 
-    attached_drawer_shell(p.border, surface, content).into_any_element()
+    step_in_block(
+        "active-plan-banner-in",
+        attached_drawer_shell(p.border, surface, content),
+        6.0,
+        reduced_motion,
+    )
 }
 
 /// Inline Review Setup banner (`review/start`) tucked above the composer.
@@ -398,7 +406,13 @@ pub(crate) fn review_setup_banner(
                 ),
         );
 
-    Some(attached_drawer_shell(p.info_border, surface, body).into_any_element())
+    let rm = shell.state.prefs.reduced_motion;
+    Some(step_in_block(
+        "review-setup-banner-in",
+        attached_drawer_shell(p.info_border, surface, body),
+        6.0,
+        rm,
+    ))
 }
 
 /// Renders either the Pending Approval card or the Pending User-Input / MCP Form panel.
@@ -419,12 +433,13 @@ pub(crate) fn pending_approval_banner(
 /// Command / FileChange / Permissions approval banner matching
 /// `ComposerBanner.tsx` + `ComposerPendingApprovalActions.tsx`.
 fn pending_decision_panel(
-    _shell: &AppShell,
+    shell: &AppShell,
     thread_key: &str,
     approval: &PendingApprovalRequest,
     p: &Palette,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
+    let rm = shell.state.prefs.reduced_motion;
     let key_toggle = thread_key.to_owned();
     let key_approve = thread_key.to_owned();
     let key_decline = thread_key.to_owned();
@@ -492,20 +507,18 @@ fn pending_decision_panel(
                     .items_center()
                     .gap(rem(6.0))
                     .flex_shrink_0()
-                    .child(icon(
-                        if approval.expanded {
-                            Icon::ChevronUp
-                        } else {
-                            Icon::ChevronDown
-                        },
-                        rem(13.0),
-                        p.muted_foreground,
+                    .child(animated_chevron(
+                        "approval-banner-chev",
+                        icon(Icon::ChevronDown, rem(13.0), p.muted_foreground),
+                        approval.expanded,
+                        rm,
                     )),
             ),
     );
 
     if approval.expanded {
-        content = content.child(
+        content = content.child(collapsible_content(
+            "approval-banner-body",
             div()
                 .px(rem(14.0))
                 .pb(rem(10.0))
@@ -611,10 +624,16 @@ fn pending_decision_panel(
                                 ),
                         ),
                 ),
-        );
+            rm,
+        ));
     }
 
-    attached_drawer_shell(border_tint, surface, content).into_any_element()
+    step_in_block(
+        "pending-decision-banner-in",
+        attached_drawer_shell(border_tint, surface, content),
+        6.0,
+        rm,
+    )
 }
 
 /// Multi-question Tool User-Input / MCP Primitive Form banner matching
@@ -631,6 +650,7 @@ fn pending_user_input_panel(
     };
     let draft = approval.active_draft();
     let custom_active = draft.is_some_and(|d| !d.custom_text.trim().is_empty());
+    let rm = shell.state.prefs.reduced_motion;
     let total = approval.questions.len();
     let step = approval.question_index + 1;
 
@@ -714,14 +734,11 @@ fn pending_user_input_panel(
                                 .child(format!("{step}/{total}")),
                         )
                     })
-                    .child(icon(
-                        if approval.expanded {
-                            Icon::ChevronUp
-                        } else {
-                            Icon::ChevronDown
-                        },
-                        rem(13.0),
-                        p.muted_foreground,
+                    .child(animated_chevron(
+                        "pending-question-chev",
+                        icon(Icon::ChevronDown, rem(13.0), p.muted_foreground),
+                        approval.expanded,
+                        rm,
                     ))
                     .child(
                         icon_button(
@@ -777,11 +794,13 @@ fn pending_user_input_panel(
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_pending_question_option(&t_key, &q_id, &opt_val, cx);
                     }))
-                    .child(
-                        div()
-                            .pt(px(2.0))
-                            .child(option_indicator(multi, selected, p)),
-                    )
+                    .child(div().pt(px(2.0)).child(option_indicator(
+                        SharedString::from(format!("q-ind-{}-{}", approval.question_index, idx)),
+                        multi,
+                        selected,
+                        p,
+                        rm,
+                    )))
                     .child(
                         div()
                             .flex_1()
@@ -815,56 +834,80 @@ fn pending_user_input_panel(
             );
         }
 
-        let _ = shell;
-        content = content.child(
-            div()
-                .id("pending-question-scroll")
-                .px(rem(16.0))
-                .pb(rem(10.0))
-                .max_h(rem(220.0))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_size(TypeScale::SM)
-                        .line_height(rem(20.0))
-                        .text_color(rgba(p.foreground))
-                        .child(question.prompt.clone()),
-                )
-                .when(!question.options.is_empty(), |col| col.child(options_col))
-                .when_some(approval.validation_error.clone(), |col, err| {
-                    col.child(
+        let question_body = div()
+            .id("pending-question-scroll")
+            .px(rem(16.0))
+            .pb(rem(10.0))
+            .max_h(rem(220.0))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .child(step_in_block(
+                ("q-step", approval.question_index),
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
                         div()
-                            .mt(rem(6.0))
-                            .flex()
-                            .items_center()
-                            .gap(rem(6.0))
-                            .text_size(TypeScale::XS)
-                            .text_color(rgba(p.error_foreground))
-                            .child(icon(Icon::CircleAlert, rem(13.0), p.error_foreground))
-                            .child(err),
+                            .text_size(TypeScale::SM)
+                            .line_height(rem(20.0))
+                            .text_color(rgba(p.foreground))
+                            .child(question.prompt.clone()),
                     )
-                }),
-        );
+                    .when(!question.options.is_empty(), |col| col.child(options_col))
+                    .when_some(approval.validation_error.clone(), |col, err| {
+                        col.child(
+                            div()
+                                .mt(rem(6.0))
+                                .flex()
+                                .items_center()
+                                .gap(rem(6.0))
+                                .text_size(TypeScale::XS)
+                                .text_color(rgba(p.error_foreground))
+                                .child(icon(Icon::CircleAlert, rem(13.0), p.error_foreground))
+                                .child(err),
+                        )
+                    }),
+                4.0,
+                rm,
+            ));
+        content = content.child(collapsible_content(
+            "pending-question-body",
+            div().child(question_body),
+            rm,
+        ));
     }
 
-    attached_drawer_shell(border_tint, surface, content).into_any_element()
+    step_in_block(
+        "pending-question-banner-in",
+        attached_drawer_shell(border_tint, surface, content),
+        6.0,
+        rm,
+    )
 }
 
 /// Custom `OptionRadio` / checkbox indicator matching `ComposerPendingUserInputPanel.tsx:419-435`.
-fn option_indicator(multi: bool, checked: bool, p: &Palette) -> Div {
+fn option_indicator(
+    id: impl Into<gpui::ElementId>,
+    multi: bool,
+    checked: bool,
+    p: &Palette,
+    reduced_motion: bool,
+) -> impl IntoElement {
+    let off_border = rgba(p.input);
+    let on_border = rgba(p.primary);
+    let off_bg = rgba(p.input_surface);
+    let on_bg = rgba(p.primary);
+
     let base = div()
         .size(rem(16.0))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .border_1()
-        .border_color(rgba(if checked { p.primary } else { p.input }))
-        .bg(rgba(if checked { p.primary } else { p.input_surface }));
+        .border_1();
 
-    if multi {
+    let shaped = if multi {
         base.rounded(Radius::SM).when(checked, |b| {
             b.child(icon(Icon::Check, rem(11.0), p.primary_foreground))
         })
@@ -877,5 +920,14 @@ fn option_indicator(multi: bool, checked: bool, p: &Palette) -> Div {
                     .bg(rgba(p.primary_foreground)),
             )
         })
-    }
+    };
+
+    shaped.with_spring(
+        id,
+        spring_bool(Springs::SNAPPY, checked, reduced_motion),
+        move |el, phase| {
+            el.border_color(phase.interpolate_clamped(off_border, on_border))
+                .bg(phase.interpolate_clamped(off_bg, on_bg))
+        },
+    )
 }

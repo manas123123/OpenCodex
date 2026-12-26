@@ -517,7 +517,13 @@ fn composer_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -
                     this.composer.select_effort(&effort_owned);
                     cx.notify();
                 }))
-                .child(effort_glyph(&efforts, effort, p))
+                .child(effort_glyph(
+                    &format!("set-eff-{effort}"),
+                    &efforts,
+                    effort,
+                    p,
+                    shell.state.prefs.reduced_motion,
+                ))
                 .child(effort_label(effort)),
         );
     }

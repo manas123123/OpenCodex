@@ -8,10 +8,13 @@
 //! - `apps/web/src/components/chat/ComposerPrimaryActions.tsx`
 //! - `apps/web/src/components/chat/ChatComposer.tsx`
 
-use gpui::{AnyElement, Context, Div, Focusable, Window, div, prelude::*, rgba};
+use gpui::{
+    AnimationExt, AnyElement, Context, Div, Focusable, SharedString, Window, div, prelude::*, rgba,
+};
 
 use crate::frontend::{
     icons::{Icon, brand_mark, icon},
+    motion::{Springs, spring_bool, step_in},
     primitives::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button, icon_button},
     shell::AppShell,
     state::project_display_name,
@@ -188,20 +191,19 @@ fn composer_column(
     } else if let Some(review_el) = review_setup_banner(shell, p, cx) {
         Some(review_el)
     } else {
-        active_plan.map(|plan| active_plan_banner(&thread_key, plan, p, cx))
+        active_plan.map(|plan| active_plan_banner(&thread_key, plan, p, rm, cx))
     };
 
     let bytes = draft.prompt_bytes();
     let over_limit = draft.exceeds_prompt_limit();
     let near_limit = bytes > (MAX_PROMPT_BYTES * 85) / 100;
 
-    let card_border = if over_limit {
+    let rest_border = rgba(if over_limit { p.error_border } else { p.border });
+    let focus_border = rgba(if over_limit {
         p.error_border
-    } else if editor_focused {
-        with_alpha(p.ring, if p.is_dark { 0x99 } else { 0x80 })
     } else {
-        p.border
-    };
+        with_alpha(p.ring, if p.is_dark { 0x99 } else { 0x80 })
+    });
 
     let card = div()
         .id("composer-main-surface")
@@ -209,7 +211,6 @@ fn composer_column(
         .rounded(Radius::X2L)
         .bg(rgba(p.card))
         .border_1()
-        .border_color(rgba(card_border))
         .on_click(cx.listener(|this, _, window, cx| {
             this.composer_editor.focus_handle(cx).focus(window, cx);
         }))
@@ -232,7 +233,7 @@ fn composer_column(
                 .flex_col()
                 .gap(rem(8.0))
                 .when(!draft.attachments.is_empty(), |body| {
-                    body.child(attachment_strip(&thread_key, &draft.attachments, p, cx))
+                    body.child(attachment_strip(&thread_key, &draft.attachments, p, rm, cx))
                 })
                 .child(shell.composer_editor.clone()),
         )
@@ -287,7 +288,12 @@ fn composer_column(
             connected,
             p,
             cx,
-        ));
+        ))
+        .with_spring(
+            "composer-focus-ring",
+            spring_bool(Springs::SNAPPY, editor_focused, rm),
+            move |el, phase| el.border_color(phase.interpolate_clamped(rest_border, focus_border)),
+        );
 
     div()
         .relative()
@@ -308,63 +314,64 @@ fn attachment_strip(
     thread_key: &str,
     attachments: &[DraftAttachment],
     p: &Palette,
+    reduced_motion: bool,
     cx: &mut Context<AppShell>,
 ) -> Div {
     let mut row = div().flex().flex_wrap().items_center().gap(rem(6.0));
     for (idx, att) in attachments.iter().enumerate() {
         let key = thread_key.to_owned();
         let id = att.id.clone();
+        let anim_id = SharedString::from(format!("att-in:{id}"));
         let kind_icon = match att.kind {
             AttachmentKind::Image => Icon::Image,
             AttachmentKind::File => Icon::FileText,
         };
-        row = row.child(
-            div()
-                .id(("composer-att", idx))
-                .h(rem(32.0))
-                .pl(rem(8.0))
-                .pr(rem(4.0))
-                .rounded(Radius::LG)
-                .bg(rgba(p.secondary))
-                .border_1()
-                .border_color(rgba(p.border))
-                .flex()
-                .items_center()
-                .gap(rem(6.0))
-                .child(icon(kind_icon, rem(13.0), p.muted_foreground))
-                .child(
-                    div()
-                        .max_w(rem(160.0))
-                        .truncate()
-                        .text_size(TypeScale::XS)
-                        .font_weight(TypeScale::WEIGHT_MEDIUM)
-                        .text_color(rgba(p.foreground))
-                        .child(att.name.clone()),
+        let chip = div()
+            .id(("composer-att", idx))
+            .h(rem(32.0))
+            .pl(rem(8.0))
+            .pr(rem(4.0))
+            .rounded(Radius::LG)
+            .bg(rgba(p.secondary))
+            .border_1()
+            .border_color(rgba(p.border))
+            .flex()
+            .items_center()
+            .gap(rem(6.0))
+            .child(icon(kind_icon, rem(13.0), p.muted_foreground))
+            .child(
+                div()
+                    .max_w(rem(160.0))
+                    .truncate()
+                    .text_size(TypeScale::XS)
+                    .font_weight(TypeScale::WEIGHT_MEDIUM)
+                    .text_color(rgba(p.foreground))
+                    .child(att.name.clone()),
+            )
+            .child(
+                div()
+                    .font_family(FONT_MONO)
+                    .text_size(TypeScale::XS3)
+                    .text_color(rgba(p.muted_foreground))
+                    .child(att.formatted_size()),
+            )
+            .child(
+                icon_button(
+                    ("remove-att", idx),
+                    p,
+                    ButtonVariant::GhostMuted,
+                    ButtonSize::IconXs,
+                    Icon::X,
+                    "Remove attachment",
+                    false,
                 )
-                .child(
-                    div()
-                        .font_family(FONT_MONO)
-                        .text_size(TypeScale::XS3)
-                        .text_color(rgba(p.muted_foreground))
-                        .child(att.formatted_size()),
-                )
-                .child(
-                    icon_button(
-                        ("remove-att", idx),
-                        p,
-                        ButtonVariant::GhostMuted,
-                        ButtonSize::IconXs,
-                        Icon::X,
-                        "Remove attachment",
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.composer.draft_mut(&key).remove_attachment(&id);
-                        this.composer.inline_notice = None;
-                        cx.notify();
-                    })),
-                ),
-        );
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.composer.draft_mut(&key).remove_attachment(&id);
+                    this.composer.inline_notice = None;
+                    cx.notify();
+                })),
+            );
+        row = row.child(step_in(anim_id, chip, 4.0, reduced_motion));
     }
     row
 }
@@ -434,6 +441,7 @@ fn composer_footer_bar(
         .child(model_effort_trigger(shell, p, cx))
         .child(permissions_trigger(shell, p, cx));
 
+    let rm = shell.state.prefs.reduced_motion;
     // Pending multi-question navigation (`Back` + `Next` / `Submit`)
     if let Some(req) = question_flow {
         let can_back = req.question_index > 0;
@@ -459,7 +467,9 @@ fn composer_footer_bar(
             );
         }
 
-        right_controls = right_controls.child(
+        let q_mode_tag = usize::from(is_last);
+        right_controls = right_controls.child(step_in(
+            ("primary-q-mode", q_mode_tag),
             button(
                 "question-next-submit-btn",
                 p,
@@ -480,14 +490,21 @@ fn composer_footer_bar(
                     this.step_pending_question(&key_next, 1, cx);
                 }
             })),
-        );
+            3.0,
+            rm,
+        ));
     } else {
         // When a turn is running AND user typed a follow-up, show both Stop and Steer.
         if turn_running && mode == PrimaryActionMode::Steer {
-            right_controls = right_controls.child(stop_circle_button(p, cx));
+            right_controls = right_controls.child(step_in(
+                "primary-stop-split",
+                stop_circle_button(p, cx),
+                3.0,
+                rm,
+            ));
         }
 
-        right_controls = right_controls.child(primary_circle_button(mode, p, cx));
+        right_controls = right_controls.child(primary_circle_button(mode, p, rm, cx));
     }
 
     div()
@@ -533,15 +550,21 @@ fn stop_circle_button(p: &Palette, cx: &mut Context<AppShell>) -> AnyElement {
 fn primary_circle_button(
     mode: PrimaryActionMode,
     p: &Palette,
+    reduced_motion: bool,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
     match mode {
-        PrimaryActionMode::Stop => stop_circle_button(p, cx),
+        PrimaryActionMode::Stop => step_in(
+            "primary-mode-stop",
+            stop_circle_button(p, cx),
+            3.0,
+            reduced_motion,
+        ),
         PrimaryActionMode::Steer => {
             let bg = p.primary;
             let hover = p.primary_hover;
             let focus_ring = p.focus_ring_inset();
-            div()
+            let btn = div()
                 .id("composer-steer-btn")
                 .role(gpui::Role::Button)
                 .aria_label("Steer active turn")
@@ -564,16 +587,17 @@ fn primary_circle_button(
                     this.submit_composer(cx);
                 }))
                 .child(icon(Icon::CornerDownLeft, rem(13.0), p.primary_foreground))
-                .child("Steer")
-                .into_any_element()
+                .child("Steer");
+            step_in("primary-mode-steer", btn, 3.0, reduced_motion)
         }
         PrimaryActionMode::Send | PrimaryActionMode::SendDisabled => {
-            let disabled = mode == PrimaryActionMode::SendDisabled;
-            let bg = if disabled { p.muted } else { p.primary };
-            let fg = if disabled {
-                p.muted_foreground
-            } else {
+            let ready = mode == PrimaryActionMode::Send;
+            let disabled_bg = rgba(p.muted);
+            let ready_bg = rgba(p.primary);
+            let fg = if ready {
                 p.primary_foreground
+            } else {
+                p.muted_foreground
             };
             let hover = p.primary_hover;
 
@@ -584,25 +608,30 @@ fn primary_circle_button(
                 .aria_label("Send message")
                 .size(rem(32.0))
                 .rounded(Radius::FULL)
-                .bg(rgba(bg))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(icon(Icon::ArrowUp, rem(16.0), fg));
 
-            if disabled {
-                btn = btn.opacity(0.64);
-            } else {
+            if ready {
                 btn = btn
                     .cursor_pointer()
                     .focus_visible(move |s| s.shadow(focus_ring.clone()))
-                    .shadow(p.filled_button_shadows(bg))
+                    .shadow(p.filled_button_shadows(p.primary))
                     .hover(move |s| s.bg(rgba(hover)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.submit_composer(cx);
                     }));
             }
-            btn.into_any_element()
+            btn.with_spring(
+                "composer-send-ready",
+                spring_bool(Springs::SNAPPY, ready, reduced_motion),
+                move |el, phase| {
+                    el.bg(phase.interpolate_clamped(disabled_bg, ready_bg))
+                        .opacity(phase.interpolate_clamped(0.64, 1.0))
+                },
+            )
+            .into_any_element()
         }
         PrimaryActionMode::NextQuestion | PrimaryActionMode::SubmitAnswers => {
             div().into_any_element()
