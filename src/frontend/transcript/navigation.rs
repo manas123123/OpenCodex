@@ -14,15 +14,15 @@ use std::{
 
 use gpui::{
     AnimationExt, Bounds, Context, Div, FollowMode, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Render, SharedString, Stateful, Window, canvas, div,
-    fill, point, prelude::*, px, rgba, size,
+    MouseDownEvent, MouseMoveEvent, Pixels, SharedString, Window, canvas, div, fill, point,
+    prelude::*, px, rgba, size,
 };
 
 use crate::frontend::{
-    motion::{Springs, spring_bool},
+    motion::{Springs, spring_bool, step_in},
     primitives::popover_surface,
     shell::AppShell,
-    theme::{Palette, TypeScale, rem, with_alpha},
+    theme::{FONT_MONO, FONT_SANS, Palette, Radius, TypeScale, rem, with_alpha},
 };
 
 use super::model::{ThreadTranscript, TranscriptItem};
@@ -100,7 +100,7 @@ impl RailMotion {
         active: usize,
         p: &Palette,
         reduced_motion: bool,
-    ) -> Stateful<Div> {
+    ) -> gpui::Stateful<Div> {
         let draw = self.clone();
         let hovered = self.clone();
         let moved = self.clone();
@@ -186,6 +186,7 @@ pub(crate) struct TranscriptNavigation {
     pub(crate) rail: RailMotion,
     pub(crate) thumb_grab: Option<Pixels>,
     pub(crate) scrollbar_hovered: bool,
+    pub(crate) hovered_slot: Option<usize>,
     pub(crate) prompts: Vec<(usize, SharedString)>,
 }
 
@@ -242,23 +243,6 @@ fn prompt_hint(text: &str) -> SharedString {
         hint.push('…');
     }
     hint.into()
-}
-
-struct TurnHint {
-    text: SharedString,
-    palette: Palette,
-}
-
-impl Render for TurnHint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        popover_surface(&self.palette)
-            .max_w(rem(300.0))
-            .p(rem(10.0))
-            .text_size(TypeScale::XS)
-            .line_height(rem(17.0))
-            .text_color(rgba(self.palette.popover_foreground))
-            .child(self.text.clone())
-    }
 }
 
 /// Right-edge draggable overlay scrollbar styled with `p.scrollbar_thumb` /
@@ -373,41 +357,133 @@ pub(crate) fn turn_rail(shell: &AppShell, p: &Palette, cx: &mut Context<AppShell
     let active = (0..shown)
         .rfind(|slot| sample(*slot) <= current)
         .unwrap_or(0);
-    let palette_copy = *p;
     let rm = shell.state.prefs.reduced_motion;
+    let hovered_slot = shell.transcript_nav.hovered_slot.filter(|s| *s < shown);
 
-    dock.child(
-        shell
-            .transcript_nav
-            .rail
-            .view(shown, active, p, rm)
-            .children((0..shown).map(|slot| {
-                let (slot_ix, detail) = &prompts[sample(slot)];
-                let (slot_ix, detail) = (*slot_ix, detail.clone());
+    let rail_el = shell
+        .transcript_nav
+        .rail
+        .view(shown, active, p, rm)
+        .children((0..shown).map(|slot| {
+            let (slot_ix, detail) = &prompts[sample(slot)];
+            let (slot_ix, detail) = (*slot_ix, detail.clone());
+            div()
+                .id(("turn-marker", slot_ix))
+                .role(gpui::Role::Button)
+                .aria_label(detail)
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .cursor_pointer()
+                .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                    if *inside {
+                        if this.transcript_nav.hovered_slot != Some(slot) {
+                            this.transcript_nav.hovered_slot = Some(slot);
+                            cx.notify();
+                        }
+                    } else if this.transcript_nav.hovered_slot == Some(slot) {
+                        this.transcript_nav.hovered_slot = None;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.jump_transcript_to(Some(slot_ix), window, cx);
+                }))
+        }));
+
+    // Separate hover-guard wrapper (GPUI panics if `on_hover` is registered twice on one element).
+    // The preview card stays a sibling outside this wrapper so hovering it cannot extend the hitbox.
+    let rail_guard = div()
+        .id("turn-rail-hover-guard")
+        .w_full()
+        .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+            if !*inside && this.transcript_nav.hovered_slot.take().is_some() {
+                cx.notify();
+            }
+        }))
+        .child(rail_el);
+
+    let mut container = div()
+        .relative()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(rail_guard);
+
+    if let Some(slot) = hovered_slot {
+        let turn_idx = sample(slot);
+        let detail = prompts[turn_idx].1.clone();
+        let turn_num = turn_idx + 1;
+        let total_turns = prompts.len();
+        let is_current = slot == active;
+        let anchor_bottom = shown > 6 && slot + 3 >= shown;
+
+        let card = popover_surface(p)
+            .id("turn-hint-popover")
+            .w(rem(280.0))
+            .px(rem(12.0))
+            .py(rem(9.0))
+            .gap(rem(4.0))
+            .child(
                 div()
-                    .id(("turn-marker", slot_ix))
-                    .role(gpui::Role::Button)
-                    .aria_label(detail.clone())
                     .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .cursor_pointer()
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| TurnHint {
-                            text: detail.clone(),
-                            palette: palette_copy,
-                        })
-                        .into()
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.jump_transcript_to(Some(slot_ix), window, cx);
-                    }))
-            })),
-    )
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(rem(8.0))
+                    .child(
+                        div()
+                            .font_family(FONT_MONO)
+                            .text_size(TypeScale::XS3)
+                            .text_color(rgba(p.muted_foreground))
+                            .child(format!("Turn {turn_num} of {total_turns}")),
+                    )
+                    .when(is_current, |row| {
+                        row.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(rem(4.0))
+                                .text_size(TypeScale::XS3)
+                                .text_color(rgba(p.primary))
+                                .child(
+                                    div()
+                                        .size(rem(5.0))
+                                        .rounded(Radius::FULL)
+                                        .bg(rgba(p.primary)),
+                                )
+                                .child("Current"),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .font_family(FONT_SANS)
+                    .text_size(TypeScale::XS)
+                    .line_height(rem(17.0))
+                    .text_color(rgba(p.popover_foreground))
+                    .child(detail),
+            );
+
+        let positioned = div()
+            .absolute()
+            .left(rem(36.0))
+            .when(anchor_bottom, |d| d.bottom_0())
+            .when(!anchor_bottom, |d| {
+                d.top(rem((slot as f32 * TICK_STEP - 12.0).max(0.0)))
+            })
+            .child(step_in("turn-hint-card", card, 4.0, rm));
+
+        container = container.child(positioned);
+    }
+
+    dock.child(container)
 }
 
 impl AppShell {
     pub(crate) fn rebuild_transcript_prompts(&mut self) {
+        self.transcript_nav.hovered_slot = None;
         self.transcript_nav.prompts = self
             .active_transcript()
             .map(build_prompt_index)
