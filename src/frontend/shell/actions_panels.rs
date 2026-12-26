@@ -5,16 +5,11 @@ use std::time::Duration;
 use gpui::{Context, Focusable, Window};
 
 use crate::frontend::{
-    overlays::{ConfirmAction, ConfirmDialogState, ToastQueue, ToastTone},
-    panels::run_preview_command,
-    preview::{
-        PreviewScenario, build_scenario_state, populate_composer_fixtures,
-        populate_extensions_fixtures, populate_usage_fixtures,
-    },
-    transcript::model::TranscriptViewState,
+    overlays::{ConfirmAction, ConfirmDialogState, ToastTone},
+    preview::{self, PreviewScenario},
 };
 
-use super::{AppShell, BackendPort};
+use super::AppShell;
 
 impl AppShell {
     /// Keeps docked panels mounted only while open or during their close spring (~350ms),
@@ -94,10 +89,8 @@ impl AppShell {
         if cmd.trim().is_empty() {
             return;
         }
-        if matches!(self.backend, BackendPort::Preview) {
-            if let Some(tab) = self.terminal.active_tab_mut() {
-                run_preview_command(tab, &cmd);
-            }
+        if self.backend.is_preview() {
+            preview::actions::submit_terminal_command(self, &cmd);
         } else {
             self.state.notice = Some("Interactive host PTY connects in Phase 2.".into());
         }
@@ -106,13 +99,7 @@ impl AppShell {
 
     pub(crate) fn refresh_extensions_view(&mut self, cx: &mut Context<Self>) {
         if let Some(scenario) = self.preview_scenario {
-            populate_extensions_fixtures(scenario, &mut self.extensions);
-            self.push_toast(
-                ToastTone::Success,
-                "Extensions refreshed",
-                Some("Loaded preview Skills, Plugins, and MCP fixtures.".into()),
-                cx,
-            );
+            preview::actions::refresh_extensions(self, scenario, cx);
         } else {
             self.push_toast(
                 ToastTone::Info,
@@ -175,9 +162,7 @@ impl AppShell {
 
     pub(crate) fn refresh_usage_view(&mut self, cx: &mut Context<Self>) {
         if let Some(scenario) = self.preview_scenario {
-            populate_usage_fixtures(scenario, &mut self.usage);
-            self.usage.last_refreshed = "Refreshed just now (preview)".into();
-            self.push_toast(ToastTone::Success, "Usage telemetry refreshed", None, cx);
+            preview::actions::refresh_usage(self, scenario, cx);
         } else {
             self.push_toast(
                 ToastTone::Info,
@@ -194,48 +179,9 @@ impl AppShell {
         scenario: PreviewScenario,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(self.backend, BackendPort::Preview) {
+        if !self.backend.is_preview() {
             return;
         }
-        self.preview_stream_task = None;
-        self.preview_scenario = Some(scenario);
-        self.state = build_scenario_state(scenario, self.state.prefs.clone());
-        populate_composer_fixtures(scenario, &mut self.composer);
-        populate_usage_fixtures(scenario, &mut self.usage);
-        populate_extensions_fixtures(scenario, &mut self.extensions);
-        self.transcript_view = TranscriptViewState::default();
-        self.renaming_thread = None;
-        self.confirm_dialog = None;
-        self.shortcuts_open = false;
-        self.toasts = ToastQueue::default();
-        if scenario == PreviewScenario::Showcase {
-            self.right_panel.open = true;
-            self.terminal.open = true;
-            if let Some(tab) = self.terminal.active_tab_mut() {
-                tab.lines.clear();
-                run_preview_command(tab, "git status");
-                run_preview_command(tab, "cargo test");
-            }
-        } else if matches!(
-            scenario,
-            PreviewScenario::Empty | PreviewScenario::Disconnected
-        ) {
-            self.right_panel.open = false;
-            self.terminal.open = false;
-        }
-        self.sync_panel_mounts(cx);
-        self.close_popovers();
-        self.search_input.update(cx, |i, cx| i.clear(cx));
-        self.find_input.update(cx, |i, cx| i.clear(cx));
-        self.review_arg_input.update(cx, |i, cx| i.clear(cx));
-        self.sync_transcript_list();
-        self.sync_composer_editor_for_active_thread(cx);
-        self.push_toast(
-            ToastTone::Info,
-            format!("Preview: {}", scenario.label()),
-            None,
-            cx,
-        );
-        cx.notify();
+        preview::actions::switch_scenario(self, scenario, cx);
     }
 }

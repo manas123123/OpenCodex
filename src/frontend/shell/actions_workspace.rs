@@ -4,15 +4,13 @@ use std::time::Duration;
 
 use gpui::{Context, Focusable, PathPromptOptions, Window, px};
 
-use crate::{
-    codex::Event,
-    frontend::{
-        overlays::{ConfirmAction, ConfirmDialogState, ToastTone},
-        panels::RIGHT_PANEL_DEFAULT_WIDTH,
-        state::{
-            RenameCommit, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT, ThemePreference,
-            UI_SCALE_DEFAULT, resolve_rename_commit, step_ui_scale, ui_rem_px,
-        },
+use crate::frontend::{
+    overlays::{ConfirmAction, ConfirmDialogState, ToastTone},
+    panels::RIGHT_PANEL_DEFAULT_WIDTH,
+    preview,
+    state::{
+        RenameCommit, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT, ThemePreference,
+        UI_SCALE_DEFAULT, resolve_rename_commit, step_ui_scale, ui_rem_px,
     },
 };
 
@@ -256,7 +254,7 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn close_popovers(&mut self) {
+    pub(crate) fn close_popovers(&mut self) {
         self.thread_menu_target = None;
         self.scope_menu_open = false;
         self.scenario_menu_open = false;
@@ -310,11 +308,7 @@ impl AppShell {
                     }
                 }
                 BackendPort::Preview => {
-                    self.state.apply_event(Event::ThreadRenamed {
-                        id,
-                        name: title.clone(),
-                    });
-                    self.push_toast(ToastTone::Success, "Thread renamed", Some(title), cx);
+                    preview::actions::commit_rename(self, id, title, cx);
                 }
             },
             RenameCommit::RejectEmpty => {
@@ -340,14 +334,7 @@ impl AppShell {
                 }
             },
             BackendPort::Preview => {
-                self.state.apply_event(Event::ThreadArchived(id));
-                self.sync_transcript_list();
-                self.push_toast(
-                    ToastTone::Info,
-                    "Thread archived",
-                    Some("Removed from preview sidebar.".into()),
-                    cx,
-                );
+                preview::actions::archive_thread(self, id, cx);
             }
         }
         cx.notify();
@@ -355,13 +342,8 @@ impl AppShell {
 
     pub(crate) fn prompt_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popovers();
-        if matches!(self.backend, BackendPort::Preview) {
-            let idx = self.state.prefs.projects.len() + 1;
-            let sample = std::path::PathBuf::from(format!("C:/dev/preview-project-{idx}"));
-            self.state.add_project(sample);
-            self.state.notice = Some("Added preview project folder (fixture only)".into());
-            self.sync_transcript_list();
-            cx.notify();
+        if self.backend.is_preview() {
+            preview::actions::add_project(self, cx);
             return;
         }
         let picker = cx.prompt_for_paths(PathPromptOptions {

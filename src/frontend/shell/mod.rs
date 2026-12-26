@@ -62,11 +62,11 @@ pub(crate) use menus::ThreadMenuAnchor;
 use text_input::{SingleLineInput, TextInputEvent};
 
 pub(crate) struct AppShell {
-    pub(super) state: AppState,
+    pub(crate) state: AppState,
     pub(super) theme: ThemeMode,
     pub(in crate::frontend::shell) backend: BackendPort,
-    pub(super) preview_scenario: Option<PreviewScenario>,
-    pub(super) search_input: Entity<SingleLineInput>,
+    pub(crate) preview_scenario: Option<PreviewScenario>,
+    pub(crate) search_input: Entity<SingleLineInput>,
     pub(super) rename_input: Entity<SingleLineInput>,
     pub(crate) find_input: Entity<SingleLineInput>,
     pub(crate) review_arg_input: Entity<SingleLineInput>,
@@ -89,9 +89,9 @@ pub(crate) struct AppShell {
     pub(crate) transcript_view: TranscriptViewState,
     pub(crate) markdown_cache: MarkdownCache,
     pub(super) copy_reset_task: Option<gpui::Task<()>>,
-    pub(super) preview_stream_task: Option<gpui::Task<()>>,
-    pub(super) preview_turn_seq: usize,
-    pub(super) renaming_thread: Option<String>,
+    pub(crate) preview_stream_task: Option<gpui::Task<()>>,
+    pub(crate) preview_turn_seq: usize,
+    pub(crate) renaming_thread: Option<String>,
     pub(super) abandon_rename_on_blur: bool,
     pub(super) thread_menu_target: Option<String>,
     pub(super) thread_menu_anchor: ThreadMenuAnchor,

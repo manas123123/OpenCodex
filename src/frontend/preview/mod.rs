@@ -19,6 +19,7 @@ use super::{
     usage::model::{RateLimitGroup, RateWindowDisplay, ThreadTokenSnapshot, UsageState},
 };
 
+pub(crate) mod actions;
 mod transcripts;
 
 pub(crate) use transcripts::older_fixture_items;
