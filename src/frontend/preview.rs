@@ -30,14 +30,16 @@ use super::{
 pub(crate) enum PreviewScenario {
     #[default]
     Workspace,
+    Showcase,
     Approvals,
     Disconnected,
     Empty,
 }
 
 impl PreviewScenario {
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Workspace,
+        Self::Showcase,
         Self::Approvals,
         Self::Disconnected,
         Self::Empty,
@@ -46,6 +48,7 @@ impl PreviewScenario {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Workspace => "Active workspace",
+            Self::Showcase => "Full panels showcase",
             Self::Approvals => "Pending approval",
             Self::Disconnected => "Disconnected",
             Self::Empty => "Empty workspace",
@@ -91,7 +94,7 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
             state.loading_threads = false;
             state
         }
-        PreviewScenario::Workspace | PreviewScenario::Approvals => {
+        PreviewScenario::Workspace | PreviewScenario::Showcase | PreviewScenario::Approvals => {
             prefs.projects = vec![p_opencodex.clone(), p_runtime.clone(), p_sandbox.clone()];
             prefs.project = Some(p_opencodex.clone());
             prefs.pinned = vec!["prev-pin-1".into()];
@@ -208,7 +211,7 @@ pub(crate) fn populate_composer_fixtures(scenario: PreviewScenario, composer: &m
     *composer = ComposerState::default();
     match scenario {
         PreviewScenario::Empty | PreviewScenario::Disconnected => {}
-        PreviewScenario::Workspace | PreviewScenario::Approvals => {
+        PreviewScenario::Workspace | PreviewScenario::Showcase | PreviewScenario::Approvals => {
             // Active multi-step plan tucked above the composer on prev-pin-1.
             composer.active_plans.insert(
                 "prev-pin-1".into(),
@@ -336,8 +339,16 @@ pub(crate) fn populate_composer_fixtures(scenario: PreviewScenario, composer: &m
                 },
             );
 
-            // Command execution approval banner in Approvals scenario (and on prev-oc-2).
+            // Command + FileChange approvals and Warning banner in Approvals scenario.
             if scenario == PreviewScenario::Approvals {
+                composer.thread_errors.insert(
+                    "prev-pin-1".into(),
+                    ThreadErrorAlert {
+                        tone: BannerTone::Warning,
+                        title: "Approaching weekly usage window".into(),
+                        message: "Weekly Codex limit is at 84% used. Consider switching quick checks to GPT-5.4 Mini.".into(),
+                    },
+                );
                 composer.approvals.insert(
                     "prev-oc-2".into(),
                     PendingApprovalRequest {
@@ -347,6 +358,24 @@ pub(crate) fn populate_composer_fixtures(scenario: PreviewScenario, composer: &m
                         title: "Run cargo test across workspace".into(),
                         summary: "Codex wants to execute a shell command inside C:/dev/OpenCodex.".into(),
                         detail: "$ cargo test --all-targets -- --nocapture frontend::composer\ncwd: C:/dev/OpenCodex\nsandbox: workspace-write".into(),
+                        allow_session_option: true,
+                        questions: Vec::new(),
+                        answers: HashMap::new(),
+                        question_index: 0,
+                        expanded: true,
+                        responding: false,
+                        validation_error: None,
+                    },
+                );
+                composer.approvals.insert(
+                    "prev-oc-3".into(),
+                    PendingApprovalRequest {
+                        key: 4003,
+                        thread_id: "prev-oc-3".into(),
+                        kind: ApprovalKind::FileChange,
+                        title: "Update UI zoom defaults in state.rs".into(),
+                        summary: "Codex wants to apply a patch to src/frontend/state.rs.".into(),
+                        detail: "--- a/src/frontend/state.rs\n+++ b/src/frontend/state.rs\n@@ -30,2 +30,2 @@\n-pub(crate) const UI_SCALE_MAX: u16 = 140;\n+pub(crate) const UI_SCALE_MAX: u16 = 150;".into(),
                         allow_session_option: true,
                         questions: Vec::new(),
                         answers: HashMap::new(),
@@ -453,7 +482,7 @@ pub(crate) fn populate_usage_fixtures(scenario: PreviewScenario, usage: &mut Usa
     *usage = UsageState::default();
     match scenario {
         PreviewScenario::Empty | PreviewScenario::Disconnected => {}
-        PreviewScenario::Workspace | PreviewScenario::Approvals => {
+        PreviewScenario::Workspace | PreviewScenario::Showcase | PreviewScenario::Approvals => {
             usage.account_label = Some("ChatGPT".into());
             usage.plan_label = Some("Pro".into());
             usage.account_tokens = Some(1_842_900);
@@ -928,12 +957,29 @@ mod tests {
         );
         assert!(composer.thread_errors.contains_key("prev-rt-2"));
 
+        assert_eq!(PreviewScenario::ALL.len(), 5);
+        let showcase = build_scenario_state(PreviewScenario::Showcase, Preferences::default());
+        assert!(showcase.connection.is_connected());
+        assert_eq!(showcase.threads.len(), 5);
+
         populate_composer_fixtures(PreviewScenario::Approvals, &mut composer);
         assert!(
             composer
                 .approvals
                 .get("prev-oc-2")
                 .is_some_and(|req| req.kind == ApprovalKind::Command)
+        );
+        assert!(
+            composer
+                .approvals
+                .get("prev-oc-3")
+                .is_some_and(|req| req.kind == ApprovalKind::FileChange)
+        );
+        assert!(
+            composer
+                .thread_errors
+                .get("prev-pin-1")
+                .is_some_and(|alert| alert.tone == BannerTone::Warning)
         );
     }
 }

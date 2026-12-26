@@ -1761,12 +1761,36 @@ impl AppShell {
         populate_extensions_fixtures(scenario, &mut self.extensions);
         self.transcript_view = TranscriptViewState::default();
         self.renaming_thread = None;
+        self.confirm_dialog = None;
+        self.shortcuts_open = false;
+        self.toasts = ToastQueue::default();
+        if scenario == PreviewScenario::Showcase {
+            self.right_panel.open = true;
+            self.terminal.open = true;
+            if let Some(tab) = self.terminal.active_tab_mut() {
+                tab.lines.clear();
+                run_preview_command(tab, "git status");
+                run_preview_command(tab, "cargo test");
+            }
+        } else if matches!(
+            scenario,
+            PreviewScenario::Empty | PreviewScenario::Disconnected
+        ) {
+            self.right_panel.open = false;
+            self.terminal.open = false;
+        }
         self.close_popovers();
         self.search_input.update(cx, |i, cx| i.clear(cx));
         self.find_input.update(cx, |i, cx| i.clear(cx));
         self.review_arg_input.update(cx, |i, cx| i.clear(cx));
         self.sync_transcript_list();
         self.sync_composer_editor_for_active_thread(cx);
+        self.push_toast(
+            ToastTone::Info,
+            format!("Preview: {}", scenario.label()),
+            None,
+            cx,
+        );
         cx.notify();
     }
 
