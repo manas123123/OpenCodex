@@ -20,7 +20,8 @@ use crate::frontend::{
     },
     shell::AppShell,
     state::{
-        ConnectionState, SIDEBAR_DEFAULT_WIDTH, ThemePreference, project_display_name, project_key,
+        ConnectionState, SIDEBAR_DEFAULT_WIDTH, ThemePreference, UI_SCALE_DEFAULT, UI_SCALE_MAX,
+        UI_SCALE_MIN, UI_SCALE_STEP, project_display_name, project_key,
     },
     theme::{FONT_MONO, Palette, Radius, T3_REFERENCE_COMMIT, TypeScale, rem, with_alpha},
 };
@@ -314,8 +315,66 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
     }
 
     let rm = shell.state.prefs.reduced_motion;
+    let scale = shell.state.prefs.ui_scale_percent;
     let layout_modified = shell.state.prefs.left_width != SIDEBAR_DEFAULT_WIDTH
         || shell.right_panel.width != RIGHT_PANEL_DEFAULT_WIDTH;
+
+    let scale_controls = div()
+        .flex()
+        .items_center()
+        .gap(rem(6.0))
+        .child(
+            icon_button(
+                "set-zoom-out",
+                p,
+                ButtonVariant::Outline,
+                ButtonSize::IconXs,
+                Icon::ZoomOut,
+                "Zoom out (Ctrl+-)",
+                scale <= UI_SCALE_MIN,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.adjust_ui_scale(-UI_SCALE_STEP, window, cx);
+            })),
+        )
+        .child(
+            div()
+                .min_w(rem(44.0))
+                .flex()
+                .justify_center()
+                .font_family(FONT_MONO)
+                .text_size(TypeScale::XS)
+                .text_color(rgba(p.foreground))
+                .child(format!("{scale}%")),
+        )
+        .child(
+            icon_button(
+                "set-zoom-in",
+                p,
+                ButtonVariant::Outline,
+                ButtonSize::IconXs,
+                Icon::ZoomIn,
+                "Zoom in (Ctrl+=)",
+                scale >= UI_SCALE_MAX,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.adjust_ui_scale(UI_SCALE_STEP, window, cx);
+            })),
+        )
+        .child(
+            button(
+                "set-zoom-reset",
+                p,
+                ButtonVariant::Ghost,
+                ButtonSize::Xs,
+                Some("Reset"),
+                None,
+                scale == UI_SCALE_DEFAULT,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.reset_ui_scale(window, cx);
+            })),
+        );
 
     div()
         .flex()
@@ -355,6 +414,12 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_reduced_motion(cx);
                     })),
+                ),
+                setting_row(
+                    p,
+                    "Interface scale",
+                    "Scales typography, spacing, and controls via root rem size (80%–150%).",
+                    scale_controls,
                 ),
                 setting_row(
                     p,

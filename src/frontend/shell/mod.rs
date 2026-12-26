@@ -50,8 +50,9 @@ use crate::{
         settings::{self, SettingsSection},
         state::{
             AppState, Preferences, RenameCommit, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT,
-            ShellRoute, ThemePreference, ThreadMeta, ThreadStatus, clamp_sidebar_width,
-            resolve_rename_commit, should_collapse_sidebar_drag,
+            ShellRoute, ThemePreference, ThreadMeta, ThreadStatus, UI_SCALE_DEFAULT, UI_SCALE_STEP,
+            clamp_sidebar_width, resolve_rename_commit, should_collapse_sidebar_drag,
+            step_ui_scale, ui_rem_px,
         },
         theme::{FONT_SANS, Palette, ThemeMode, rem},
         transcript::{
@@ -169,6 +170,7 @@ impl AppShell {
         );
         let theme = state.prefs.theme.resolve(system_dark);
         let p = *theme.palette();
+        window.set_rem_size(px(ui_rem_px(state.prefs.ui_scale_percent)));
 
         let search_input =
             cx.new(|cx| SingleLineInput::new("sidebar-search-input", p, "Search", "", window, cx));
@@ -580,6 +582,28 @@ impl AppShell {
             .update(cx, |i, _| i.set_palette(p));
         self.composer_editor.update(cx, |e, _| e.set_palette(p));
         self.save_prefs(cx);
+    }
+
+    pub(super) fn adjust_ui_scale(
+        &mut self,
+        delta: i16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = step_ui_scale(self.state.prefs.ui_scale_percent, delta);
+        if next != self.state.prefs.ui_scale_percent {
+            self.state.prefs.ui_scale_percent = next;
+            window.set_rem_size(px(ui_rem_px(next)));
+            self.save_prefs(cx);
+        }
+    }
+
+    pub(super) fn reset_ui_scale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.prefs.ui_scale_percent != UI_SCALE_DEFAULT {
+            self.state.prefs.ui_scale_percent = UI_SCALE_DEFAULT;
+            window.set_rem_size(px(ui_rem_px(UI_SCALE_DEFAULT)));
+            self.save_prefs(cx);
+        }
     }
 
     pub(super) fn reset_panel_layout(&mut self, cx: &mut Context<Self>) {
@@ -1813,6 +1837,10 @@ impl AppShell {
                 self.renaming_thread = None;
             } else if self.mobile_sidebar_open {
                 self.mobile_sidebar_open = false;
+            } else if self.right_panel.open
+                && f32::from(window.bounds().size.width) < SIDEBAR_OVERLAY_BREAKPOINT
+            {
+                self.right_panel.open = false;
             } else if self.state.route.is_utility() {
                 self.state.route = ShellRoute::Thread;
             } else {
@@ -1846,6 +1874,9 @@ impl AppShell {
                     cx.notify();
                 }
                 "`" => self.toggle_terminal(window, cx),
+                "=" | "+" => self.adjust_ui_scale(UI_SCALE_STEP, window, cx),
+                "-" => self.adjust_ui_scale(-UI_SCALE_STEP, window, cx),
+                "0" => self.reset_ui_scale(window, cx),
                 "n" => self.start_new_thread(window, cx),
                 "f" => self.open_thread_find(window, cx),
                 "k" => {
@@ -2388,6 +2419,47 @@ impl Render for AppShell {
                 let backdrop = if let Some(anim) = drawer_animation(rm) {
                     backdrop_base
                         .with_animation("anim-overlay-backdrop", anim, |el, delta| {
+                            el.opacity(delta)
+                        })
+                        .into_any_element()
+                } else {
+                    backdrop_base.into_any_element()
+                };
+                root.child(backdrop).child(sheet)
+            })
+            .when(self.right_panel.open && !wide, |root| {
+                let width_px = f32::from(self.right_panel.width);
+                let rm = self.state.prefs.reduced_motion;
+                let sheet_base = div()
+                    .id("right-panel-overlay-sheet")
+                    .occlude()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .child(panels::right_panel(self, cx, &p));
+                let sheet = if let Some(anim) = drawer_animation(rm) {
+                    sheet_base
+                        .with_animation("anim-overlay-right-panel", anim, move |el, delta| {
+                            el.mr(rem(-width_px * (1.0 - delta)))
+                        })
+                        .into_any_element()
+                } else {
+                    sheet_base.into_any_element()
+                };
+                let backdrop_base = div()
+                    .id("right-panel-overlay-backdrop")
+                    .occlude()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(p.backdrop))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.right_panel.open = false;
+                        cx.notify();
+                    }));
+                let backdrop = if let Some(anim) = drawer_animation(rm) {
+                    backdrop_base
+                        .with_animation("anim-overlay-rp-backdrop", anim, |el, delta| {
                             el.opacity(delta)
                         })
                         .into_any_element()

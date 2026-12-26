@@ -61,6 +61,7 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
         navigation: base_prefs.navigation,
         reduced_motion: base_prefs.reduced_motion,
         left_width: base_prefs.left_width,
+        ui_scale_percent: base_prefs.ui_scale_percent,
         projects: Vec::new(),
         project: None,
         pinned: Vec::new(),

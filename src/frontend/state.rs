@@ -26,6 +26,25 @@ pub(crate) const SIDEBAR_COLLAPSE_RATIO: f32 = 0.75;
 /// T3 Code `SIDEBAR_MOBILE_QUERY = "(max-width: 767px)"`.
 pub(crate) const SIDEBAR_OVERLAY_BREAKPOINT: f32 = 768.0;
 
+/// UI zoom scaling constants driving `window.set_rem_size(...)`.
+pub(crate) const UI_SCALE_DEFAULT: u16 = 100;
+pub(crate) const UI_SCALE_MIN: u16 = 80;
+pub(crate) const UI_SCALE_MAX: u16 = 150;
+pub(crate) const UI_SCALE_STEP: i16 = 10;
+
+pub(crate) fn clamp_ui_scale(scale: u16) -> u16 {
+    scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX)
+}
+
+pub(crate) fn step_ui_scale(current: u16, delta: i16) -> u16 {
+    let next = (current as i16).saturating_add(delta);
+    clamp_ui_scale(next.max(0) as u16)
+}
+
+pub(crate) fn ui_rem_px(scale_percent: u16) -> f32 {
+    16.0 * (f32::from(clamp_ui_scale(scale_percent)) / 100.0)
+}
+
 pub(crate) fn clamp_sidebar_width(width: f32) -> u16 {
     width
         .round()
@@ -69,6 +88,7 @@ pub(crate) struct Preferences {
     pub navigation: bool,
     pub reduced_motion: bool,
     pub left_width: u16,
+    pub ui_scale_percent: u16,
     pub projects: Vec<PathBuf>,
     pub project: Option<PathBuf>,
     pub pinned: Vec<String>,
@@ -82,6 +102,7 @@ impl Default for Preferences {
             navigation: true,
             reduced_motion: false,
             left_width: SIDEBAR_DEFAULT_WIDTH,
+            ui_scale_percent: UI_SCALE_DEFAULT,
             projects: Vec::new(),
             project: None,
             pinned: Vec::new(),
@@ -97,6 +118,7 @@ impl Preferences {
         };
         let mut prefs: Self = serde_json::from_slice(&data).unwrap_or_default();
         prefs.left_width = clamp_sidebar_width(f32::from(prefs.left_width));
+        prefs.ui_scale_percent = clamp_ui_scale(prefs.ui_scale_percent);
         prefs.projects.truncate(32);
         prefs.pinned.truncate(100);
         prefs.collapsed_projects.truncate(64);
@@ -786,5 +808,16 @@ mod tests {
         assert_eq!(clamp_sidebar_width(280.4), 280);
         assert!(should_collapse_sidebar_drag(150.0));
         assert!(!should_collapse_sidebar_drag(220.0));
+    }
+
+    #[test]
+    fn ui_scale_clamps_steps_and_converts_to_root_rem_pixels() {
+        assert_eq!(clamp_ui_scale(40), UI_SCALE_MIN);
+        assert_eq!(clamp_ui_scale(220), UI_SCALE_MAX);
+        assert_eq!(step_ui_scale(100, UI_SCALE_STEP), 110);
+        assert_eq!(step_ui_scale(80, -UI_SCALE_STEP), 80);
+        assert_eq!(step_ui_scale(150, UI_SCALE_STEP), 150);
+        assert!((ui_rem_px(100) - 16.0).abs() < f32::EPSILON);
+        assert!((ui_rem_px(125) - 20.0).abs() < 0.01);
     }
 }
