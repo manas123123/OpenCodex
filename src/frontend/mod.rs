@@ -8,6 +8,7 @@
 //! Current scope: **M1–M5** (Design system, Shell, Transcript, Composer, Secondary panels).
 
 pub(crate) mod composer;
+pub(crate) mod extensions;
 pub(crate) mod gallery;
 pub(crate) mod icons;
 pub(crate) mod motion;

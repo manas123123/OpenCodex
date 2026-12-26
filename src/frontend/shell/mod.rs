@@ -31,6 +31,7 @@ use crate::{
             },
             plan_card::PlanDecision,
         },
+        extensions::{self, model::ExtensionsState},
         icons::{Icon, icon},
         motion::drawer_animation,
         panels::{
@@ -39,7 +40,7 @@ use crate::{
         },
         preview::{
             PreviewScenario, build_scenario_state, older_fixture_items, populate_composer_fixtures,
-            populate_usage_fixtures,
+            populate_extensions_fixtures, populate_usage_fixtures,
         },
         primitives::{
             ButtonSize, ButtonVariant, EmptySize, Orientation, animated_overlay, button,
@@ -90,11 +91,13 @@ pub(crate) struct AppShell {
     pub(crate) find_input: Entity<SingleLineInput>,
     pub(crate) review_arg_input: Entity<SingleLineInput>,
     pub(crate) terminal_input: Entity<SingleLineInput>,
+    pub(crate) extensions_search_input: Entity<SingleLineInput>,
     pub(crate) composer_editor: Entity<ComposerEditor>,
     pub(crate) composer: ComposerState,
     pub(crate) right_panel: RightPanelState,
     pub(crate) terminal: TerminalDrawerState,
     pub(crate) usage: UsageState,
+    pub(crate) extensions: ExtensionsState,
     pub(crate) settings_section: SettingsSection,
     resizing_right_panel: bool,
     resizing_terminal: bool,
@@ -179,6 +182,16 @@ impl AppShell {
                 "terminal-cmd-input",
                 p,
                 "Type a preview command (help, ls, git status)...",
+                "",
+                window,
+                cx,
+            )
+        });
+        let extensions_search_input = cx.new(|cx| {
+            SingleLineInput::new(
+                "extensions-search-input",
+                p,
+                "Filter extensions…",
                 "",
                 window,
                 cx,
@@ -285,6 +298,23 @@ impl AppShell {
         .detach();
 
         cx.subscribe(
+            &extensions_search_input,
+            |this, input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Changed => {
+                    this.extensions.search_query = input.read(cx).value().to_owned();
+                    cx.notify();
+                }
+                TextInputEvent::Cancel => {
+                    input.update(cx, |i, cx| i.clear(cx));
+                    this.extensions.search_query.clear();
+                    cx.notify();
+                }
+                TextInputEvent::Submit | TextInputEvent::Blur => {}
+            },
+        )
+        .detach();
+
+        cx.subscribe(
             &composer_editor,
             |this, editor, event: &ComposerEditorEvent, cx| match event {
                 ComposerEditorEvent::Changed => {
@@ -312,9 +342,11 @@ impl AppShell {
 
         let mut composer = ComposerState::default();
         let mut usage = UsageState::default();
+        let mut extensions = ExtensionsState::default();
         if let Some(scenario) = preview_scenario {
             populate_composer_fixtures(scenario, &mut composer);
             populate_usage_fixtures(scenario, &mut usage);
+            populate_extensions_fixtures(scenario, &mut extensions);
         }
 
         let initial_slots = state
@@ -334,11 +366,13 @@ impl AppShell {
             find_input,
             review_arg_input,
             terminal_input,
+            extensions_search_input,
             composer_editor,
             composer,
             right_panel: RightPanelState::default(),
             terminal: TerminalDrawerState::default(),
             usage,
+            extensions,
             settings_section: SettingsSection::default(),
             resizing_right_panel: false,
             resizing_terminal: false,
@@ -513,6 +547,8 @@ impl AppShell {
         self.find_input.update(cx, |i, _| i.set_palette(p));
         self.review_arg_input.update(cx, |i, _| i.set_palette(p));
         self.terminal_input.update(cx, |i, _| i.set_palette(p));
+        self.extensions_search_input
+            .update(cx, |i, _| i.set_palette(p));
         self.composer_editor.update(cx, |e, _| e.set_palette(p));
         self.save_prefs(cx);
     }
@@ -535,6 +571,8 @@ impl AppShell {
         self.find_input.update(cx, |i, _| i.set_palette(p));
         self.review_arg_input.update(cx, |i, _| i.set_palette(p));
         self.terminal_input.update(cx, |i, _| i.set_palette(p));
+        self.extensions_search_input
+            .update(cx, |i, _| i.set_palette(p));
         self.composer_editor.update(cx, |e, _| e.set_palette(p));
         self.save_prefs(cx);
     }
@@ -1506,6 +1544,40 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(crate) fn refresh_extensions_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(scenario) = self.preview_scenario {
+            populate_extensions_fixtures(scenario, &mut self.extensions);
+            self.state.notice = Some("Refreshed preview extensions catalog".into());
+        } else {
+            self.state.notice = Some("Live skills/plugins/MCP queries connect in Phase 2.".into());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_skill_entry(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some((name, enabled)) = self.extensions.toggle_skill(id) {
+            self.state.notice = Some(format!(
+                "{} skill `{name}`",
+                if enabled { "Enabled" } else { "Disabled" }
+            ));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn install_plugin_entry(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(name) = self.extensions.install_plugin(id) {
+            self.state.notice = Some(format!("Installed plugin `{name}` (preview)"));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn request_uninstall_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(name) = self.extensions.uninstall_plugin(id) {
+            self.state.notice = Some(format!("Uninstalled plugin `{name}` (preview)"));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn refresh_usage_view(&mut self, cx: &mut Context<Self>) {
         if let Some(scenario) = self.preview_scenario {
             populate_usage_fixtures(scenario, &mut self.usage);
@@ -1526,6 +1598,7 @@ impl AppShell {
         self.state = build_scenario_state(scenario, self.state.prefs.clone());
         populate_composer_fixtures(scenario, &mut self.composer);
         populate_usage_fixtures(scenario, &mut self.usage);
+        populate_extensions_fixtures(scenario, &mut self.extensions);
         self.transcript_view = TranscriptViewState::default();
         self.renaming_thread = None;
         self.close_popovers();
@@ -1659,6 +1732,10 @@ impl AppShell {
             || self.find_input.focus_handle(cx).is_focused(window)
             || self.review_arg_input.focus_handle(cx).is_focused(window)
             || self.terminal_input.focus_handle(cx).is_focused(window)
+            || self
+                .extensions_search_input
+                .focus_handle(cx)
+                .is_focused(window)
             || self.composer_editor.focus_handle(cx).is_focused(window);
         if !editing_text && !mods.control && !mods.alt && !mods.platform {
             match key {
@@ -1932,6 +2009,8 @@ impl AppShell {
             usage::usage_full_view(self, cx, p).into_any_element()
         } else if self.state.route == ShellRoute::Settings {
             settings::settings_view(self, cx, p).into_any_element()
+        } else if self.state.route == ShellRoute::Extensions {
+            extensions::extensions_view(self, cx, p).into_any_element()
         } else if self.state.route.is_utility() {
             empty_state(
                 p,

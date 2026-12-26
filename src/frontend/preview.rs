@@ -17,6 +17,7 @@ use super::{
         },
         plan_card::PlanDecision,
     },
+    extensions::model::{ExtensionsState, McpServerEntry, PluginEntry, SkillEntry},
     state::{AppState, ConnectionState, Preferences, ThreadMeta, ThreadStatus, project_key},
     transcript::model::{
         DividerTone, EntryStatus, FileOp, ThreadTranscript, TranscriptItem, WorkEntry,
@@ -357,6 +358,93 @@ pub(crate) fn populate_composer_fixtures(scenario: PreviewScenario, composer: &m
             }
         }
     }
+}
+
+/// Populates isolated Skills, Plugins & MCP fixtures for `--preview`.
+pub(crate) fn populate_extensions_fixtures(
+    scenario: PreviewScenario,
+    extensions: &mut ExtensionsState,
+) {
+    *extensions = ExtensionsState::default();
+    if matches!(
+        scenario,
+        PreviewScenario::Empty | PreviewScenario::Disconnected
+    ) {
+        return;
+    }
+    extensions.skills = vec![
+        SkillEntry {
+            id: "sk-eng-review".into(),
+            name: "Engineering Review".into(),
+            description: "Read-only modularity, encapsulation, and invariant audit.".into(),
+            path: "C:/dev/OpenCodex/.agents/skills/engineering-review/SKILL.md".into(),
+            enabled: true,
+        },
+        SkillEntry {
+            id: "sk-tdd".into(),
+            name: "Test-Driven Development".into(),
+            description: "Red-green-refactor workflow with contract-derived tests.".into(),
+            path: "~/.agents/skills/tdd/SKILL.md".into(),
+            enabled: true,
+        },
+        SkillEntry {
+            id: "sk-simplify".into(),
+            name: "Simplify".into(),
+            description: "Behavior-preserving reduction of unnecessary complexity.".into(),
+            path: "C:/dev/OpenCodex/.agents/skills/simplify/SKILL.md".into(),
+            enabled: false,
+        },
+    ];
+    extensions.plugins = vec![
+        PluginEntry {
+            id: "pl-github".into(),
+            name: "GitHub".into(),
+            marketplace: "official".into(),
+            description: "Pull requests, reviews, Actions diagnostics, and issues.".into(),
+            installed: true,
+            enabled: true,
+            requires_auth: false,
+        },
+        PluginEntry {
+            id: "pl-context7".into(),
+            name: "Context7".into(),
+            marketplace: "partners".into(),
+            description: "Up-to-date library and framework documentation lookup.".into(),
+            installed: false,
+            enabled: false,
+            requires_auth: false,
+        },
+        PluginEntry {
+            id: "pl-linear".into(),
+            name: "Linear".into(),
+            marketplace: "partners".into(),
+            description: "Issue tracking, sprint planning, and PR linking.".into(),
+            installed: false,
+            enabled: false,
+            requires_auth: true,
+        },
+    ];
+    extensions.mcp_servers = vec![
+        McpServerEntry {
+            id: "mcp-fs".into(),
+            name: "workspace-fs".into(),
+            auth_status: "Connected".into(),
+            description: "Scoped file inspection and symbol search tools.".into(),
+            tools: vec![
+                "read_file".into(),
+                "search_code".into(),
+                "list_directory".into(),
+                "file_stat".into(),
+            ],
+        },
+        McpServerEntry {
+            id: "mcp-github".into(),
+            name: "github-api".into(),
+            auth_status: "Auth required".into(),
+            description: "Remote repository, PR, and check-run queries.".into(),
+            tools: vec!["get_pull_request".into(), "list_checks".into()],
+        },
+    ];
 }
 
 /// Populates isolated M5 usage & rate-limit fixtures for `--preview`.
@@ -823,6 +911,11 @@ mod tests {
 
         let mut composer = ComposerState::default();
         populate_composer_fixtures(PreviewScenario::Workspace, &mut composer);
+        let mut exts = ExtensionsState::default();
+        populate_extensions_fixtures(PreviewScenario::Workspace, &mut exts);
+        assert_eq!(exts.skills.len(), 3);
+        assert_eq!(exts.plugins.len(), 3);
+        assert_eq!(exts.mcp_servers.len(), 2);
         assert!(composer.active_plans.contains_key("prev-pin-1"));
         assert!(composer.draft("prev-oc-3").has_content());
         assert_eq!(composer.draft("prev-oc-3").attachments.len(), 1);
