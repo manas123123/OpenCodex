@@ -195,6 +195,33 @@ pub(super) fn chat_header(
                 .h_full()
                 .window_control_area(WindowControlArea::Drag),
         )
+        .child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(rem(2.0))
+                .pr(rem(6.0))
+                .child(
+                    icon_button(
+                        "header-toggle-right-panel",
+                        p,
+                        if shell.right_panel.open {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::GhostMuted
+                        },
+                        ButtonSize::IconSm,
+                        Icon::PanelRight,
+                        "Toggle right panel (Ctrl+])",
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.right_panel.open = !this.right_panel.open;
+                        cx.notify();
+                    })),
+                ),
+        )
         .child(caption_buttons(window, p))
 }
 

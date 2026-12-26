@@ -33,6 +33,7 @@ use crate::{
         },
         icons::{Icon, icon},
         motion::drawer_animation,
+        panels::{self, RightPanelState, clamp_right_panel_width},
         preview::{
             PreviewScenario, build_scenario_state, older_fixture_items, populate_composer_fixtures,
         },
@@ -84,6 +85,8 @@ pub(crate) struct AppShell {
     pub(crate) review_arg_input: Entity<SingleLineInput>,
     pub(crate) composer_editor: Entity<ComposerEditor>,
     pub(crate) composer: ComposerState,
+    pub(crate) right_panel: RightPanelState,
+    resizing_right_panel: bool,
     pub(crate) transcript_list: ListState,
     pub(crate) transcript_view: TranscriptViewState,
     pub(crate) markdown_cache: MarkdownCache,
@@ -292,6 +295,8 @@ impl AppShell {
             review_arg_input,
             composer_editor,
             composer,
+            right_panel: RightPanelState::default(),
+            resizing_right_panel: false,
             transcript_list,
             transcript_view: TranscriptViewState::default(),
             markdown_cache: MarkdownCache::default(),
@@ -1519,6 +1524,10 @@ impl AppShell {
         if mods.control && !mods.alt && !mods.shift {
             match key {
                 "b" => self.toggle_sidebar(window, cx),
+                "]" => {
+                    self.right_panel.open = !self.right_panel.open;
+                    cx.notify();
+                }
                 "n" => self.start_new_thread(window, cx),
                 "f" => self.open_thread_find(window, cx),
                 "k" => {
@@ -1915,19 +1924,25 @@ impl Render for AppShell {
             .text_color(rgba(p.foreground))
             .font_family(FONT_SANS)
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if !this.resizing_sidebar {
-                    return;
-                }
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 let x = f32::from(event.position.x);
-                if should_collapse_sidebar_drag(x) {
-                    this.state.prefs.navigation = false;
-                    this.resizing_sidebar = false;
-                    this.save_prefs(cx);
-                } else {
-                    let next = clamp_sidebar_width(x);
-                    if next != this.state.prefs.left_width {
-                        this.state.prefs.left_width = next;
+                if this.resizing_sidebar {
+                    if should_collapse_sidebar_drag(x) {
+                        this.state.prefs.navigation = false;
+                        this.resizing_sidebar = false;
+                        this.save_prefs(cx);
+                    } else {
+                        let next = clamp_sidebar_width(x);
+                        if next != this.state.prefs.left_width {
+                            this.state.prefs.left_width = next;
+                            cx.notify();
+                        }
+                    }
+                } else if this.resizing_right_panel {
+                    let total_w = f32::from(window.bounds().size.width);
+                    let next = clamp_right_panel_width(total_w - x);
+                    if next != this.right_panel.width {
+                        this.right_panel.width = next;
                         cx.notify();
                     }
                 }
@@ -1938,6 +1953,10 @@ impl Render for AppShell {
                     if this.resizing_sidebar {
                         this.resizing_sidebar = false;
                         this.save_prefs(cx);
+                    }
+                    if this.resizing_right_panel {
+                        this.resizing_right_panel = false;
+                        cx.notify();
                     }
                 }),
             )
@@ -1969,7 +1988,35 @@ impl Render for AppShell {
                     .flex_col()
                     .bg(rgba(p.background))
                     .child(header::chat_header(self, window, cx, &p, show_docked))
-                    .child(self.main_canvas(window, cx, &p)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .child(self.main_canvas(window, cx, &p))
+                            .when(self.right_panel.open && wide, |row| {
+                                row.child(
+                                    div()
+                                        .id("right-panel-resize-handle")
+                                        .w(px(4.0))
+                                        .mr(px(-2.0))
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .cursor(gpui::CursorStyle::ResizeLeftRight)
+                                        .hover(|s| s.bg(rgba(p.ring)))
+                                        .on_mouse_down(
+                                            gpui::MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.resizing_right_panel = true;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                )
+                                .child(panels::right_panel(self, cx, &p))
+                            }),
+                    ),
             )
             .when(show_overlay, |root| {
                 let width_px = f32::from(self.state.prefs.left_width);

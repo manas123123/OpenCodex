@@ -5,12 +5,13 @@
 //! interaction reference, while retaining Open Codex's own branding and the
 //! existing `crate::codex` backend boundary.
 //!
-//! Current scope: **M1–M4** (Design system, Shell, Transcript, Composer).
+//! Current scope: **M1–M5** (Design system, Shell, Transcript, Composer, Secondary panels).
 
 pub(crate) mod composer;
 pub(crate) mod gallery;
 pub(crate) mod icons;
 pub(crate) mod motion;
+pub(crate) mod panels;
 pub(crate) mod preview;
 pub(crate) mod primitives;
 pub(crate) mod shell;
