@@ -20,7 +20,7 @@ use crate::{
         },
         primitives::{
             BadgeSize, BadgeVariant, Orientation, animated_overlay, badge, popover_surface,
-            separator,
+            segmented_track, separator,
         },
         shell::AppShell,
         theme::{Palette, Radius, TypeScale, rem, with_alpha},
@@ -309,15 +309,7 @@ pub(crate) fn model_effort_popover(
     }
 
     // Reasoning Effort segmented strip matching T3 Code's horizontal picker style.
-    let seg_track_bg = with_alpha(p.input, if p.is_dark { 0x2E } else { 0x66 });
-    let mut effort_row = div()
-        .w_full()
-        .p(px(2.0))
-        .rounded(Radius::LG)
-        .bg(rgba(seg_track_bg))
-        .flex()
-        .flex_row()
-        .gap(px(2.0));
+    let mut effort_row = segmented_track(p).w_full();
 
     for (idx, effort) in active_efforts.iter().enumerate() {
         let selected = effort == active_effort;
@@ -441,21 +433,13 @@ pub(crate) fn permissions_popover(
     let shown_mode = shell.composer.preview_access_hover.unwrap_or(active_mode);
     let shown = access_descriptor(shown_mode);
 
-    let track_bg = with_alpha(p.input, if p.is_dark { 0x2E } else { 0x66 });
     let selected_bg = if p.is_dark {
         with_alpha(p.foreground, 0x1E)
     } else {
         p.card
     };
 
-    let mut seg_row = div()
-        .w_full()
-        .p(px(2.0))
-        .rounded(Radius::LG)
-        .bg(rgba(track_bg))
-        .flex()
-        .flex_row()
-        .gap(px(2.0));
+    let mut seg_row = segmented_track(p).w_full();
 
     for (idx, desc) in ACCESS_DESCRIPTORS.iter().enumerate() {
         let mode = desc.mode;

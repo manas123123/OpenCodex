@@ -23,6 +23,6 @@ pub(crate) use status::{SkeletonShape, SpinnerSize, skeleton, spinner, status_do
 pub(crate) use surface::{
     AlertVariant, EmptySize, InputSize, InputState, SectionTone, alert, animated_dialog,
     animated_overlay, card, collapsible_content, collapsible_section_header, dialog_surface,
-    empty_state, input_frame, popover_surface, tooltip_surface,
+    empty_state, grouped_card, input_frame, popover_surface, segmented_track, tooltip_surface,
 };
 pub(crate) use tab_close::panel_tab_close_button;

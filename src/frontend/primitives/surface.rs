@@ -32,6 +32,44 @@ pub(crate) fn card(palette: &Palette) -> Div {
         .text_color(rgba(palette.card_foreground))
 }
 
+/// Divided card group matching T3 Code `SettingsGroup.tsx`
+/// (`rounded-xl border border-border/60 bg-card/40` with `1px` dividers between rows).
+pub(crate) fn grouped_card(palette: &Palette, rows: Vec<Div>) -> Div {
+    let mut group = div()
+        .w_full()
+        .rounded(Radius::XL)
+        .border_1()
+        .border_color(rgba(palette.border))
+        .bg(rgba(if palette.is_dark {
+            with_alpha(palette.card, 0xCC)
+        } else {
+            palette.card
+        }))
+        .overflow_hidden()
+        .flex()
+        .flex_col();
+
+    for (idx, row) in rows.into_iter().enumerate() {
+        if idx > 0 {
+            group = group.child(div().w_full().h(px(1.0)).bg(rgba(palette.border)));
+        }
+        group = group.child(row);
+    }
+    group
+}
+
+/// Pill track container for horizontal segmented controls.
+pub(crate) fn segmented_track(palette: &Palette) -> Div {
+    let track = with_alpha(palette.input, if palette.is_dark { 0x2E } else { 0x66 });
+    div()
+        .p(px(2.0))
+        .rounded(Radius::LG)
+        .bg(rgba(track))
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+}
+
 /// Floating popover / dropdown menu container matching `PopoverPopup`.
 pub(crate) fn popover_surface(palette: &Palette) -> Div {
     div()

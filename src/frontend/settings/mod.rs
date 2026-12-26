@@ -17,7 +17,7 @@ use crate::frontend::{
     panels::RIGHT_PANEL_DEFAULT_WIDTH,
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, SwitchSize, SwitchState, badge, button,
-        icon_button, switch,
+        grouped_card, icon_button, segmented_track, switch,
     },
     shell::AppShell,
     state::{
@@ -203,31 +203,6 @@ fn section_heading(p: &Palette, title: &'static str, subtitle: &'static str) -> 
         )
 }
 
-/// Divided card matching `SettingsGroup.tsx` (`rounded-xl border border-border/60 bg-card/40`).
-fn settings_group(p: &Palette, rows: Vec<Div>) -> Div {
-    let mut group = div()
-        .w_full()
-        .rounded(Radius::XL)
-        .border_1()
-        .border_color(rgba(p.border))
-        .bg(rgba(if p.is_dark {
-            with_alpha(p.card, 0xCC)
-        } else {
-            p.card
-        }))
-        .overflow_hidden()
-        .flex()
-        .flex_col();
-
-    for (idx, row) in rows.into_iter().enumerate() {
-        if idx > 0 {
-            group = group.child(div().w_full().h(px(1.0)).bg(rgba(p.border)));
-        }
-        group = group.child(row);
-    }
-    group
-}
-
 fn setting_row(
     p: &Palette,
     title: impl Into<String>,
@@ -268,20 +243,13 @@ fn setting_row(
 
 fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
     let theme_pref = shell.state.prefs.theme;
-    let track = with_alpha(p.input, if p.is_dark { 0x2E } else { 0x66 });
     let active_bg = if p.is_dark {
         with_alpha(p.foreground, 0x1A)
     } else {
         p.card
     };
 
-    let mut theme_seg = div()
-        .p(px(2.0))
-        .rounded(Radius::LG)
-        .bg(rgba(track))
-        .flex()
-        .items_center()
-        .gap(px(2.0));
+    let mut theme_seg = segmented_track(p);
 
     let rm = shell.state.prefs.reduced_motion;
     for (idx, pref, label, ic) in [
@@ -412,7 +380,7 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
             "Appearance",
             "Theme palette, motion preferences, and panel geometry.",
         ))
-        .child(settings_group(
+        .child(grouped_card(
             p,
             vec![
                 setting_row(
@@ -593,7 +561,7 @@ fn composer_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -
             "Composer",
             "Prompt submission behavior, default model, reasoning effort, and permissions.",
         ))
-        .child(settings_group(
+        .child(grouped_card(
             p,
             vec![
                 setting_row(
@@ -723,7 +691,7 @@ fn workspace_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) 
                     })),
                 ),
         )
-        .child(settings_group(p, rows))
+        .child(grouped_card(p, rows))
 }
 
 fn about_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
@@ -743,7 +711,7 @@ fn about_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> D
             "About & Diagnostics",
             "Client version, protocol target, and third-party license notices.",
         ))
-        .child(settings_group(
+        .child(grouped_card(
             p,
             vec![
                 setting_row(

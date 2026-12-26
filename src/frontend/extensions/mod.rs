@@ -13,8 +13,8 @@ use crate::frontend::{
     motion::{animated_chevron, animated_swap, spring_bg_layer, step_in_block},
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, EmptySize, InputSize, InputState,
-        SwitchSize, SwitchState, badge, button, collapsible_content, empty_state, input_frame,
-        switch,
+        SwitchSize, SwitchState, badge, button, collapsible_content, empty_state, grouped_card,
+        input_frame, segmented_track, switch,
     },
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -34,20 +34,13 @@ pub(crate) fn extensions_view(
         shell.extensions.mcp_servers.len(),
     ];
 
-    let track = with_alpha(p.input, if p.is_dark { 0x2E } else { 0x66 });
     let active_bg = if p.is_dark {
         with_alpha(p.foreground, 0x1A)
     } else {
         p.card
     };
 
-    let mut tabs = div()
-        .p(px(2.0))
-        .rounded(Radius::LG)
-        .bg(rgba(track))
-        .flex()
-        .items_center()
-        .gap(px(2.0));
+    let mut tabs = segmented_track(p);
 
     let rm = shell.state.prefs.reduced_motion;
     for (idx, tab) in ExtensionsTab::ALL.into_iter().enumerate() {
@@ -192,30 +185,6 @@ pub(crate) fn extensions_view(
         )
 }
 
-fn grouped_rows(p: &Palette, rows: Vec<Div>) -> Div {
-    let mut group = div()
-        .w_full()
-        .rounded(Radius::XL)
-        .border_1()
-        .border_color(rgba(p.border))
-        .bg(rgba(if p.is_dark {
-            with_alpha(p.card, 0xCC)
-        } else {
-            p.card
-        }))
-        .overflow_hidden()
-        .flex()
-        .flex_col();
-
-    for (idx, row) in rows.into_iter().enumerate() {
-        if idx > 0 {
-            group = group.child(div().w_full().h(px(1.0)).bg(rgba(p.border)));
-        }
-        group = group.child(row);
-    }
-    group
-}
-
 fn skills_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyElement {
     let rm = shell.state.prefs.reduced_motion;
     let skills = shell.extensions.filtered_skills();
@@ -317,7 +286,7 @@ fn skills_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Any
         );
     }
 
-    grouped_rows(p, rows).into_any_element()
+    grouped_card(p, rows).into_any_element()
 }
 
 fn plugins_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyElement {
@@ -440,7 +409,7 @@ fn plugins_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> An
         );
     }
 
-    grouped_rows(p, rows).into_any_element()
+    grouped_card(p, rows).into_any_element()
 }
 
 fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyElement {
@@ -579,5 +548,5 @@ fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyEle
         rows.push(row);
     }
 
-    grouped_rows(p, rows).into_any_element()
+    grouped_card(p, rows).into_any_element()
 }

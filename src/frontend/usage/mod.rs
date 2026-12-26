@@ -12,7 +12,9 @@ use gpui::{AnimationExt, Context, Div, SharedString, Stateful, div, prelude::*, 
 use crate::frontend::{
     icons::{Icon, icon},
     motion::{Springs, spring_bg_layer, spring_f32},
-    primitives::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button},
+    primitives::{
+        BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, button, segmented_track,
+    },
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
 };
@@ -174,7 +176,6 @@ fn tone_text_color(tone: UsageTone, p: &Palette) -> u32 {
 fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
     let rm = shell.state.prefs.reduced_motion;
     let show_used = shell.usage.show_used_percent;
-    let track = with_alpha(p.input, if p.is_dark { 0x2E } else { 0x66 });
     let active_bg = if p.is_dark {
         with_alpha(p.foreground, 0x1A)
     } else {
@@ -184,13 +185,7 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
     let focus_ring_used = p.focus_ring_inset();
     let focus_ring_left = p.focus_ring_inset();
 
-    div()
-        .p(px(2.0))
-        .rounded(Radius::LG)
-        .bg(rgba(track))
-        .flex()
-        .items_center()
-        .gap(px(2.0))
+    segmented_track(p)
         .child(
             div()
                 .id("usage-mode-used")

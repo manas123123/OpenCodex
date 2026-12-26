@@ -20,7 +20,8 @@ use crate::frontend::{
     },
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, KbdVariant, SpinnerSize,
-        animated_overlay, badge, button, collapsible_content, icon_button, kbd, spinner,
+        animated_overlay, badge, button, collapsible_content, icon_button, kbd, segmented_track,
+        spinner,
     },
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
@@ -263,7 +264,6 @@ pub(crate) fn review_setup_banner(
     let active_target = shell.composer.review.target;
     let can_start = shell.composer.review.can_start();
     let surface = if p.is_dark { 0x1316_1CFF } else { p.card };
-    let track_bg = with_alpha(p.input, if p.is_dark { 0x2E } else { 0x66 });
     let selected_bg = if p.is_dark {
         with_alpha(p.foreground, 0x1A)
     } else {
@@ -271,13 +271,7 @@ pub(crate) fn review_setup_banner(
     };
 
     let rm = shell.state.prefs.reduced_motion;
-    let mut targets_row = div()
-        .p(px(2.0))
-        .rounded(Radius::LG)
-        .bg(rgba(track_bg))
-        .flex()
-        .flex_row()
-        .gap(px(2.0));
+    let mut targets_row = segmented_track(p);
 
     for (idx, kind) in ReviewTargetKind::ALL.into_iter().enumerate() {
         let selected = kind == active_target;
