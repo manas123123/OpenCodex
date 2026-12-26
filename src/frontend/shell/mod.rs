@@ -32,8 +32,9 @@ use crate::{
             plan_card::PlanDecision,
         },
         extensions::{self, model::ExtensionsState},
-        icons::{Icon, icon},
+        icons::Icon,
         motion::drawer_animation,
+        overlays::{self, ConfirmAction, ConfirmDialogState, ToastQueue, ToastTone},
         panels::{
             self, RIGHT_PANEL_DEFAULT_WIDTH, RightPanelState, TerminalDrawerState,
             clamp_right_panel_width, clamp_terminal_height, run_preview_command,
@@ -52,7 +53,7 @@ use crate::{
             ShellRoute, ThemePreference, ThreadMeta, ThreadStatus, clamp_sidebar_width,
             resolve_rename_commit, should_collapse_sidebar_drag,
         },
-        theme::{FONT_SANS, Palette, ThemeMode, TypeScale, rem},
+        theme::{FONT_SANS, Palette, ThemeMode, rem},
         transcript::{
             self,
             markdown::MarkdownCache,
@@ -99,6 +100,8 @@ pub(crate) struct AppShell {
     pub(crate) usage: UsageState,
     pub(crate) extensions: ExtensionsState,
     pub(crate) settings_section: SettingsSection,
+    pub(crate) toasts: ToastQueue,
+    pub(crate) confirm_dialog: Option<ConfirmDialogState>,
     resizing_right_panel: bool,
     resizing_terminal: bool,
     pub(crate) transcript_list: ListState,
@@ -374,6 +377,8 @@ impl AppShell {
             usage,
             extensions,
             settings_section: SettingsSection::default(),
+            toasts: ToastQueue::default(),
+            confirm_dialog: None,
             resizing_right_panel: false,
             resizing_terminal: false,
             transcript_list,
@@ -580,7 +585,77 @@ impl AppShell {
     pub(super) fn reset_panel_layout(&mut self, cx: &mut Context<Self>) {
         self.state.prefs.left_width = SIDEBAR_DEFAULT_WIDTH;
         self.right_panel.width = RIGHT_PANEL_DEFAULT_WIDTH;
+        self.push_toast(
+            ToastTone::Success,
+            "Panel layout reset",
+            Some("Restored default sidebar and right panel widths.".into()),
+            cx,
+        );
         self.save_prefs(cx);
+    }
+
+    pub(crate) fn push_toast(
+        &mut self,
+        tone: ToastTone,
+        title: impl Into<String>,
+        description: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.toasts.push(tone, title, description);
+        let timer = cx.background_executor().timer(Duration::from_millis(4500));
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.toasts.dismiss(id) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn accept_confirm_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.confirm_dialog.take() else {
+            return;
+        };
+        match dialog.action {
+            ConfirmAction::ArchiveThread(id) => {
+                self.archive_thread(id, cx);
+            }
+            ConfirmAction::UninstallPlugin(id) => {
+                if let Some(name) = self.extensions.uninstall_plugin(&id) {
+                    self.push_toast(
+                        ToastTone::Info,
+                        format!("Uninstalled {name}"),
+                        Some("Plugin removed in preview state.".into()),
+                        cx,
+                    );
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn request_archive_thread(&mut self, id: String, cx: &mut Context<Self>) {
+        let title = self
+            .state
+            .threads
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| "this thread".into());
+        self.close_popovers();
+        self.confirm_dialog = Some(ConfirmDialogState {
+            title: "Archive thread?".into(),
+            description: format!(
+                "\"{title}\" will be moved out of the active sidebar list. You can restore archived threads in Phase 2."
+            ),
+            confirm_label: "Archive".into(),
+            destructive: true,
+            action: ConfirmAction::ArchiveThread(id),
+        });
+        cx.notify();
     }
 
     pub(super) fn toggle_reduced_motion(&mut self, cx: &mut Context<Self>) {
@@ -644,8 +719,18 @@ impl AppShell {
     }
 
     pub(super) fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.state.toggle_pin(id);
+        let pinned = self.state.toggle_pin(id);
         self.close_popovers();
+        self.push_toast(
+            ToastTone::Info,
+            if pinned {
+                "Thread pinned"
+            } else {
+                "Thread unpinned"
+            },
+            None,
+            cx,
+        );
         self.save_prefs(cx);
     }
 
@@ -1488,12 +1573,15 @@ impl AppShell {
                     }
                 }
                 BackendPort::Preview => {
-                    self.state
-                        .apply_event(Event::ThreadRenamed { id, name: title });
+                    self.state.apply_event(Event::ThreadRenamed {
+                        id,
+                        name: title.clone(),
+                    });
+                    self.push_toast(ToastTone::Success, "Thread renamed", Some(title), cx);
                 }
             },
             RenameCommit::RejectEmpty => {
-                self.state.notice = Some("Thread title cannot be empty".into());
+                self.push_toast(ToastTone::Warning, "Thread title cannot be empty", None, cx);
             }
             RenameCommit::Noop => {}
         }
@@ -1517,6 +1605,12 @@ impl AppShell {
             BackendPort::Preview => {
                 self.state.apply_event(Event::ThreadArchived(id));
                 self.sync_transcript_list();
+                self.push_toast(
+                    ToastTone::Info,
+                    "Thread archived",
+                    Some("Removed from preview sidebar.".into()),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -1547,34 +1641,69 @@ impl AppShell {
     pub(crate) fn refresh_extensions_view(&mut self, cx: &mut Context<Self>) {
         if let Some(scenario) = self.preview_scenario {
             populate_extensions_fixtures(scenario, &mut self.extensions);
-            self.state.notice = Some("Refreshed preview extensions catalog".into());
+            self.push_toast(
+                ToastTone::Success,
+                "Extensions refreshed",
+                Some("Loaded preview Skills, Plugins, and MCP fixtures.".into()),
+                cx,
+            );
         } else {
-            self.state.notice = Some("Live skills/plugins/MCP queries connect in Phase 2.".into());
+            self.push_toast(
+                ToastTone::Info,
+                "Phase 2 required",
+                Some("Live skills/plugins/MCP queries connect in Phase 2.".into()),
+                cx,
+            );
         }
         cx.notify();
     }
 
     pub(crate) fn toggle_skill_entry(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some((name, enabled)) = self.extensions.toggle_skill(id) {
-            self.state.notice = Some(format!(
-                "{} skill `{name}`",
-                if enabled { "Enabled" } else { "Disabled" }
-            ));
+            self.push_toast(
+                if enabled {
+                    ToastTone::Success
+                } else {
+                    ToastTone::Info
+                },
+                format!("{} {name}", if enabled { "Enabled" } else { "Disabled" }),
+                None,
+                cx,
+            );
         }
         cx.notify();
     }
 
     pub(crate) fn install_plugin_entry(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(name) = self.extensions.install_plugin(id) {
-            self.state.notice = Some(format!("Installed plugin `{name}` (preview)"));
+            self.push_toast(
+                ToastTone::Success,
+                format!("Installed {name}"),
+                Some("Plugin enabled in preview state.".into()),
+                cx,
+            );
         }
         cx.notify();
     }
 
     pub(crate) fn request_uninstall_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(name) = self.extensions.uninstall_plugin(id) {
-            self.state.notice = Some(format!("Uninstalled plugin `{name}` (preview)"));
-        }
+        let Some(name) = self
+            .extensions
+            .plugins
+            .iter()
+            .find(|p| p.id == id && p.installed)
+            .map(|p| p.name.clone())
+        else {
+            return;
+        };
+        self.confirm_dialog = Some(ConfirmDialogState {
+            title: format!("Uninstall {name}?"),
+            description: "The plugin will be disabled and removed from this preview workspace."
+                .into(),
+            confirm_label: "Uninstall".into(),
+            destructive: true,
+            action: ConfirmAction::UninstallPlugin(id.to_owned()),
+        });
         cx.notify();
     }
 
@@ -1582,9 +1711,14 @@ impl AppShell {
         if let Some(scenario) = self.preview_scenario {
             populate_usage_fixtures(scenario, &mut self.usage);
             self.usage.last_refreshed = "Refreshed just now (preview)".into();
+            self.push_toast(ToastTone::Success, "Usage telemetry refreshed", None, cx);
         } else {
-            self.state.notice =
-                Some("Live usage polling connects to codex app-server in Phase 2.".into());
+            self.push_toast(
+                ToastTone::Info,
+                "Phase 2 required",
+                Some("Live usage polling connects to codex app-server in Phase 2.".into()),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -1663,6 +1797,8 @@ impl AppShell {
         if key == "escape" {
             if self.transcript_view.modal_mermaid.is_some() {
                 self.transcript_view.modal_mermaid = None;
+            } else if self.confirm_dialog.is_some() {
+                self.confirm_dialog = None;
             } else if self.transcript_view.find.open {
                 self.transcript_view.find.open = false;
             } else if self.thread_menu_target.is_some()
@@ -1850,7 +1986,7 @@ impl AppShell {
                 .w_full()
                 .justify_start()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.archive_thread(id_archive.clone(), cx);
+                    this.request_archive_thread(id_archive.clone(), cx);
                 })),
             );
 
@@ -2084,32 +2220,6 @@ impl AppShell {
                 )
                 .child(panels::terminal_drawer(self, cx, p))
             })
-            .when_some(self.state.notice.clone(), |d, note| {
-                d.child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(rem(16.0))
-                        .py(rem(8.0))
-                        .border_t_1()
-                        .border_color(rgba(p.border))
-                        .text_size(TypeScale::XS)
-                        .text_color(rgba(p.muted_foreground))
-                        .child(note)
-                        .child(
-                            div()
-                                .id("dismiss-notice")
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.notice = None;
-                                    cx.notify();
-                                }))
-                                .child(icon(Icon::X, rem(12.0), p.muted_foreground)),
-                        ),
-                )
-            })
     }
 }
 
@@ -2305,6 +2415,8 @@ impl Render for AppShell {
             .children(self.scope_menu(cx, &p))
             .children(self.scenario_menu(cx, &p))
             .children(composer::composer_popovers(self, &p, cx))
+            .children(overlays::toast_stack(self, &p, cx))
+            .children(overlays::confirm_dialog(self, &p, cx))
             .children(mermaid_modal(self, &p, cx))
     }
 }

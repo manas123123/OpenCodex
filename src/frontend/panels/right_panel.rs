@@ -419,6 +419,22 @@ fn details_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div
         .gap(rem(6.0))
         .child(
             button(
+                "rp-action-terminal",
+                p,
+                ButtonVariant::Outline,
+                ButtonSize::Xs,
+                Some("Open terminal"),
+                Some(Icon::Terminal),
+                false,
+            )
+            .w_full()
+            .justify_start()
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_terminal(window, cx);
+            })),
+        )
+        .child(
+            button(
                 "rp-action-review",
                 p,
                 ButtonVariant::Outline,
