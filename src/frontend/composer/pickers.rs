@@ -72,9 +72,13 @@ pub(crate) fn composer_control_chip(
     p: &Palette,
     pressed: bool,
     disabled: bool,
+    aria_label: &'static str,
 ) -> Stateful<Div> {
+    let focus_ring = p.focus_ring_inset();
     let mut el = div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(aria_label)
         .h(rem(26.0))
         .px(rem(8.0))
         .rounded(Radius::LG)
@@ -98,6 +102,7 @@ pub(crate) fn composer_control_chip(
         let hover_fg = p.foreground;
         el = el
             .cursor_pointer()
+            .focus_visible(move |s| s.shadow(focus_ring.clone()))
             .hover(move |s| s.bg(rgba(hover_bg)).text_color(rgba(hover_fg)));
     }
     el
@@ -117,30 +122,36 @@ pub(crate) fn model_effort_trigger(
     let efforts: Vec<String> = model.map(|m| m.efforts.clone()).unwrap_or_default();
     let active_effort = shell.composer.selected_effort.clone();
 
-    composer_control_chip("composer-model-trigger", p, open, false)
-        .child(
-            div()
-                .max_w(rem(148.0))
-                .truncate()
-                .text_color(rgba(p.foreground))
-                .child(label),
-        )
-        .when(!efforts.is_empty(), |chip| {
-            chip.child(effort_glyph(&efforts, &active_effort, p))
-        })
-        .child(icon(
-            if open {
-                Icon::ChevronUp
-            } else {
-                Icon::ChevronDown
-            },
-            rem(12.0),
-            p.muted_foreground,
-        ))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_composer_popover(ComposerPopover::ModelEffort, cx);
-        }))
-        .into_any_element()
+    composer_control_chip(
+        "composer-model-trigger",
+        p,
+        open,
+        false,
+        "Select model and reasoning effort",
+    )
+    .child(
+        div()
+            .max_w(rem(148.0))
+            .truncate()
+            .text_color(rgba(p.foreground))
+            .child(label),
+    )
+    .when(!efforts.is_empty(), |chip| {
+        chip.child(effort_glyph(&efforts, &active_effort, p))
+    })
+    .child(icon(
+        if open {
+            Icon::ChevronUp
+        } else {
+            Icon::ChevronDown
+        },
+        rem(12.0),
+        p.muted_foreground,
+    ))
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.toggle_composer_popover(ComposerPopover::ModelEffort, cx);
+    }))
+    .into_any_element()
 }
 
 /// Permissions / Sandbox chip (`ComposerFooterModeControls`).
@@ -154,21 +165,27 @@ pub(crate) fn permissions_trigger(
     let desc = access_descriptor(mode);
     let emphasized = mode != Access::ReadOnly;
 
-    composer_control_chip("composer-permissions-trigger", p, open, false)
-        .child(icon(
-            access_icon(mode),
-            rem(13.0),
-            if emphasized {
-                p.foreground
-            } else {
-                p.muted_foreground
-            },
-        ))
-        .child(div().child(desc.short_label))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_composer_popover(ComposerPopover::Permissions, cx);
-        }))
-        .into_any_element()
+    composer_control_chip(
+        "composer-permissions-trigger",
+        p,
+        open,
+        false,
+        "Select permissions mode",
+    )
+    .child(icon(
+        access_icon(mode),
+        rem(13.0),
+        if emphasized {
+            p.foreground
+        } else {
+            p.muted_foreground
+        },
+    ))
+    .child(div().child(desc.short_label))
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.toggle_composer_popover(ComposerPopover::Permissions, cx);
+    }))
+    .into_any_element()
 }
 
 /// Floating Model & Reasoning Effort popover anchored above the composer.
@@ -194,14 +211,18 @@ pub(crate) fn model_effort_popover(
         let is_selected = entry.id == selected_id;
         let model_id = entry.id.clone();
         let hover_bg = p.accent;
+        let focus_ring = p.focus_ring_inset();
         models_col = models_col.child(
             div()
                 .id(("model-opt", idx))
+                .role(gpui::Role::Button)
+                .aria_label(entry.name.clone())
                 .w_full()
                 .px(rem(8.0))
                 .py(rem(6.0))
                 .rounded(Radius::MD)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
@@ -270,14 +291,18 @@ pub(crate) fn model_effort_popover(
         } else {
             p.card
         };
+        let focus_ring = p.focus_ring_inset();
         effort_row = effort_row.child(
             div()
                 .id(("effort-opt", idx))
+                .role(gpui::Role::Button)
+                .aria_label(effort_label(effort))
                 .flex_1()
                 .h(rem(26.0))
                 .px(rem(6.0))
                 .rounded(Radius::MD)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -383,13 +408,17 @@ pub(crate) fn permissions_popover(
         let mode = desc.mode;
         let selected = mode == active_mode;
         let hover_bg = p.accent;
+        let focus_ring = p.focus_ring_inset();
         seg_row = seg_row.child(
             div()
                 .id(("perm-seg", idx))
+                .role(gpui::Role::Button)
+                .aria_label(desc.label)
                 .flex_1()
                 .h(rem(26.0))
                 .rounded(Radius::MD)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .flex()
                 .items_center()
                 .justify_center()

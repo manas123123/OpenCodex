@@ -177,6 +177,9 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
         p.card
     };
 
+    let focus_ring_used = p.focus_ring_inset();
+    let focus_ring_left = p.focus_ring_inset();
+
     div()
         .p(px(2.0))
         .rounded(Radius::LG)
@@ -187,7 +190,10 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
         .child(
             div()
                 .id("usage-mode-used")
+                .role(gpui::Role::Button)
+                .aria_label("Show percent used")
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring_used.clone()))
                 .h(rem(22.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)
@@ -214,7 +220,10 @@ fn used_remaining_toggle(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palet
         .child(
             div()
                 .id("usage-mode-left")
+                .role(gpui::Role::Button)
+                .aria_label("Show percent remaining")
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring_left.clone()))
                 .h(rem(22.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)

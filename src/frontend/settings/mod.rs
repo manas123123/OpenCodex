@@ -96,14 +96,17 @@ pub(crate) fn settings_view(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pa
         } else {
             p.muted_foreground
         };
+        let focus_ring = p.focus_ring_inset();
         nav = nav.child(
             div()
                 .id(("settings-nav", idx))
                 .role(gpui::Role::Button)
+                .aria_label(sec.label())
                 .h(rem(30.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .flex()
                 .items_center()
                 .gap(rem(8.0))
@@ -268,10 +271,14 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
         (2, ThemePreference::System, "System", Icon::Monitor),
     ] {
         let selected = theme_pref == pref;
+        let focus_ring = p.focus_ring_inset();
         theme_seg = theme_seg.child(
             div()
                 .id(("set-theme", idx))
+                .role(gpui::Role::Button)
+                .aria_label(label)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .h(rem(24.0))
                 .px(rem(9.0))
                 .rounded(Radius::MD)
@@ -413,10 +420,14 @@ fn composer_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -
     for (idx, effort) in efforts.iter().enumerate() {
         let selected = effort == &active_effort;
         let effort_owned = effort.clone();
+        let focus_ring = p.focus_ring_inset();
         effort_chips = effort_chips.child(
             div()
                 .id(("set-effort", idx))
+                .role(gpui::Role::Button)
+                .aria_label(effort_label(effort))
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .h(rem(26.0))
                 .px(rem(8.0))
                 .rounded(Radius::LG)

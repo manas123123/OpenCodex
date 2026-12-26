@@ -49,11 +49,14 @@ pub(crate) fn extensions_view(
 
     for (idx, tab) in ExtensionsTab::ALL.into_iter().enumerate() {
         let active = shell.extensions.active_tab == tab;
+        let focus_ring = p.focus_ring_inset();
         tabs = tabs.child(
             div()
                 .id(("ext-tab", idx))
                 .role(gpui::Role::Button)
+                .aria_label(tab.label())
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .h(rem(26.0))
                 .px(rem(10.0))
                 .rounded(Radius::MD)
@@ -434,10 +437,15 @@ fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyEle
             || server.auth_status.eq_ignore_ascii_case("ready");
         let tool_count = server.tools.len();
 
+        let focus_ring = p.focus_ring_inset();
+        let row_label = format!("Toggle tools for {}", server.name);
         let mut row = div().w_full().flex().flex_col().child(
             div()
                 .id(("ext-mcp-row", idx))
+                .role(gpui::Role::Button)
+                .aria_label(row_label)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .w_full()
                 .px(rem(16.0))
                 .py(rem(12.0))

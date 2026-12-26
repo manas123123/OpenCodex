@@ -124,10 +124,14 @@ pub(crate) fn active_plan_banner(
     let surface = if p.is_dark { 0x1414_14FF } else { p.secondary };
 
     let mut content = div().flex().flex_col();
+    let focus_ring = p.focus_ring_inset();
     content = content.child(
         div()
             .id("active-plan-header")
+            .role(gpui::Role::Button)
+            .aria_label("Toggle plan progress")
             .cursor_pointer()
+            .focus_visible(move |s| s.shadow(focus_ring.clone()))
             .px(rem(14.0))
             .py(rem(7.0))
             .flex()
@@ -255,14 +259,18 @@ pub(crate) fn review_setup_banner(
     for (idx, kind) in ReviewTargetKind::ALL.into_iter().enumerate() {
         let selected = kind == active_target;
         let hover_bg = p.accent;
+        let focus_ring = p.focus_ring_inset();
         targets_row = targets_row.child(
             div()
                 .id(("review-target", idx))
+                .role(gpui::Role::Button)
+                .aria_label(kind.label())
                 .flex_1()
                 .h(rem(24.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -433,11 +441,15 @@ fn pending_decision_panel(
 
     let mut content = div().flex().flex_col();
 
+    let focus_ring = p.focus_ring_inset();
     // Header row
     content = content.child(
         div()
             .id("approval-banner-header")
+            .role(gpui::Role::Button)
+            .aria_label("Toggle approval details")
             .cursor_pointer()
+            .focus_visible(move |s| s.shadow(focus_ring.clone()))
             .px(rem(14.0))
             .py(rem(9.0))
             .flex()
@@ -629,11 +641,15 @@ fn pending_user_input_panel(
 
     let mut content = div().flex().flex_col();
 
+    let focus_ring = p.focus_ring_inset();
     // Collapsible header row
     content = content.child(
         div()
             .id("pending-question-header")
+            .role(gpui::Role::Button)
+            .aria_label("Toggle question panel")
             .cursor_pointer()
+            .focus_visible(move |s| s.shadow(focus_ring.clone()))
             .px(rem(14.0))
             .py(rem(7.0))
             .flex()
@@ -736,13 +752,17 @@ fn pending_user_input_panel(
             let opt_val = opt.value.clone();
             let multi = question.multi_select;
 
+            let focus_ring = p.focus_ring_inset();
             options_col = options_col.child(
                 div()
                     .id(("q-opt", idx))
+                    .role(gpui::Role::Button)
+                    .aria_label(opt.label.clone())
                     .w_full()
                     .px(rem(8.0))
                     .py(rem(6.0))
                     .rounded(Radius::MD)
+                    .focus_visible(move |s| s.shadow(focus_ring.clone()))
                     .cursor_pointer()
                     .flex()
                     .items_start()

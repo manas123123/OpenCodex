@@ -210,6 +210,9 @@ fn composer_column(
         .bg(rgba(p.card))
         .border_1()
         .border_color(rgba(card_border))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.composer_editor.focus_handle(cx).focus(window, cx);
+        }))
         .shadow(if editor_focused {
             let mut shadows = p.composer_shadows();
             shadows.extend(p.input_focus_ring());
@@ -387,20 +390,26 @@ fn composer_footer_bar(
         .items_center()
         .gap(rem(4.0))
         .child(
-            composer_control_chip("composer-attach-btn", p, false, !connected || at_att_limit)
-                .child(icon(Icon::Paperclip, rem(14.0), p.muted_foreground))
-                .when(!attachments.is_empty(), |chip| {
-                    chip.child(
-                        div()
-                            .font_family(FONT_MONO)
-                            .text_size(TypeScale::XS2)
-                            .text_color(rgba(p.foreground))
-                            .child(format!("{}/{MAX_ATTACHMENTS}", attachments.len())),
-                    )
-                })
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.trigger_attach_file(window, cx);
-                })),
+            composer_control_chip(
+                "composer-attach-btn",
+                p,
+                false,
+                !connected || at_att_limit,
+                "Attach files",
+            )
+            .child(icon(Icon::Paperclip, rem(14.0), p.muted_foreground))
+            .when(!attachments.is_empty(), |chip| {
+                chip.child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .text_size(TypeScale::XS2)
+                        .text_color(rgba(p.foreground))
+                        .child(format!("{}/{MAX_ATTACHMENTS}", attachments.len())),
+                )
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.trigger_attach_file(window, cx);
+            })),
         )
         .child(
             composer_control_chip(
@@ -408,6 +417,7 @@ fn composer_footer_bar(
                 p,
                 shell.composer.review.open,
                 !connected || pending_approval.is_some(),
+                "Inline code review",
             )
             .child(icon(Icon::GitCompare, rem(13.0), p.muted_foreground))
             .child("Review")
@@ -496,11 +506,15 @@ fn composer_footer_bar(
 fn stop_circle_button(p: &Palette, cx: &mut Context<AppShell>) -> AnyElement {
     let stop_bg = p.error_surface;
     let stop_hover = p.error;
+    let focus_ring = p.focus_ring_inset();
     div()
         .id("composer-stop-btn")
+        .role(gpui::Role::Button)
+        .aria_label("Stop active turn")
         .size(rem(32.0))
         .rounded(Radius::FULL)
         .cursor_pointer()
+        .focus_visible(move |s| s.shadow(focus_ring.clone()))
         .bg(rgba(stop_bg))
         .border_1()
         .border_color(rgba(p.error_border))
@@ -526,12 +540,16 @@ fn primary_circle_button(
         PrimaryActionMode::Steer => {
             let bg = p.primary;
             let hover = p.primary_hover;
+            let focus_ring = p.focus_ring_inset();
             div()
                 .id("composer-steer-btn")
+                .role(gpui::Role::Button)
+                .aria_label("Steer active turn")
                 .h(rem(32.0))
                 .px(rem(12.0))
                 .rounded(Radius::FULL)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .bg(rgba(bg))
                 .shadow(p.filled_button_shadows(bg))
                 .flex()
@@ -559,8 +577,11 @@ fn primary_circle_button(
             };
             let hover = p.primary_hover;
 
+            let focus_ring = p.focus_ring_inset();
             let mut btn = div()
                 .id("composer-send-btn")
+                .role(gpui::Role::Button)
+                .aria_label("Send message")
                 .size(rem(32.0))
                 .rounded(Radius::FULL)
                 .bg(rgba(bg))
@@ -574,6 +595,7 @@ fn primary_circle_button(
             } else {
                 btn = btn
                     .cursor_pointer()
+                    .focus_visible(move |s| s.shadow(focus_ring.clone()))
                     .shadow(p.filled_button_shadows(bg))
                     .hover(move |s| s.bg(rgba(hover)))
                     .on_click(cx.listener(|this, _, _, cx| {

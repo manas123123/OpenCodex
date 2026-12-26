@@ -242,15 +242,18 @@ pub(crate) fn terminal_drawer(shell: &AppShell, cx: &mut Context<AppShell>, p: &
         let id_hover = tab.id.clone();
         let id_close = tab.id.clone();
         let hover_bg = p.sidebar_row_hover;
+        let focus_ring = p.focus_ring_inset();
 
         tab_strip = tab_strip.child(
             div()
                 .id(("term-tab", idx))
                 .role(gpui::Role::Button)
+                .aria_label(tab.title.clone())
                 .h(rem(24.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .flex()
                 .flex_shrink_0()
                 .items_center()

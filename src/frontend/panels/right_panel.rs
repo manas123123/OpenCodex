@@ -155,14 +155,17 @@ pub(crate) fn right_panel(shell: &AppShell, cx: &mut Context<AppShell>, p: &Pale
         } else {
             p.muted_foreground
         };
+        let focus_ring = p.focus_ring_inset();
         tabs_row = tabs_row.child(
             div()
                 .id(("right-panel-tab", idx))
                 .role(gpui::Role::Button)
+                .aria_label(tab.label())
                 .h(rem(26.0))
                 .px(rem(8.0))
                 .rounded(Radius::MD)
                 .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
                 .flex()
                 .flex_shrink_0()
                 .items_center()
@@ -529,6 +532,8 @@ fn changes_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div
             FileOp::Deleted => (BadgeVariant::Error, "D"),
         };
 
+        let focus_ring = p.focus_ring_inset();
+        let row_label = format!("Toggle diff for {}", change.path);
         let mut card = div()
             .w_full()
             .rounded(Radius::XL)
@@ -543,7 +548,10 @@ fn changes_tab(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div
             .child(
                 div()
                     .id(("rp-change-row", idx))
+                    .role(gpui::Role::Button)
+                    .aria_label(row_label)
                     .cursor_pointer()
+                    .focus_visible(move |s| s.shadow(focus_ring.clone()))
                     .px(rem(10.0))
                     .py(rem(8.0))
                     .flex()
