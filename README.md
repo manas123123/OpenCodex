@@ -2,8 +2,6 @@
 
 A fast, lightweight, native Windows desktop client for the official [OpenAI Codex CLI](https://github.com/openai/codex), built with **Rust** and **GPUI `0.3.0`**. No Electron, no bundled Chromium—just your existing Codex chats, credentials, and `codex app-server` in a responsive dark-mode UI.
 
-![Open Codex active workspace](assets/screenshots/opencodex-workspace.jpg)
-
 ![Open Codex new thread view](assets/screenshots/opencodex-new-thread.jpg)
 
 ## Performance
