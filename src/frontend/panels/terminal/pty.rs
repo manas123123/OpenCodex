@@ -39,6 +39,10 @@ impl PtySession {
 
         let shell = resolve_default_shell();
         let mut cmd = CommandBuilder::new(&shell);
+        let lower = shell.to_ascii_lowercase();
+        if lower.ends_with("pwsh.exe") || lower.ends_with("powershell.exe") {
+            cmd.arg("-NoLogo");
+        }
         if let Some(dir) = cwd.filter(|p| p.is_dir()) {
             cmd.cwd(dir);
         }
@@ -141,6 +145,40 @@ fn find_on_path(exe: &str) -> bool {
     std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(exe).is_file()))
         .unwrap_or(false)
+}
+
+/// Returns VT query responses (e.g. DSR `\x1b[6n` cursor position report required
+/// by Windows ConPTY / PowerShell PSReadLine before printing its prompt).
+pub(crate) fn terminal_query_replies(
+    bytes: &[u8],
+    cursor_row_0: u16,
+    cursor_col_0: u16,
+) -> Vec<Vec<u8>> {
+    let mut replies = Vec::new();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        if bytes[i] == 0x1B && bytes[i + 1] == b'[' {
+            if i + 3 < bytes.len() && bytes[i + 2] == b'6' && bytes[i + 3] == b'n' {
+                let r = cursor_row_0.saturating_add(1);
+                let c = cursor_col_0.saturating_add(1);
+                replies.push(format!("\x1b[{r};{c}R").into_bytes());
+                i += 4;
+                continue;
+            }
+            if bytes[i + 2] == b'c' {
+                replies.push(b"\x1b[?62;c".to_vec());
+                i += 3;
+                continue;
+            }
+            if i + 3 < bytes.len() && bytes[i + 2] == b'0' && bytes[i + 3] == b'c' {
+                replies.push(b"\x1b[?62;c".to_vec());
+                i += 4;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    replies
 }
 
 /// Encodes a GPUI keystroke into VT/ANSI bytes suitable for writing to a PTY.
@@ -260,6 +298,41 @@ mod tests {
         assert_eq!(
             encode_keystroke("x", Some("x"), false, true, false, false),
             Some(b"\x1bx".to_vec())
+        );
+    }
+
+    #[test]
+    fn pty_spawns_shell_and_executes_command() {
+        let mut session = PtySession::spawn(None, 24, 80).expect("spawn PTY shell");
+        let mut emu = super::super::grid::TerminalEmulator::new(24, 80);
+        session
+            .write_bytes(b"echo OPENCODEX_PTY_OK\r")
+            .expect("write command");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut collected = String::new();
+        while std::time::Instant::now() < deadline {
+            match session.rx.try_recv() {
+                Ok(PtyEvent::Output(bytes)) => {
+                    emu.process(&bytes);
+                    let (row, col) = emu.cursor_position();
+                    for reply in terminal_query_replies(&bytes, row, col) {
+                        let _ = session.write_bytes(&reply);
+                    }
+                    collected.push_str(&String::from_utf8_lossy(&bytes));
+                    if collected.contains("OPENCODEX_PTY_OK")
+                        || emu.visible_text().contains("OPENCODEX_PTY_OK")
+                    {
+                        break;
+                    }
+                }
+                Ok(PtyEvent::Exited) => break,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            }
+        }
+        assert!(
+            collected.contains("OPENCODEX_PTY_OK")
+                || emu.visible_text().contains("OPENCODEX_PTY_OK"),
+            "expected OPENCODEX_PTY_OK in PTY output, got: {collected:?}"
         );
     }
 }

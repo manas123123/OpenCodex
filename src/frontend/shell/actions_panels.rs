@@ -9,7 +9,7 @@ use crate::frontend::{
     panels::terminal::{
         LiveTerminalSession, TerminalLine, TerminalLineTone, estimate_grid_size,
         grid::TerminalEmulator,
-        pty::{PtyEvent, PtySession},
+        pty::{PtyEvent, PtySession, terminal_query_replies},
     },
     preview::{self, PreviewScenario},
 };
@@ -132,7 +132,13 @@ impl AppShell {
                                     && let Some(live) = &mut tab.live
                                 {
                                     match ev {
-                                        PtyEvent::Output(bytes) => live.emulator.process(&bytes),
+                                        PtyEvent::Output(bytes) => {
+                                            live.emulator.process(&bytes);
+                                            let (row, col) = live.emulator.cursor_position();
+                                            for reply in terminal_query_replies(&bytes, row, col) {
+                                                let _ = live.pty.write_bytes(&reply);
+                                            }
+                                        }
                                         PtyEvent::Exited => live.emulator.exited = true,
                                     }
                                     cx.notify();

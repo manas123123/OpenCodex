@@ -172,6 +172,7 @@ impl TerminalDrawerState {
             tab.lines.clear();
             if let Some(live) = &mut tab.live {
                 live.emulator.clear();
+                let _ = live.pty.write_bytes(b"\x0c");
             }
         }
     }

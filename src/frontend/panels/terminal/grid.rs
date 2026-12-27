@@ -88,6 +88,10 @@ impl TerminalEmulator {
         self.parser.screen().bracketed_paste()
     }
 
+    pub(crate) fn cursor_position(&self) -> (u16, u16) {
+        self.parser.screen().cursor_position()
+    }
+
     /// Renders visible terminal rows as styled GPUI text runs with SGR colors,
     /// text attributes, and block cursor highlight when focused.
     pub(crate) fn render_rows(&self, p: &Palette, focused: bool) -> Vec<StyledText> {
