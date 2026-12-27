@@ -81,8 +81,7 @@ impl AppShell {
                     cx.stop_propagation();
                 }
                 "e" | "E" => {
-                    self.state.route = ShellRoute::Extensions;
-                    cx.notify();
+                    self.open_extensions(cx);
                     cx.stop_propagation();
                 }
                 _ => {}

@@ -1106,8 +1106,7 @@ pub(super) fn sidebar(
                             false,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.route = ShellRoute::Extensions;
-                            cx.notify();
+                            this.open_extensions(cx);
                         })),
                     )
                     .child(compact_usage_mini(shell, p, cx))

@@ -295,6 +295,16 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(crate) fn open_extensions(&mut self, cx: &mut Context<Self>) {
+        self.state.route = crate::frontend::state::ShellRoute::Extensions;
+        if !self.backend.is_preview() && !self.live.extensions_loaded {
+            self.live.extensions_loaded = true;
+            self.refresh_extensions_view(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn request_uninstall_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(name) = self
             .extensions
@@ -305,10 +315,14 @@ impl AppShell {
         else {
             return;
         };
+        let description = if self.backend.is_preview() {
+            "The plugin will be disabled and removed from this preview workspace.".into()
+        } else {
+            "The plugin will be uninstalled via the connected Codex App Server.".into()
+        };
         self.confirm_dialog = Some(ConfirmDialogState {
             title: format!("Uninstall {name}?"),
-            description: "The plugin will be disabled and removed from this preview workspace."
-                .into(),
+            description,
             confirm_label: "Uninstall".into(),
             destructive: true,
             action: ConfirmAction::UninstallPlugin(id.to_owned()),

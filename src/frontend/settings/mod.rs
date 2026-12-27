@@ -687,7 +687,7 @@ fn about_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> D
                 setting_row(
                     p,
                     "Codex CLI protocol target",
-                    "Structured JSON-RPC stdio app-server integration (Phase 2).",
+                    "Structured JSON-RPC stdio app-server integration.",
                     div()
                         .font_family(FONT_MONO)
                         .text_size(TypeScale::XS)

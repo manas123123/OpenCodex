@@ -167,6 +167,7 @@ impl AppShell {
         }
         self.live.connection_gen = self.live.connection_gen.wrapping_add(1);
         let gen_id = self.live.connection_gen;
+        self.live.extensions_loaded = false;
         self.live.loaded_threads.clear();
         self.live.older_cursors.clear();
         self.live.active_turns.clear();
@@ -452,6 +453,12 @@ impl AppShell {
         composer_editor.update(cx, |e, _| e.set_enter_sends(state.prefs.enter_sends));
         let mut usage = UsageState::default();
         let mut extensions = ExtensionsState::default();
+        let mut right_panel = RightPanelState::default();
+        if state.prefs.right_panel_width
+            >= crate::frontend::panels::right_panel::RIGHT_PANEL_MIN_WIDTH
+        {
+            right_panel.width = state.prefs.right_panel_width;
+        }
         let mut terminal = TerminalDrawerState::default();
         if state.prefs.terminal_height >= crate::frontend::panels::terminal::TERMINAL_MIN_HEIGHT {
             terminal.height = state.prefs.terminal_height;
@@ -511,7 +518,7 @@ impl AppShell {
             extensions_search_input,
             composer_editor,
             composer,
-            right_panel: RightPanelState::default(),
+            right_panel,
             terminal,
             usage,
             extensions,
@@ -591,7 +598,7 @@ impl AppShell {
                     ShellRoute::Thread => Icon::MessageSquare,
                 }),
                 self.state.route.label(),
-                "This view lands in the next M5 increment.",
+                "Return to the conversation view.",
                 Some(
                     button(
                         "utility-back-btn",
@@ -749,7 +756,8 @@ impl Render for AppShell {
                     }
                     if this.resizing_right_panel {
                         this.resizing_right_panel = false;
-                        cx.notify();
+                        this.state.prefs.right_panel_width = this.right_panel.width;
+                        this.save_prefs(cx);
                     }
                     if this.resizing_terminal {
                         this.resizing_terminal = false;

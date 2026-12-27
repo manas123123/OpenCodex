@@ -52,6 +52,7 @@ impl BackendPort {
 #[derive(Default)]
 pub(in crate::frontend::shell) struct LiveSessionState {
     pub connection_gen: u64,
+    pub extensions_loaded: bool,
     pub loaded_threads: HashSet<String>,
     pub older_cursors: HashMap<String, String>,
     pub active_turns: HashMap<String, String>,
@@ -283,6 +284,10 @@ pub(super) fn codex_skills_from_entries(
     for (idx, e) in entries.into_iter().enumerate() {
         let id = format!("skill-{idx}-{}", e.name);
         let enabled = e.status.eq_ignore_ascii_case("enabled");
+        let path = match &e.action {
+            Some(LibraryAction::Skill { path, .. }) => path.to_string_lossy().into_owned(),
+            _ => String::new(),
+        };
         if let Some(action) = e.action {
             actions.insert(id.clone(), action);
         }
@@ -290,7 +295,7 @@ pub(super) fn codex_skills_from_entries(
             id,
             name: e.name,
             description: e.description,
-            path: String::new(),
+            path,
             enabled,
         });
     }
@@ -1115,6 +1120,7 @@ mod tests {
         }]);
         assert_eq!(skills.len(), 1);
         assert!(skills[0].enabled);
+        assert_eq!(skills[0].path, "/tmp/review");
         assert!(s_actions.contains_key(&skills[0].id));
 
         let (plugins, p_actions) = codex_plugins_from_entries(vec![LibraryEntry {

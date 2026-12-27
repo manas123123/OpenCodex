@@ -41,6 +41,7 @@ impl AppShell {
 
     pub(crate) fn reset_panel_layout(&mut self, cx: &mut Context<Self>) {
         self.state.prefs.left_width = SIDEBAR_DEFAULT_WIDTH;
+        self.state.prefs.right_panel_width = RIGHT_PANEL_DEFAULT_WIDTH;
         self.right_panel.width = RIGHT_PANEL_DEFAULT_WIDTH;
         self.push_toast(
             ToastTone::Success,
@@ -81,13 +82,37 @@ impl AppShell {
                 self.archive_thread(id, cx);
             }
             ConfirmAction::UninstallPlugin(id) => {
-                if let Some(name) = self.extensions.uninstall_plugin(&id) {
-                    self.push_toast(
-                        ToastTone::Info,
-                        format!("Uninstalled {name}"),
-                        Some("Plugin removed in preview state.".into()),
-                        cx,
-                    );
+                if self.backend.is_preview() {
+                    if let Some(name) = self.extensions.uninstall_plugin(&id) {
+                        self.push_toast(
+                            ToastTone::Info,
+                            format!("Uninstalled {name}"),
+                            Some("Plugin removed in preview state.".into()),
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                    return;
+                }
+                match (self.live.library_actions.get(&id).cloned(), &self.backend) {
+                    (Some(action), BackendPort::Live(client)) => {
+                        if let Err(err) = client.change_library(action) {
+                            self.push_toast(
+                                ToastTone::Error,
+                                "Could not uninstall plugin",
+                                Some(err),
+                                cx,
+                            );
+                        }
+                    }
+                    _ => {
+                        self.push_toast(
+                            ToastTone::Error,
+                            "Uninstall unavailable",
+                            Some("Refresh extensions and try again.".into()),
+                            cx,
+                        );
+                    }
                 }
                 cx.notify();
             }
@@ -105,9 +130,7 @@ impl AppShell {
         self.close_popovers();
         self.confirm_dialog = Some(ConfirmDialogState {
             title: "Archive thread?".into(),
-            description: format!(
-                "\"{title}\" will be moved out of the active sidebar list. You can restore archived threads in Phase 2."
-            ),
+            description: format!("\"{title}\" will be moved out of the active sidebar list."),
             confirm_label: "Archive".into(),
             destructive: true,
             action: ConfirmAction::ArchiveThread(id),
