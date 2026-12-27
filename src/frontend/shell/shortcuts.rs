@@ -26,11 +26,15 @@ impl AppShell {
             } else if self.transcript_view.find.open {
                 self.transcript_view.find.open = false;
             } else if self.thread_menu_target.is_some()
+                || self.label_menu_target.is_some()
+                || self.project_menu_target.is_some()
                 || self.scope_menu_open
                 || self.scenario_menu_open
                 || self.composer.active_popover.is_some()
             {
                 self.close_popovers();
+            } else if self.editing_label.is_some() {
+                self.editing_label = None;
             } else if self.composer.review.open {
                 self.composer.review.open = false;
             } else if self.renaming_thread.is_some() {
@@ -126,6 +130,7 @@ impl AppShell {
         }
 
         let editing_text = self.search_input.focus_handle(cx).is_focused(window)
+            || self.label_input.focus_handle(cx).is_focused(window)
             || self.rename_input.focus_handle(cx).is_focused(window)
             || self.find_input.focus_handle(cx).is_focused(window)
             || self.review_arg_input.focus_handle(cx).is_focused(window)

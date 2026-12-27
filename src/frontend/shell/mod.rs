@@ -62,6 +62,12 @@ use backend::{BackendPort, LiveSessionState};
 pub(crate) use menus::ThreadMenuAnchor;
 use text_input::{SingleLineInput, TextInputEvent};
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum LabelEditMode {
+    Create,
+    Rename(String),
+}
+
 pub(crate) struct AppShell {
     pub(crate) state: AppState,
     pub(super) theme: ThemeMode,
@@ -69,6 +75,7 @@ pub(crate) struct AppShell {
     pub(in crate::frontend::shell) live: LiveSessionState,
     pub(crate) preview_scenario: Option<PreviewScenario>,
     pub(crate) search_input: Entity<SingleLineInput>,
+    pub(super) label_input: Entity<SingleLineInput>,
     pub(super) rename_input: Entity<SingleLineInput>,
     pub(crate) find_input: Entity<SingleLineInput>,
     pub(crate) review_arg_input: Entity<SingleLineInput>,
@@ -98,6 +105,11 @@ pub(crate) struct AppShell {
     pub(super) abandon_rename_on_blur: bool,
     pub(super) thread_menu_target: Option<String>,
     pub(super) thread_menu_anchor: ThreadMenuAnchor,
+    pub(super) label_menu_target: Option<String>,
+    pub(super) project_menu_target: Option<String>,
+    pub(super) editing_label: Option<LabelEditMode>,
+    pub(super) hovered_label: Option<String>,
+    pub(super) sidebar_scroll: gpui::ScrollHandle,
     pub(super) scope_menu_open: bool,
     pub(super) scenario_menu_open: bool,
     pub(super) title_hovered: bool,
@@ -163,6 +175,9 @@ impl AppShell {
 
         let search_input =
             cx.new(|cx| SingleLineInput::new("sidebar-search-input", p, "Search", "", window, cx));
+        let label_input = cx.new(|cx| {
+            SingleLineInput::new("sidebar-label-input", p, "Group name…", "", window, cx)
+        });
         let rename_input = cx.new(|cx| {
             SingleLineInput::new("header-rename-input", p, "Thread title", "", window, cx)
         });
@@ -206,6 +221,24 @@ impl AppShell {
                 TextInputEvent::Submit | TextInputEvent::Blur => {
                     cx.notify();
                 }
+            },
+        )
+        .detach();
+
+        cx.subscribe(
+            &label_input,
+            |this, input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Submit => {
+                    let value = input.read(cx).value().to_owned();
+                    this.commit_label_input(&value, cx);
+                }
+                TextInputEvent::Cancel | TextInputEvent::Blur => {
+                    if this.editing_label.is_some() {
+                        this.editing_label = None;
+                        cx.notify();
+                    }
+                }
+                TextInputEvent::Changed => {}
             },
         )
         .detach();
@@ -388,6 +421,7 @@ impl AppShell {
             live: LiveSessionState::default(),
             preview_scenario,
             search_input,
+            label_input,
             rename_input,
             find_input,
             review_arg_input,
@@ -417,6 +451,11 @@ impl AppShell {
             abandon_rename_on_blur: false,
             thread_menu_target: None,
             thread_menu_anchor: ThreadMenuAnchor::Header,
+            label_menu_target: None,
+            project_menu_target: None,
+            editing_label: None,
+            hovered_label: None,
+            sidebar_scroll: gpui::ScrollHandle::new(),
             scope_menu_open: false,
             scenario_menu_open: false,
             title_hovered: false,
@@ -569,6 +608,8 @@ impl Render for AppShell {
         let show_docked = wide && self.state.prefs.navigation;
         let show_overlay = !wide && self.mobile_sidebar_open;
         let any_popover = self.thread_menu_target.is_some()
+            || self.label_menu_target.is_some()
+            || self.project_menu_target.is_some()
             || self.scope_menu_open
             || self.scenario_menu_open
             || self.composer.active_popover.is_some();
@@ -823,6 +864,8 @@ impl Render for AppShell {
                 )
             })
             .children(self.thread_menu(cx, &p))
+            .children(self.label_menu(cx, &p))
+            .children(self.project_menu(cx, &p))
             .children(self.scope_menu(cx, &p))
             .children(self.scenario_menu(cx, &p))
             .children(composer::composer_popovers(self, &p, cx))

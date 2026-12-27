@@ -1,6 +1,6 @@
 //! Floating context and selector menus anchored in the shell header and sidebar.
 
-use gpui::{AnyElement, Context, prelude::*, px};
+use gpui::{AnyElement, Context, div, prelude::*, px, rgba};
 
 use crate::frontend::{
     icons::Icon,
@@ -9,7 +9,8 @@ use crate::frontend::{
         ButtonSize, ButtonVariant, Orientation, animated_overlay, button, popover_surface,
         separator,
     },
-    theme::{Palette, rem},
+    state::SidebarSort,
+    theme::{Palette, Radius, TypeScale, rem},
 };
 
 use super::AppShell;
@@ -47,7 +48,7 @@ impl AppShell {
         };
 
         let surface = positioned
-            .w(rem(184.0))
+            .w(rem(196.0))
             .p(rem(4.0))
             .gap(px(2.0))
             .child(
@@ -97,6 +98,62 @@ impl AppShell {
                     this.open_thread_find(window, cx);
                 })),
             )
+            .when(!self.state.prefs.sidebar_labels.is_empty(), |col| {
+                let current_label = self.state.prefs.thread_groups.get(&thread.id).cloned();
+                let mut col = col.child(separator(p, Orientation::Horizontal)).child(
+                    div()
+                        .px(rem(8.0))
+                        .py(rem(3.0))
+                        .text_size(TypeScale::XS2)
+                        .text_color(rgba(p.muted_foreground))
+                        .child("Move to group"),
+                );
+                for (idx, label) in self.state.prefs.sidebar_labels.iter().enumerate() {
+                    let lid = label.id.clone();
+                    let tid = thread.id.clone();
+                    let active = current_label.as_deref() == Some(label.id.as_str());
+                    col = col.child(
+                        button(
+                            ("menu-thread-grp", idx),
+                            p,
+                            if active {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Ghost
+                            },
+                            ButtonSize::Xs,
+                            Some(&label.name),
+                            Some(if active { Icon::Check } else { Icon::Folder }),
+                            false,
+                        )
+                        .w_full()
+                        .justify_start()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.assign_thread_to_label(&tid, Some(lid.clone()), cx);
+                        })),
+                    );
+                }
+                if current_label.is_some() {
+                    let tid = thread.id.clone();
+                    col = col.child(
+                        button(
+                            "menu-thread-ungrp",
+                            p,
+                            ButtonVariant::Ghost,
+                            ButtonSize::Xs,
+                            Some("Remove from group"),
+                            Some(Icon::X),
+                            false,
+                        )
+                        .w_full()
+                        .justify_start()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.assign_thread_to_label(&tid, None, cx);
+                        })),
+                    );
+                }
+                col
+            })
             .child(separator(p, Orientation::Horizontal))
             .child(
                 button(
@@ -116,6 +173,217 @@ impl AppShell {
             );
 
         Some(animated_overlay("anim-thread-menu", surface, rm))
+    }
+
+    pub(super) fn label_menu(&self, cx: &mut Context<Self>, p: &Palette) -> Option<AnyElement> {
+        let target_id = self.label_menu_target.clone()?;
+        let idx = self
+            .state
+            .prefs
+            .sidebar_labels
+            .iter()
+            .position(|l| l.id == target_id)?;
+        let total = self.state.prefs.sidebar_labels.len();
+        let rm = self.state.prefs.reduced_motion;
+
+        let id_ren = target_id.clone();
+        let id_col = target_id.clone();
+        let id_up = target_id.clone();
+        let id_dn = target_id.clone();
+        let id_del = target_id.clone();
+
+        let surface = popover_surface(p)
+            .id("label-action-popover")
+            .occlude()
+            .absolute()
+            .top(rem(140.0))
+            .left(rem(f32::from(self.state.prefs.left_width) - 16.0))
+            .w(rem(184.0))
+            .p(rem(4.0))
+            .gap(px(2.0))
+            .child(
+                button(
+                    "lbl-menu-rename",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("Rename group"),
+                    Some(Icon::Pencil),
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.begin_rename_label(id_ren.clone(), window, cx);
+                })),
+            )
+            .child(
+                button(
+                    "lbl-menu-color",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("Cycle color"),
+                    Some(Icon::Sparkles),
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.cycle_label_color(&id_col, cx);
+                })),
+            )
+            .child(
+                button(
+                    "lbl-menu-up",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("Move up"),
+                    Some(Icon::ArrowUp),
+                    idx == 0,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.move_label_by(&id_up, -1, cx);
+                })),
+            )
+            .child(
+                button(
+                    "lbl-menu-down",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("Move down"),
+                    Some(Icon::ArrowDown),
+                    idx + 1 >= total,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.move_label_by(&id_dn, 1, cx);
+                })),
+            )
+            .child(separator(p, Orientation::Horizontal))
+            .child(
+                button(
+                    "lbl-menu-delete",
+                    p,
+                    ButtonVariant::GhostDestructive,
+                    ButtonSize::Xs,
+                    Some("Delete group"),
+                    Some(Icon::Trash),
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.delete_label(&id_del, cx);
+                })),
+            );
+
+        Some(animated_overlay("anim-label-menu", surface, rm))
+    }
+
+    pub(super) fn project_menu(&self, cx: &mut Context<Self>, p: &Palette) -> Option<AnyElement> {
+        let project_key = self.project_menu_target.clone()?;
+        let rm = self.state.prefs.reduced_motion;
+        let current_label = self.state.prefs.project_groups.get(&project_key).cloned();
+        let path_opt = self
+            .state
+            .known_projects()
+            .into_iter()
+            .find(|(k, _, _)| k == &project_key)
+            .map(|(_, _, path)| path);
+
+        let mut surface = popover_surface(p)
+            .id("project-action-popover")
+            .occlude()
+            .absolute()
+            .top(rem(140.0))
+            .left(rem(f32::from(self.state.prefs.left_width) - 16.0))
+            .w(rem(196.0))
+            .p(rem(4.0))
+            .gap(px(2.0));
+
+        if let Some(path) = path_opt {
+            surface = surface.child(
+                button(
+                    "proj-menu-new",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("New thread in project"),
+                    Some(Icon::Plus),
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.state.add_project(path.clone());
+                    this.save_prefs(cx);
+                    this.start_new_thread(window, cx);
+                })),
+            );
+        }
+
+        if !self.state.prefs.sidebar_labels.is_empty() {
+            surface = surface.child(separator(p, Orientation::Horizontal)).child(
+                div()
+                    .px(rem(8.0))
+                    .py(rem(3.0))
+                    .text_size(TypeScale::XS2)
+                    .text_color(rgba(p.muted_foreground))
+                    .child("Move to group"),
+            );
+            for (idx, label) in self.state.prefs.sidebar_labels.iter().enumerate() {
+                let lid = label.id.clone();
+                let pk = project_key.clone();
+                let active = current_label.as_deref() == Some(label.id.as_str());
+                surface = surface.child(
+                    button(
+                        ("proj-menu-grp", idx),
+                        p,
+                        if active {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonSize::Xs,
+                        Some(&label.name),
+                        Some(if active { Icon::Check } else { Icon::Folder }),
+                        false,
+                    )
+                    .w_full()
+                    .justify_start()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.assign_project_to_label(&pk, Some(lid.clone()), cx);
+                    })),
+                );
+            }
+            if current_label.is_some() {
+                let pk = project_key.clone();
+                surface = surface.child(
+                    button(
+                        "proj-menu-ungrp",
+                        p,
+                        ButtonVariant::Ghost,
+                        ButtonSize::Xs,
+                        Some("Remove from group"),
+                        Some(Icon::X),
+                        false,
+                    )
+                    .w_full()
+                    .justify_start()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.assign_project_to_label(&pk, None, cx);
+                    })),
+                );
+            }
+        }
+
+        Some(animated_overlay("anim-project-menu", surface, rm))
     }
 
     pub(super) fn scope_menu(&self, cx: &mut Context<Self>, p: &Palette) -> Option<AnyElement> {
@@ -184,20 +452,75 @@ impl AppShell {
             );
         }
 
-        surface = surface.child(separator(p, Orientation::Horizontal)).child(
-            button(
-                "scope-add-project",
-                p,
-                ButtonVariant::Ghost,
-                ButtonSize::Xs,
-                Some("Add project folder…"),
-                Some(Icon::Plus),
-                false,
+        let current_sort = self.state.prefs.sidebar_sort;
+        let sort_row = div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(Radius::MD)
+            .bg(rgba(p.muted))
+            .children(SidebarSort::ALL.into_iter().enumerate().map(|(idx, mode)| {
+                let active = current_sort == mode;
+                button(
+                    ("scope-sort", idx),
+                    p,
+                    if active {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::GhostMuted
+                    },
+                    ButtonSize::Micro,
+                    Some(mode.label()),
+                    None,
+                    false,
+                )
+                .flex_1()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_sidebar_sort(mode, cx);
+                }))
+            }));
+
+        surface = surface
+            .child(separator(p, Orientation::Horizontal))
+            .child(
+                div()
+                    .px(rem(8.0))
+                    .py(rem(2.0))
+                    .text_size(TypeScale::XS2)
+                    .text_color(rgba(p.muted_foreground))
+                    .child("Sort order"),
             )
-            .w_full()
-            .justify_start()
-            .on_click(cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx))),
-        );
+            .child(sort_row)
+            .child(separator(p, Orientation::Horizontal))
+            .child(
+                button(
+                    "scope-new-group",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("New group…"),
+                    Some(Icon::Plus),
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(|this, _, window, cx| this.begin_create_label(window, cx))),
+            )
+            .child(
+                button(
+                    "scope-add-project",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("Add project folder…"),
+                    Some(Icon::Folder),
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx))),
+            );
 
         Some(animated_overlay("anim-scope-menu", surface, rm))
     }

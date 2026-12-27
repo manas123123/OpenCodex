@@ -6,6 +6,7 @@
 //! - `apps/web/src/components/ui/sidebar.tsx` (`SIDEBAR_WIDTH = 16rem`, `min = 256`, `0.75` ratio)
 
 use std::{
+    collections::{HashMap, HashSet},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -13,6 +14,18 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::frontend::theme::ThemeMode;
+
+pub(crate) const MAX_SIDEBAR_LABELS: usize = 32;
+/// Curated muted accent dots for custom organizational sidebar groups (RGBA).
+pub(crate) const SIDEBAR_LABEL_COLORS: &[u32] = &[
+    0x60A5_FAFF, // blue
+    0x34D3_99FF, // emerald
+    0xFBBF_24FF, // amber
+    0xF871_71FF, // coral
+    0xA78B_FAFF, // violet
+    0xF472_B6FF, // rose
+    0x94A3_B8FF, // slate
+];
 
 /// T3 Code `sidebar.tsx:36-40` exact desktop constants (`16rem` = `256px`).
 pub(crate) const SIDEBAR_DEFAULT_WIDTH: u16 = 256;
@@ -66,6 +79,36 @@ impl ThemePreference {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) enum SidebarSort {
+    #[default]
+    Manual,
+    Alphabetical,
+    Recent,
+}
+
+impl SidebarSort {
+    pub(crate) const ALL: [Self; 3] = [Self::Manual, Self::Alphabetical, Self::Recent];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual",
+            Self::Alphabetical => "A–Z",
+            Self::Recent => "Recent",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct SidebarLabel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color_hex: Option<u32>,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
 /// Compatible local preferences persisted separately from Codex storage.
 /// Never written in `--preview` mode.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -80,6 +123,12 @@ pub(crate) struct Preferences {
     pub project: Option<PathBuf>,
     pub pinned: Vec<String>,
     pub collapsed_projects: Vec<String>,
+    pub sidebar_labels: Vec<SidebarLabel>,
+    pub project_groups: HashMap<String, String>,
+    pub thread_groups: HashMap<String, String>,
+    pub project_order: Vec<String>,
+    pub thread_order: HashMap<String, Vec<String>>,
+    pub sidebar_sort: SidebarSort,
 }
 
 impl Default for Preferences {
@@ -94,6 +143,12 @@ impl Default for Preferences {
             project: None,
             pinned: Vec::new(),
             collapsed_projects: Vec::new(),
+            sidebar_labels: Vec::new(),
+            project_groups: HashMap::new(),
+            thread_groups: HashMap::new(),
+            project_order: Vec::new(),
+            thread_order: HashMap::new(),
+            sidebar_sort: SidebarSort::Manual,
         }
     }
 }
@@ -109,6 +164,16 @@ impl Preferences {
         prefs.projects.truncate(32);
         prefs.pinned.truncate(100);
         prefs.collapsed_projects.truncate(64);
+        prefs.sidebar_labels.truncate(MAX_SIDEBAR_LABELS);
+        prefs.project_order.truncate(64);
+        let valid_labels: HashSet<&str> =
+            prefs.sidebar_labels.iter().map(|l| l.id.as_str()).collect();
+        prefs
+            .project_groups
+            .retain(|_, label_id| valid_labels.contains(label_id.as_str()));
+        prefs
+            .thread_groups
+            .retain(|_, label_id| valid_labels.contains(label_id.as_str()));
         prefs
     }
 
@@ -176,5 +241,37 @@ mod tests {
         assert_eq!(ThemePreference::Light.resolve(true), ThemeMode::Dark);
         assert_eq!(ThemePreference::System.resolve(true), ThemeMode::Dark);
         assert_eq!(ThemePreference::System.resolve(false), ThemeMode::Dark);
+    }
+
+    #[test]
+    fn sidebar_organization_prefs_round_trip_through_json() {
+        let mut prefs = Preferences {
+            sidebar_sort: SidebarSort::Alphabetical,
+            sidebar_labels: vec![SidebarLabel {
+                id: "lbl-1".into(),
+                name: "Core Work".into(),
+                color_hex: Some(SIDEBAR_LABEL_COLORS[0]),
+                collapsed: true,
+            }],
+            project_order: vec!["c:/work/alpha".into()],
+            ..Preferences::default()
+        };
+        prefs
+            .project_groups
+            .insert("c:/work/alpha".into(), "lbl-1".into());
+        prefs.thread_groups.insert("t-1".into(), "lbl-1".into());
+        prefs
+            .thread_order
+            .insert("__group__:lbl-1".into(), vec!["t-1".into()]);
+
+        let json = serde_json::to_vec(&prefs).unwrap();
+        let decoded: Preferences = serde_json::from_slice(&json).unwrap();
+        assert_eq!(decoded, prefs);
+
+        // Older preference files without org fields deserialize cleanly via #[serde(default)].
+        let legacy: Preferences = serde_json::from_str(r#"{"left_width":280}"#).unwrap();
+        assert_eq!(legacy.left_width, 280);
+        assert_eq!(legacy.sidebar_sort, SidebarSort::Manual);
+        assert!(legacy.sidebar_labels.is_empty());
     }
 }

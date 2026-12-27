@@ -9,8 +9,8 @@
 //! - `apps/web/src/components/ui/sidebar.tsx`
 
 use gpui::{
-    AnimationExt, Context, Div, Focusable, SharedString, Window, WindowControlArea, div,
-    linear_color_stop, linear_gradient, prelude::*, px, rgba,
+    AnimationExt, Context, Div, DragMoveEvent, Focusable, Render, SharedString, Window,
+    WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px, rgba,
 };
 
 use crate::{
@@ -23,13 +23,67 @@ use crate::{
             SpinnerSize, alert, button, collapsible_content, collapsible_section_header,
             empty_state, icon_button, skeleton, spinner, status_dot,
         },
-        state::{ConnectionState, FolderDot, ShellRoute, ThreadStatus},
+        state::{ConnectionState, FolderDot, ProjectGroup, ShellRoute, ThreadStatus},
         theme::{Layout, Palette, Radius, TypeScale, rem, with_alpha},
         usage::model::UsageTone,
     },
 };
 
-use super::{AppShell, ThreadMenuAnchor};
+use super::{AppShell, LabelEditMode, ThreadMenuAnchor};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SidebarDragPayload {
+    Label(String),
+    Project(String),
+    Thread(String),
+}
+
+struct DragChip {
+    label: String,
+    ic: Icon,
+    palette: Palette,
+}
+
+impl Render for DragChip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(rem(8.0))
+            .py(rem(4.0))
+            .rounded(Radius::MD)
+            .bg(rgba(self.palette.popover))
+            .border_1()
+            .border_color(rgba(self.palette.ring))
+            .text_size(TypeScale::XS)
+            .font_weight(TypeScale::WEIGHT_MEDIUM)
+            .text_color(rgba(self.palette.foreground))
+            .flex()
+            .items_center()
+            .gap(rem(6.0))
+            .child(icon(self.ic, rem(12.0), self.palette.muted_foreground))
+            .child(self.label.clone())
+    }
+}
+
+fn auto_scroll_sidebar(handle: &gpui::ScrollHandle, event: &DragMoveEvent<SidebarDragPayload>) {
+    let bounds = handle.bounds();
+    if f32::from(bounds.size.height) <= 0.0 {
+        return;
+    }
+    let y = f32::from(event.event.position.y);
+    let top = f32::from(bounds.origin.y);
+    let bottom = top + f32::from(bounds.size.height);
+    let edge = 28.0_f32;
+    let step = 12.0_f32;
+    let mut offset = handle.offset();
+    if y < top + edge {
+        offset.y = px((f32::from(offset.y) + step).min(0.0));
+        handle.set_offset(offset);
+    } else if y > bottom - edge {
+        let min_y = -f32::from(handle.max_offset().y);
+        offset.y = px((f32::from(offset.y) - step).max(min_y));
+        handle.set_offset(offset);
+    }
+}
 
 pub(super) fn sidebar(
     shell: &AppShell,
@@ -264,8 +318,10 @@ pub(super) fn sidebar(
         });
 
     // 3. Scrollable list with T3 Code's 0.75rem top/bottom scroll-fade overlays.
+    let scroll_handle = shell.sidebar_scroll.clone();
     let mut list = div()
         .id("sidebar-scroll")
+        .track_scroll(&shell.sidebar_scroll)
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -273,7 +329,58 @@ pub(super) fn sidebar(
         .py(rem(6.0))
         .flex()
         .flex_col()
-        .gap(rem(2.0));
+        .gap(rem(2.0))
+        .on_drag_move::<SidebarDragPayload>(move |event, _, _| {
+            auto_scroll_sidebar(&scroll_handle, event);
+        });
+
+    if let Some(edit_mode) = &shell.editing_label {
+        let heading = match edit_mode {
+            LabelEditMode::Create => "New group",
+            LabelEditMode::Rename(_) => "Rename group",
+        };
+        list = list.child(step_in_block(
+            "sidebar-label-editor-in",
+            div()
+                .mb(rem(6.0))
+                .px(rem(8.0))
+                .py(rem(6.0))
+                .rounded(Radius::MD)
+                .bg(rgba(p.sidebar_row_hover))
+                .border_1()
+                .border_color(rgba(p.ring))
+                .flex()
+                .flex_col()
+                .gap(rem(4.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(TypeScale::XS2)
+                        .text_color(rgba(p.sidebar_muted_foreground))
+                        .child(heading)
+                        .child(
+                            icon_button(
+                                "sidebar-label-cancel",
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconMicro,
+                                Icon::X,
+                                "Cancel",
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.editing_label = None;
+                                cx.notify();
+                            })),
+                        ),
+                )
+                .child(shell.label_input.clone()),
+            3.0,
+            rm,
+        ));
+    }
 
     if let ConnectionState::Disconnected(reason) = &shell.state.connection {
         list = list.child(step_in_block(
@@ -355,7 +462,17 @@ pub(super) fn sidebar(
                 "sidebar-pinned-list",
                 div().flex().flex_col().gap(px(2.0)).mb(rem(4.0)).children(
                     model.pinned.iter().enumerate().map(|(i, thread)| {
-                        thread_row(shell, ("pin", i), thread, true, cx, p, live_reduced)
+                        thread_row(
+                            shell,
+                            ("pin", i),
+                            thread,
+                            true,
+                            "__pinned__",
+                            None,
+                            cx,
+                            p,
+                            live_reduced,
+                        )
                     }),
                 ),
                 rm,
@@ -390,7 +507,10 @@ pub(super) fn sidebar(
                 4.0,
                 rm,
             ));
-        } else if shell.state.connection.is_connected() && model.projects.is_empty() {
+        } else if shell.state.connection.is_connected()
+            && model.projects.is_empty()
+            && model.groups.is_empty()
+        {
             list = list.child(step_in_block(
                 "sidebar-empty-proj-in",
                 empty_state(
@@ -421,83 +541,133 @@ pub(super) fn sidebar(
         }
     }
 
-    // Direct project folder shelves matching `SidebarProjectFolderHeader.tsx`
-    // (no extra `Projects` hairline divider).
-    for (g_idx, group) in model.projects.into_iter().enumerate() {
-        let key = group.key.clone();
-        let hover_key = group.key.clone();
-        let group_path = group.path.clone();
-        let is_hovered = shell.hovered_project.as_deref() == Some(group.key.as_str());
-        let has_collapsed_count = group.collapsed && !group.threads.is_empty();
-        let count_text = group.threads.len().to_string();
-        let dot_color = group.folder_dot.map(|dot| match dot {
+    let has_groups = !model.groups.is_empty();
+    let drop_ring_color = p.ring;
+    let drop_bg = with_alpha(p.ring, 0x1A);
+    let guide_border = with_alpha(p.sidebar_border, 0xAA);
+
+    // Level 0: Custom Organizational Groups (`OrgGroup`).
+    for (o_idx, org) in model.groups.into_iter().enumerate() {
+        let lid = org.id.clone();
+        let lid_hover = org.id.clone();
+        let lid_menu = org.id.clone();
+        let lid_drag = org.id.clone();
+        let lid_drop = org.id.clone();
+        let lid_can_drop = org.id.clone();
+        let drag_name = org.name.clone();
+        let is_hovered = shell.hovered_label.as_deref() == Some(org.id.as_str());
+        let menu_open = shell.label_menu_target.as_deref() == Some(org.id.as_str());
+        let color = org.color_hex.unwrap_or(p.sidebar_muted_foreground);
+        let has_collapsed_count = org.collapsed && org.thread_count > 0;
+        let count_text = org.thread_count.to_string();
+        let dot_color = org.folder_dot.map(|dot| match dot {
             FolderDot::Attention => p.warning,
             FolderDot::Failed => p.error,
             FolderDot::Working => p.info,
             FolderDot::Unread => p.success,
         });
         let focus_ring = p.focus_ring_inset();
+        let chip_palette = *p;
 
-        let folder_row = div()
+        let group_header = div()
             .relative()
             .w_full()
-            .when(g_idx > 0 || !model.pinned.is_empty(), |d| d.mt(rem(8.0)))
+            .when(o_idx > 0 || !model.pinned.is_empty(), |d| d.mt(rem(8.0)))
             .child(
                 div()
-                    .id(("project-folder", g_idx))
+                    .id(("org-group", o_idx))
                     .role(gpui::Role::Button)
                     .flex()
                     .items_center()
-                    .gap(rem(10.0))
-                    .h(rem(32.0))
+                    .gap(rem(8.0))
+                    .h(rem(30.0))
                     .w_full()
                     .px(Layout::SIDEBAR_ROW_INSET)
                     .rounded(Radius::LG)
-                    .text_size(TypeScale::SM)
+                    .text_size(TypeScale::XS2)
                     .font_weight(TypeScale::WEIGHT_MEDIUM)
-                    .text_color(rgba(with_alpha(p.sidebar_foreground, 0xE6)))
+                    .text_color(rgba(p.sidebar_muted_foreground))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgba(p.sidebar_row_hover)))
+                    .hover(|s| {
+                        s.bg(rgba(p.sidebar_row_hover))
+                            .text_color(rgba(p.sidebar_foreground))
+                    })
                     .focus_visible(move |s| s.shadow(focus_ring.clone()))
+                    .on_drag(SidebarDragPayload::Label(lid_drag), move |_, _, _, cx| {
+                        cx.new(|_| DragChip {
+                            label: drag_name.clone(),
+                            ic: Icon::Folder,
+                            palette: chip_palette,
+                        })
+                    })
+                    .can_drop(
+                        move |any, _, _| match any.downcast_ref::<SidebarDragPayload>() {
+                            Some(SidebarDragPayload::Label(id)) => id != &lid_can_drop,
+                            Some(
+                                SidebarDragPayload::Project(_) | SidebarDragPayload::Thread(_),
+                            ) => true,
+                            None => false,
+                        },
+                    )
+                    .drag_over::<SidebarDragPayload>(move |style, _, _, _| {
+                        style
+                            .bg(rgba(drop_bg))
+                            .border_t_2()
+                            .border_color(rgba(drop_ring_color))
+                    })
+                    .on_drop::<SidebarDragPayload>(cx.listener(move |this, payload, _, cx| {
+                        let changed = match payload {
+                            SidebarDragPayload::Label(from_id) => {
+                                this.state.reorder_labels(from_id, &lid_drop)
+                            }
+                            SidebarDragPayload::Project(pkey) => this
+                                .state
+                                .assign_project_to_label(pkey, Some(lid_drop.clone())),
+                            SidebarDragPayload::Thread(tid) => this
+                                .state
+                                .assign_thread_to_label(tid, Some(lid_drop.clone())),
+                        };
+                        if changed {
+                            this.save_prefs(cx);
+                        }
+                    }))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
-                            this.hovered_project = Some(hover_key.clone());
-                        } else if this.hovered_project.as_deref() == Some(hover_key.as_str()) {
-                            this.hovered_project = None;
+                            this.hovered_label = Some(lid_hover.clone());
+                        } else if this.hovered_label.as_deref() == Some(lid_hover.as_str()) {
+                            this.hovered_label = None;
                         }
                         cx.notify();
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.toggle_project_collapsed(&key);
-                        this.save_prefs(cx);
+                        if this.state.toggle_label_collapsed(&lid) {
+                            this.save_prefs(cx);
+                        }
                     }))
-                    .child(icon(
-                        if group.collapsed {
-                            Icon::Folder
-                        } else {
-                            Icon::FolderOpen
-                        },
-                        rem(16.0),
-                        p.sidebar_muted_foreground,
-                    ))
-                    .child(div().flex_1().min_w_0().truncate().child(group.name))
-                    .when_some(dot_color, |row, color| {
+                    .child(
+                        div()
+                            .size(rem(8.0))
+                            .flex_shrink_0()
+                            .rounded(Radius::FULL)
+                            .bg(rgba(color)),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(org.name))
+                    .when_some(dot_color, |row, c| {
                         row.child(
                             div()
                                 .size(rem(6.0))
                                 .flex_shrink_0()
                                 .rounded(Radius::FULL)
-                                .bg(rgba(color)),
+                                .bg(rgba(c)),
                         )
                     })
-                    // Trailing count slot: shown ONLY while collapsed, hidden on hover so `+` sits cleanly over it.
                     .child(
                         div()
                             .w(rem(18.0))
                             .flex_shrink_0()
                             .flex()
                             .justify_end()
-                            .opacity(if has_collapsed_count && !is_hovered {
+                            .opacity(if has_collapsed_count && !(is_hovered || menu_open) {
                                 1.0
                             } else {
                                 0.0
@@ -507,71 +677,161 @@ pub(super) fn sidebar(
                             .child(count_text),
                     )
                     .child(animated_chevron(
-                        ("proj-chev", g_idx),
+                        ("org-chev", o_idx),
                         icon(Icon::ChevronDown, rem(12.0), p.sidebar_muted_foreground),
-                        !group.collapsed,
+                        !org.collapsed,
                         rm,
                     )),
             )
-            // Overlaid `+` button sitting over the count slot left of the chevron (zero layout shift!).
-            .when_some(group_path, |wrapper, path| {
-                wrapper.when(is_hovered, |wrapper| {
-                    wrapper.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right(rem(24.0))
-                            .flex()
-                            .items_center()
-                            .child(
-                                icon_button(
-                                    ("project-new", g_idx),
-                                    p,
-                                    ButtonVariant::GhostMuted,
-                                    ButtonSize::IconXs,
-                                    Icon::Plus,
-                                    "New thread in project",
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.state.add_project(path.clone());
-                                        this.save_prefs(cx);
-                                        this.start_new_thread(window, cx);
-                                        cx.stop_propagation();
-                                    },
-                                )),
-                            ),
-                    )
-                })
+            .when(is_hovered || menu_open, |wrapper| {
+                wrapper.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(rem(24.0))
+                        .flex()
+                        .items_center()
+                        .child(
+                            icon_button(
+                                ("org-menu", o_idx),
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconXs,
+                                Icon::Ellipsis,
+                                "Group actions",
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.toggle_label_menu(lid_menu.clone(), cx);
+                                    cx.stop_propagation();
+                                },
+                            )),
+                        ),
+                )
             });
 
-        list = list.child(folder_row);
+        list = list.child(group_header);
 
-        if !group.collapsed && !group.threads.is_empty() {
-            list = list.child(collapsible_content(
-                ("proj-threads", g_idx),
-                div().flex().flex_col().gap(px(2.0)).children(
-                    group
-                        .threads
-                        .into_iter()
-                        .enumerate()
-                        .map(|(t_idx, thread)| {
-                            thread_row(
-                                shell,
-                                ("proj", g_idx * 1000 + t_idx),
-                                thread,
-                                false,
-                                cx,
-                                p,
-                                live_reduced,
-                            )
-                        }),
-                ),
-                rm,
-            ));
+        if !org.collapsed {
+            let is_empty_projects = org.projects.is_empty();
+            let mut inner = div()
+                .ml(rem(10.0))
+                .pl(rem(10.0))
+                .border_l_1()
+                .border_color(rgba(guide_border))
+                .flex()
+                .flex_col()
+                .gap(px(2.0));
+
+            for (p_idx, project) in org.projects.into_iter().enumerate() {
+                inner = inner.child(project_section(
+                    shell,
+                    o_idx * 100 + p_idx + 10_000,
+                    project,
+                    Some(org.id.clone()),
+                    cx,
+                    p,
+                    rm,
+                    live_reduced,
+                ));
+            }
+
+            if !org.direct_threads.is_empty() {
+                let container_key = format!("__group__:{}", org.id);
+                for (t_idx, thread) in org.direct_threads.into_iter().enumerate() {
+                    inner = inner.child(thread_row(
+                        shell,
+                        ("grp-t", o_idx * 1000 + t_idx),
+                        thread,
+                        false,
+                        &container_key,
+                        Some(Some(org.id.clone())),
+                        cx,
+                        p,
+                        live_reduced,
+                    ));
+                }
+            }
+
+            if org.thread_count == 0 && is_empty_projects {
+                inner = inner.child(
+                    div()
+                        .px(Layout::SIDEBAR_ROW_INSET)
+                        .py(rem(4.0))
+                        .text_size(TypeScale::XS2)
+                        .text_color(rgba(with_alpha(p.sidebar_muted_foreground, 0x99)))
+                        .child("Drop projects or chats here"),
+                );
+            }
+
+            list = list.child(collapsible_content(("org-body", o_idx), inner, rm));
         }
+    }
+
+    // Explicit "Ungrouped" drop zone when custom groups exist so items can be dragged out cleanly.
+    if has_groups {
+        list = list.child(
+            div()
+                .id("sidebar-ungrouped-drop")
+                .mt(rem(10.0))
+                .px(Layout::SIDEBAR_ROW_INSET)
+                .py(rem(4.0))
+                .rounded(Radius::MD)
+                .text_size(TypeScale::XS2)
+                .font_weight(TypeScale::WEIGHT_MEDIUM)
+                .text_color(rgba(with_alpha(p.sidebar_muted_foreground, 0xB3)))
+                .child("Projects & recent")
+                .can_drop(|any, _, _| {
+                    matches!(
+                        any.downcast_ref::<SidebarDragPayload>(),
+                        Some(SidebarDragPayload::Project(_) | SidebarDragPayload::Thread(_))
+                    )
+                })
+                .drag_over::<SidebarDragPayload>(move |style, _, _, _| {
+                    style
+                        .bg(rgba(drop_bg))
+                        .border_t_2()
+                        .border_color(rgba(drop_ring_color))
+                })
+                .on_drop::<SidebarDragPayload>(cx.listener(|this, payload, _, cx| {
+                    let changed = match payload {
+                        SidebarDragPayload::Project(pkey) => {
+                            this.state.assign_project_to_label(pkey, None)
+                        }
+                        SidebarDragPayload::Thread(tid) => {
+                            this.state.assign_thread_to_label(tid, None)
+                        }
+                        SidebarDragPayload::Label(_) => false,
+                    };
+                    if changed {
+                        this.save_prefs(cx);
+                    }
+                })),
+        );
+    }
+
+    // Ungrouped project folder shelves matching `SidebarProjectFolderHeader.tsx`.
+    for (g_idx, group) in model.projects.into_iter().enumerate() {
+        list = list.child(
+            div()
+                .when(
+                    !has_groups && (g_idx > 0 || !model.pinned.is_empty()),
+                    |d| d.mt(rem(8.0)),
+                )
+                .when(has_groups && g_idx > 0, |d| d.mt(rem(4.0)))
+                .child(project_section(
+                    shell,
+                    g_idx,
+                    group,
+                    None,
+                    cx,
+                    p,
+                    rm,
+                    live_reduced,
+                )),
+        );
     }
 
     // Wrap scroll area with T3 Code's 0.75rem (`12px`) subtle top/bottom fade masks.
@@ -773,11 +1033,252 @@ fn compact_usage_mini(
         .child(gauge(wk))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn project_section(
+    shell: &AppShell,
+    g_idx: usize,
+    group: ProjectGroup<'_>,
+    parent_label: Option<String>,
+    cx: &mut Context<AppShell>,
+    p: &Palette,
+    rm: bool,
+    live_reduced: bool,
+) -> Div {
+    let key = group.key.clone();
+    let hover_key = group.key.clone();
+    let menu_key = group.key.clone();
+    let drag_key = group.key.clone();
+    let drop_key = group.key.clone();
+    let can_drop_key = group.key.clone();
+    let drag_name = group.name.clone();
+    let group_path = group.path.clone();
+    let is_hovered = shell.hovered_project.as_deref() == Some(group.key.as_str());
+    let menu_open = shell.project_menu_target.as_deref() == Some(group.key.as_str());
+    let has_collapsed_count = group.collapsed && !group.threads.is_empty();
+    let count_text = group.threads.len().to_string();
+    let dot_color = group.folder_dot.map(|dot| match dot {
+        FolderDot::Attention => p.warning,
+        FolderDot::Failed => p.error,
+        FolderDot::Working => p.info,
+        FolderDot::Unread => p.success,
+    });
+    let focus_ring = p.focus_ring_inset();
+    let chip_palette = *p;
+    let drop_ring = p.ring;
+    let drop_bg = with_alpha(p.ring, 0x1A);
+    let guide_border = with_alpha(p.sidebar_border, 0x80);
+    let show_actions = is_hovered || menu_open;
+    let has_menu = !shell.state.prefs.sidebar_labels.is_empty() || group_path.is_some();
+
+    let folder_row = div()
+        .relative()
+        .w_full()
+        .child(
+            div()
+                .id(("project-folder", g_idx))
+                .role(gpui::Role::Button)
+                .flex()
+                .items_center()
+                .gap(rem(10.0))
+                .h(rem(32.0))
+                .w_full()
+                .px(Layout::SIDEBAR_ROW_INSET)
+                .rounded(Radius::LG)
+                .text_size(TypeScale::SM)
+                .font_weight(TypeScale::WEIGHT_MEDIUM)
+                .text_color(rgba(with_alpha(p.sidebar_foreground, 0xE6)))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgba(p.sidebar_row_hover)))
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
+                .on_drag(SidebarDragPayload::Project(drag_key), move |_, _, _, cx| {
+                    cx.new(|_| DragChip {
+                        label: drag_name.clone(),
+                        ic: Icon::Folder,
+                        palette: chip_palette,
+                    })
+                })
+                .can_drop(
+                    move |any, _, _| match any.downcast_ref::<SidebarDragPayload>() {
+                        Some(SidebarDragPayload::Project(pk)) => pk != &can_drop_key,
+                        Some(SidebarDragPayload::Label(_) | SidebarDragPayload::Thread(_))
+                        | None => false,
+                    },
+                )
+                .drag_over::<SidebarDragPayload>(move |style, _, _, _| {
+                    style
+                        .bg(rgba(drop_bg))
+                        .border_t_2()
+                        .border_color(rgba(drop_ring))
+                })
+                .on_drop::<SidebarDragPayload>({
+                    let parent_label = parent_label.clone();
+                    cx.listener(move |this, payload, _, cx| {
+                        if let SidebarDragPayload::Project(dragged_key) = payload
+                            && this.state.reorder_project(
+                                dragged_key,
+                                &drop_key,
+                                parent_label.clone(),
+                            )
+                        {
+                            this.save_prefs(cx);
+                        }
+                    })
+                })
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.hovered_project = Some(hover_key.clone());
+                    } else if this.hovered_project.as_deref() == Some(hover_key.as_str()) {
+                        this.hovered_project = None;
+                    }
+                    cx.notify();
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.toggle_project_collapsed(&key);
+                    this.save_prefs(cx);
+                }))
+                .child(icon(
+                    if group.collapsed {
+                        Icon::Folder
+                    } else {
+                        Icon::FolderOpen
+                    },
+                    rem(16.0),
+                    p.sidebar_muted_foreground,
+                ))
+                .child(div().flex_1().min_w_0().truncate().child(group.name))
+                .when_some(dot_color, |row, color| {
+                    row.child(
+                        div()
+                            .size(rem(6.0))
+                            .flex_shrink_0()
+                            .rounded(Radius::FULL)
+                            .bg(rgba(color)),
+                    )
+                })
+                .child(
+                    div()
+                        .w(rem(18.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .opacity(if has_collapsed_count && !show_actions {
+                            1.0
+                        } else {
+                            0.0
+                        })
+                        .text_size(TypeScale::XS)
+                        .text_color(rgba(p.sidebar_muted_foreground))
+                        .child(count_text),
+                )
+                .child(animated_chevron(
+                    ("proj-chev", g_idx),
+                    icon(Icon::ChevronDown, rem(12.0), p.sidebar_muted_foreground),
+                    !group.collapsed,
+                    rm,
+                )),
+        )
+        .when(
+            show_actions && (group_path.is_some() || has_menu),
+            |wrapper| {
+                wrapper.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(rem(24.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .when_some(group_path, |row, path| {
+                            row.child(
+                                icon_button(
+                                    ("project-new", g_idx),
+                                    p,
+                                    ButtonVariant::GhostMuted,
+                                    ButtonSize::IconXs,
+                                    Icon::Plus,
+                                    "New thread in project",
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.state.add_project(path.clone());
+                                        this.save_prefs(cx);
+                                        this.start_new_thread(window, cx);
+                                        cx.stop_propagation();
+                                    },
+                                )),
+                            )
+                        })
+                        .when(has_menu, |row| {
+                            row.child(
+                                icon_button(
+                                    ("project-menu", g_idx),
+                                    p,
+                                    ButtonVariant::GhostMuted,
+                                    ButtonSize::IconXs,
+                                    Icon::Ellipsis,
+                                    "Project actions",
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.toggle_project_menu(menu_key.clone(), cx);
+                                        cx.stop_propagation();
+                                    },
+                                )),
+                            )
+                        }),
+                )
+            },
+        );
+
+    let mut section = div().flex().flex_col().gap(px(2.0)).child(folder_row);
+    if !group.collapsed && !group.threads.is_empty() {
+        let container_key = group.key.clone();
+        section = section.child(collapsible_content(
+            ("proj-threads", g_idx),
+            div()
+                .ml(rem(12.0))
+                .pl(rem(8.0))
+                .border_l_1()
+                .border_color(rgba(guide_border))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .children(
+                    group
+                        .threads
+                        .into_iter()
+                        .enumerate()
+                        .map(|(t_idx, thread)| {
+                            thread_row(
+                                shell,
+                                ("proj", g_idx * 1000 + t_idx),
+                                thread,
+                                false,
+                                &container_key,
+                                Some(parent_label.clone()),
+                                cx,
+                                p,
+                                live_reduced,
+                            )
+                        }),
+                ),
+            rm,
+        ));
+    }
+    section
+}
+
+#[allow(clippy::too_many_arguments)]
 fn thread_row(
     shell: &AppShell,
     id: (&'static str, usize),
     thread: &ThreadSummary,
     is_pinned: bool,
+    container_key: &str,
+    target_label: Option<Option<String>>,
     cx: &mut Context<AppShell>,
     p: &Palette,
     reduced_motion: bool,
@@ -790,6 +1291,14 @@ fn thread_row(
     let thread_id = thread.id.clone();
     let thread_id_hover = thread.id.clone();
     let thread_id_menu = thread.id.clone();
+    let thread_id_drag = thread.id.clone();
+    let thread_id_drop = thread.id.clone();
+    let thread_id_can_drop = thread.id.clone();
+    let drag_title = thread.title.clone();
+    let container_key_owned = container_key.to_owned();
+    let chip_palette = *p;
+    let drop_ring = p.ring;
+    let drop_bg = with_alpha(p.ring, 0x1A);
 
     let active_bg = rgba(p.sidebar_row_active);
     let rest_bg = rgba(if hovered || menu_open {
@@ -871,6 +1380,41 @@ fn thread_row(
                 .shadow(selected_ring)
                 .cursor_pointer()
                 .focus_visible(move |s| s.shadow(focus_ring.clone()))
+                .on_drag(
+                    SidebarDragPayload::Thread(thread_id_drag),
+                    move |_, _, _, cx| {
+                        cx.new(|_| DragChip {
+                            label: drag_title.clone(),
+                            ic: Icon::MessageSquare,
+                            palette: chip_palette,
+                        })
+                    },
+                )
+                .can_drop(
+                    move |any, _, _| match any.downcast_ref::<SidebarDragPayload>() {
+                        Some(SidebarDragPayload::Thread(tid)) => tid != &thread_id_can_drop,
+                        Some(SidebarDragPayload::Label(_) | SidebarDragPayload::Project(_))
+                        | None => false,
+                    },
+                )
+                .drag_over::<SidebarDragPayload>(move |style, _, _, _| {
+                    style
+                        .bg(rgba(drop_bg))
+                        .border_t_2()
+                        .border_color(rgba(drop_ring))
+                })
+                .on_drop::<SidebarDragPayload>(cx.listener(move |this, payload, _, cx| {
+                    if let SidebarDragPayload::Thread(dragged_id) = payload
+                        && this.state.reorder_thread(
+                            dragged_id,
+                            &thread_id_drop,
+                            &container_key_owned,
+                            target_label.clone(),
+                        )
+                    {
+                        this.save_prefs(cx);
+                    }
+                }))
                 .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
                     if *is_hovered {
                         this.hovered_thread = Some(thread_id_hover.clone());

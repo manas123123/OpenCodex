@@ -67,10 +67,7 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
         reduced_motion: base_prefs.reduced_motion,
         left_width: base_prefs.left_width,
         ui_scale_percent: base_prefs.ui_scale_percent,
-        projects: Vec::new(),
-        project: None,
-        pinned: Vec::new(),
-        collapsed_projects: Vec::new(),
+        ..Preferences::default()
     };
 
     let p_opencodex = PathBuf::from("C:/dev/OpenCodex");

@@ -9,12 +9,12 @@ use crate::frontend::{
     panels::RIGHT_PANEL_DEFAULT_WIDTH,
     preview,
     state::{
-        RenameCommit, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT, UI_SCALE_DEFAULT,
-        resolve_rename_commit, step_ui_scale, ui_rem_px,
+        RenameCommit, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT, SidebarSort,
+        UI_SCALE_DEFAULT, resolve_rename_commit, step_ui_scale, ui_rem_px,
     },
 };
 
-use super::{AppShell, BackendPort, ThreadMenuAnchor};
+use super::{AppShell, BackendPort, LabelEditMode, ThreadMenuAnchor};
 
 impl AppShell {
     pub(crate) fn adjust_ui_scale(
@@ -209,16 +209,152 @@ impl AppShell {
         {
             self.thread_menu_target = None;
         } else {
+            self.close_popovers();
             self.thread_menu_target = Some(id);
             self.thread_menu_anchor = anchor;
-            self.scope_menu_open = false;
-            self.scenario_menu_open = false;
         }
         cx.notify();
     }
 
+    pub(super) fn toggle_label_menu(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.label_menu_target.as_deref() == Some(id.as_str()) {
+            self.label_menu_target = None;
+        } else {
+            self.close_popovers();
+            self.label_menu_target = Some(id);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_project_menu(&mut self, key: String, cx: &mut Context<Self>) {
+        if self.project_menu_target.as_deref() == Some(key.as_str()) {
+            self.project_menu_target = None;
+        } else {
+            self.close_popovers();
+            self.project_menu_target = Some(key);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_sidebar_sort(&mut self, sort: SidebarSort, cx: &mut Context<Self>) {
+        if self.state.set_sidebar_sort(sort) {
+            self.save_prefs(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn begin_create_label(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_popovers();
+        self.editing_label = Some(LabelEditMode::Create);
+        self.label_input.update(cx, |input, cx| input.clear(cx));
+        self.label_input.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn begin_rename_label(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self
+            .state
+            .prefs
+            .sidebar_labels
+            .iter()
+            .find(|l| l.id == id)
+            .map(|l| l.name.clone())
+        else {
+            return;
+        };
+        self.close_popovers();
+        self.editing_label = Some(LabelEditMode::Rename(id));
+        self.label_input
+            .update(cx, |input, cx| input.set_value_selected(name, cx));
+        self.label_input.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn commit_label_input(&mut self, raw: &str, cx: &mut Context<Self>) {
+        let Some(mode) = self.editing_label.take() else {
+            return;
+        };
+        match mode {
+            LabelEditMode::Create => {
+                if self.state.create_label(raw, None).is_some() {
+                    self.save_prefs(cx);
+                } else {
+                    self.push_toast(ToastTone::Warning, "Group name cannot be empty", None, cx);
+                }
+            }
+            LabelEditMode::Rename(id) => match self.state.rename_label(&id, raw) {
+                RenameCommit::Commit(_) => self.save_prefs(cx),
+                RenameCommit::RejectEmpty => {
+                    self.push_toast(ToastTone::Warning, "Group name cannot be empty", None, cx);
+                }
+                RenameCommit::Noop => cx.notify(),
+            },
+        }
+    }
+
+    pub(super) fn delete_label(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.close_popovers();
+        if self.state.delete_label(id) {
+            self.push_toast(
+                ToastTone::Info,
+                "Group removed",
+                Some("Projects and conversations were kept intact.".into()),
+                cx,
+            );
+            self.save_prefs(cx);
+        }
+    }
+
+    pub(super) fn cycle_label_color(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.state.cycle_label_color(id) {
+            self.save_prefs(cx);
+        }
+    }
+
+    pub(super) fn move_label_by(&mut self, id: &str, delta: isize, cx: &mut Context<Self>) {
+        if self.state.move_label_by(id, delta) {
+            self.save_prefs(cx);
+        }
+    }
+
+    pub(super) fn assign_project_to_label(
+        &mut self,
+        project_key: &str,
+        label_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_popovers();
+        if self.state.assign_project_to_label(project_key, label_id) {
+            self.save_prefs(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn assign_thread_to_label(
+        &mut self,
+        thread_id: &str,
+        label_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_popovers();
+        if self.state.assign_thread_to_label(thread_id, label_id) {
+            self.save_prefs(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn close_popovers(&mut self) {
         self.thread_menu_target = None;
+        self.label_menu_target = None;
+        self.project_menu_target = None;
         self.scope_menu_open = false;
         self.scenario_menu_open = false;
         self.composer.active_popover = None;
