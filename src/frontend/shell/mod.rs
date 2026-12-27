@@ -18,8 +18,8 @@ mod sidebar;
 mod text_input;
 
 use gpui::{
-    AnimationExt, Context, Entity, IntoElement, ListAlignment, ListState, MouseMoveEvent,
-    MouseUpEvent, Render, Window, div, prelude::*, px, rgba,
+    AnimationExt, Context, Entity, FocusHandle, IntoElement, ListAlignment, ListState,
+    MouseMoveEvent, MouseUpEvent, Render, Window, div, prelude::*, px, rgba,
 };
 
 use crate::{
@@ -73,6 +73,7 @@ pub(crate) struct AppShell {
     pub(crate) find_input: Entity<SingleLineInput>,
     pub(crate) review_arg_input: Entity<SingleLineInput>,
     pub(crate) terminal_input: Entity<SingleLineInput>,
+    pub(crate) terminal_focus: FocusHandle,
     pub(crate) extensions_search_input: Entity<SingleLineInput>,
     pub(crate) composer_editor: Entity<ComposerEditor>,
     pub(crate) composer: ComposerState,
@@ -348,7 +349,7 @@ impl AppShell {
             if let Some(tab) = terminal.active_tab_mut() {
                 tab.lines = vec![TerminalLine {
                     tone: TerminalLineTone::System,
-                    text: "Codex sandboxed command runner — executes commands in the active workspace folder.".into(),
+                    text: "Interactive terminal — press Ctrl+` or open a tab to start a shell session.".into(),
                 }];
             }
         }
@@ -372,6 +373,7 @@ impl AppShell {
             });
         });
 
+        let terminal_focus = cx.focus_handle();
         let sidebar_mounted = state.prefs.navigation;
         let mut shell = Self {
             state,
@@ -384,6 +386,7 @@ impl AppShell {
             find_input,
             review_arg_input,
             terminal_input,
+            terminal_focus,
             extensions_search_input,
             composer_editor,
             composer,
@@ -425,6 +428,10 @@ impl AppShell {
         shell.rebuild_transcript_prompts();
         shell.sync_composer_editor_for_active_thread(cx);
         shell
+    }
+
+    pub(crate) fn is_preview_mode(&self) -> bool {
+        self.backend.is_preview()
     }
 
     /// Suppresses repeating scene animations when either user `reduced_motion`
@@ -607,7 +614,7 @@ impl Render for AppShell {
             }))
             .on_mouse_up(
                 gpui::MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                cx.listener(|this, _: &MouseUpEvent, window, cx| {
                     if this.resizing_sidebar {
                         this.resizing_sidebar = false;
                         this.save_prefs(cx);
@@ -618,6 +625,7 @@ impl Render for AppShell {
                     }
                     if this.resizing_terminal {
                         this.resizing_terminal = false;
+                        this.resize_active_live_terminal(window);
                         cx.notify();
                     }
                     this.finish_transcript_scrollbar(cx);

@@ -6,7 +6,11 @@ use gpui::{Context, Focusable, Window};
 
 use crate::frontend::{
     overlays::{ConfirmAction, ConfirmDialogState, ToastTone},
-    panels::terminal::{TerminalLine, TerminalLineTone},
+    panels::terminal::{
+        LiveTerminalSession, TerminalLine, TerminalLineTone, estimate_grid_size,
+        grid::TerminalEmulator,
+        pty::{PtyEvent, PtySession},
+    },
     preview::{self, PreviewScenario},
 };
 
@@ -80,10 +84,97 @@ impl AppShell {
     pub(crate) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal.open = !self.terminal.open;
         if self.terminal.open {
-            self.terminal_input.focus_handle(cx).focus(window, cx);
+            if self.backend.is_preview() {
+                self.terminal_input.focus_handle(cx).focus(window, cx);
+            } else {
+                let id = self.terminal.active_tab_id.clone();
+                self.ensure_live_terminal_tab(&id, window, cx);
+                self.terminal_focus.focus(window, cx);
+            }
         }
         self.sync_panel_mounts(cx);
         cx.notify();
+    }
+
+    /// Spawns a persistent ConPTY shell session for `tab_id` if not already running (live mode only).
+    pub(crate) fn ensure_live_terminal_tab(
+        &mut self,
+        tab_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.backend.is_preview() {
+            return;
+        }
+        let already_running = self
+            .terminal
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .is_some_and(|t| t.live.is_some());
+        if already_running {
+            return;
+        }
+        let vp_w = f32::from(window.bounds().size.width);
+        let (rows, cols) = estimate_grid_size(f32::from(self.terminal.height), vp_w);
+        let cwd = self.state.active_project_path().map(ToOwned::to_owned);
+        match PtySession::spawn(cwd.as_deref(), rows, cols) {
+            Ok(pty) => {
+                let rx = pty.rx.clone();
+                let tab_id_owned = tab_id.to_owned();
+                let entity = cx.weak_entity();
+                let reader_task = window.spawn(cx, async move |cx| {
+                    while let Ok(ev) = rx.recv().await {
+                        let keep_going = cx.update(|_, cx| {
+                            entity.update(cx, |this, cx| {
+                                if let Some(tab) =
+                                    this.terminal.tabs.iter_mut().find(|t| t.id == tab_id_owned)
+                                    && let Some(live) = &mut tab.live
+                                {
+                                    match ev {
+                                        PtyEvent::Output(bytes) => live.emulator.process(&bytes),
+                                        PtyEvent::Exited => live.emulator.exited = true,
+                                    }
+                                    cx.notify();
+                                }
+                            })
+                        });
+                        if !matches!(keep_going, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
+                });
+                if let Some(tab) = self.terminal.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    tab.live = Some(LiveTerminalSession {
+                        emulator: TerminalEmulator::new(rows, cols),
+                        pty,
+                        _reader_task: reader_task,
+                    });
+                }
+            }
+            Err(err) => {
+                if let Some(tab) = self.terminal.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    tab.lines = vec![TerminalLine {
+                        tone: TerminalLineTone::Stderr,
+                        text: format!("Could not start interactive terminal: {err}"),
+                    }];
+                }
+            }
+        }
+    }
+
+    pub(crate) fn resize_active_live_terminal(&mut self, window: &Window) {
+        if self.backend.is_preview() {
+            return;
+        }
+        let vp_w = f32::from(window.bounds().size.width);
+        let (rows, cols) = estimate_grid_size(f32::from(self.terminal.height), vp_w);
+        for tab in &mut self.terminal.tabs {
+            if let Some(live) = &mut tab.live {
+                live.emulator.resize(rows, cols);
+                live.pty.resize(rows, cols);
+            }
+        }
     }
 
     pub(super) fn submit_terminal_command(&mut self, cmd: String, cx: &mut Context<Self>) {

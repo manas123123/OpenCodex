@@ -1,22 +1,34 @@
 //! Resizable bottom Terminal Drawer (`ThreadTerminalDrawer`).
 //!
-//! In `--preview` mode, commands run strictly against an in-memory simulator
-//! with ZERO OS process execution. Live PTY integration belongs to Phase 2.
+//! - In **live mode**, each tab hosts a persistent native interactive shell
+//!   via Windows ConPTY (`portable-pty`) + `vt100` screen buffer with full ANSI
+//!   colors, alternate screen support, keyboard control sequences, scrollback,
+//!   clipboard copy/paste, dynamic resize, and automatic process cleanup on close.
+//! - In **`--preview` mode**, commands run strictly against an in-memory simulator
+//!   with ZERO OS process execution.
 //!
 //! Reference (`pingdotgg/t3code` commit `ac5b1a90c1f54f702863aa65dd91047645248774`):
 //! - `apps/web/src/components/ThreadTerminalDrawer.tsx` (`MIN_DRAWER_HEIGHT = 180`, `MAX_DRAWER_HEIGHT_RATIO = 0.75`)
 
+pub(crate) mod grid;
+pub(crate) mod pty;
+
 use gpui::{
-    AnimationExt, Context, Div, Focusable, SharedString, Window, div, prelude::*, px, rgba,
+    AnimationExt, ClipboardItem, Context, Div, Focusable, KeyDownEvent, ScrollDelta, ScrollEvent,
+    SharedString, Window, div, prelude::*, px, rgba,
 };
 
 use crate::frontend::{
     icons::{Icon, icon},
     motion::{Springs, spring_bg_layer, spring_bool, step_in, step_in_block},
+    overlays::ToastTone,
     primitives::{ButtonSize, ButtonVariant, icon_button, panel_tab_close_button},
     shell::AppShell,
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
 };
+
+use grid::TerminalEmulator;
+use pty::{PtySession, encode_keystroke};
 
 pub(crate) const TERMINAL_DEFAULT_HEIGHT: u16 = 236;
 pub(crate) const TERMINAL_MIN_HEIGHT: u16 = 180;
@@ -26,6 +38,15 @@ pub(crate) const MAX_TERMINAL_TABS: usize = 4;
 pub(crate) fn clamp_terminal_height(height: f32, viewport_height: f32) -> u16 {
     let max_h = (viewport_height * TERMINAL_MAX_RATIO).max(TERMINAL_MIN_HEIGHT as f32);
     height.round().clamp(TERMINAL_MIN_HEIGHT as f32, max_h) as u16
+}
+
+/// Estimates terminal character cell dimensions from drawer height & viewport width.
+pub(crate) fn estimate_grid_size(drawer_height_px: f32, viewport_width_px: f32) -> (u16, u16) {
+    let usable_h = (drawer_height_px - 34.0 - 16.0).max(68.0);
+    let rows = (usable_h / 17.0).floor().max(4.0) as u16;
+    let usable_w = (viewport_width_px - 280.0 - 24.0).max(160.0);
+    let cols = (usable_w / 7.2).floor().max(16.0) as u16;
+    (rows, cols)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,12 +63,19 @@ pub(crate) struct TerminalLine {
     pub text: String,
 }
 
-#[derive(Clone, Debug)]
+/// Live PTY + `vt100` emulator session owned by a single `TerminalTab`.
+pub(crate) struct LiveTerminalSession {
+    pub emulator: TerminalEmulator,
+    pub pty: PtySession,
+    pub _reader_task: gpui::Task<()>,
+}
+
 pub(crate) struct TerminalTab {
     pub id: String,
     pub title: String,
     pub cwd: String,
     pub lines: Vec<TerminalLine>,
+    pub live: Option<LiveTerminalSession>,
 }
 
 pub(crate) struct TerminalDrawerState {
@@ -80,6 +108,7 @@ impl Default for TerminalDrawerState {
                         text: "Type `help` for available simulated commands.".into(),
                     },
                 ],
+                live: None,
             }],
             active_tab_id: initial_id,
             hovered_tab_id: None,
@@ -116,6 +145,7 @@ impl TerminalDrawerState {
                 tone: TerminalLineTone::System,
                 text: "Opened new preview shell session. Type `help` for commands.".into(),
             }],
+            live: None,
         });
         self.active_tab_id = id;
         true
@@ -128,6 +158,7 @@ impl TerminalDrawerState {
         let Some(pos) = self.tabs.iter().position(|t| t.id == id) else {
             return false;
         };
+        // Dropping the removed `TerminalTab` drops `PtySession`, killing the shell cleanly.
         self.tabs.remove(pos);
         if self.active_tab_id == id {
             let next_idx = pos.min(self.tabs.len() - 1);
@@ -139,6 +170,9 @@ impl TerminalDrawerState {
     pub(crate) fn clear_active(&mut self) {
         if let Some(tab) = self.active_tab_mut() {
             tab.lines.clear();
+            if let Some(live) = &mut tab.live {
+                live.emulator.clear();
+            }
         }
     }
 }
@@ -218,20 +252,19 @@ pub(crate) fn run_preview_command(tab: &mut TerminalTab, raw_cmd: &str) {
             tab.lines.push(TerminalLine {
                 tone: TerminalLineTone::Stderr,
                 text: format!(
-                    "[preview] Command `{cmd}` is simulated only; live PTY attaches in Phase 2."
+                    "[preview] Command `{cmd}` is simulated only; run live mode for native ConPTY."
                 ),
             });
         }
     }
 
-    // Bound scrollback lines per tab to keep memory tight.
     if tab.lines.len() > 240 {
         let drop_n = tab.lines.len() - 240;
         tab.lines.drain(0..drop_n);
     }
 }
 
-/// Renders the docked bottom terminal drawer (`34px` tab bar, scrollable mono output, prompt input).
+/// Renders the docked bottom terminal drawer (`34px` tab bar + live ConPTY grid or preview simulator).
 pub(crate) fn terminal_drawer(
     shell: &AppShell,
     window: &Window,
@@ -239,10 +272,10 @@ pub(crate) fn terminal_drawer(
     p: &Palette,
 ) -> Div {
     let rm = shell.state.prefs.reduced_motion;
+    let is_preview = shell.is_preview_mode();
     let at_tab_limit = shell.terminal.tabs.len() >= MAX_TERMINAL_TABS;
     let can_close_tabs = shell.terminal.tabs.len() > 1;
     let active_id = shell.terminal.active_tab_id.clone();
-    let input_focused = shell.terminal_input.focus_handle(cx).is_focused(window);
 
     let mut tab_strip = div().flex().flex_1().min_w_0().items_center().gap(px(4.0));
     for (idx, tab) in shell.terminal.tabs.iter().enumerate() {
@@ -299,8 +332,12 @@ pub(crate) fn terminal_drawer(
                     }
                     cx.notify();
                 }))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.terminal.active_tab_id = id_select.clone();
+                    if !this.is_preview_mode() {
+                        this.ensure_live_terminal_tab(&id_select, window, cx);
+                        this.terminal_focus.focus(window, cx);
+                    }
                     cx.notify();
                 }))
                 .child(if can_close_tabs {
@@ -327,27 +364,7 @@ pub(crate) fn terminal_drawer(
         ));
     }
 
-    let mut lines_col = div()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .font_family(FONT_MONO)
-        .text_size(TypeScale::XS)
-        .line_height(rem(17.0));
-
-    if let Some(tab) = shell.terminal.active_tab() {
-        for line in &tab.lines {
-            let color = match line.tone {
-                TerminalLineTone::Command => p.foreground,
-                TerminalLineTone::Stdout => with_alpha(p.foreground, 0xD8),
-                TerminalLineTone::Stderr => p.error_foreground,
-                TerminalLineTone::System => p.muted_foreground,
-            };
-            lines_col = lines_col.child(div().text_color(rgba(color)).child(line.text.clone()));
-        }
-    }
-
-    div()
+    let mut drawer = div()
         .w_full()
         .h(rem(f32::from(shell.terminal.height)))
         .flex_shrink_0()
@@ -387,15 +404,21 @@ pub(crate) fn terminal_drawer(
                                 "New terminal tab",
                                 at_tab_limit,
                             )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let cwd = this
-                                    .state
-                                    .active_project_path()
-                                    .map(|path| path.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| "C:/dev/OpenCodex".into());
-                                this.terminal.add_tab(cwd);
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    let cwd = this
+                                        .state
+                                        .active_project_path()
+                                        .map(|path| path.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| "C:/dev/OpenCodex".into());
+                                    if this.terminal.add_tab(cwd) && !this.is_preview_mode() {
+                                        let id = this.terminal.active_tab_id.clone();
+                                        this.ensure_live_terminal_tab(&id, window, cx);
+                                        this.terminal_focus.focus(window, cx);
+                                    }
+                                    cx.notify();
+                                },
+                            )),
                         )
                         .child(
                             icon_button(
@@ -427,49 +450,209 @@ pub(crate) fn terminal_drawer(
                             })),
                         ),
                 ),
-        )
-        // Scrollable output transcript
-        .child(
+        );
+
+    if is_preview {
+        let input_focused = shell.terminal_input.focus_handle(cx).is_focused(window);
+        let mut lines_col = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .font_family(FONT_MONO)
+            .text_size(TypeScale::XS)
+            .line_height(rem(17.0));
+
+        if let Some(tab) = shell.terminal.active_tab() {
+            for line in &tab.lines {
+                let color = match line.tone {
+                    TerminalLineTone::Command => p.foreground,
+                    TerminalLineTone::Stdout => with_alpha(p.foreground, 0xD8),
+                    TerminalLineTone::Stderr => p.error_foreground,
+                    TerminalLineTone::System => p.muted_foreground,
+                };
+                lines_col = lines_col.child(div().text_color(rgba(color)).child(line.text.clone()));
+            }
+        }
+
+        drawer = drawer
+            .child(
+                div()
+                    .id("terminal-output-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .px(rem(12.0))
+                    .py(rem(8.0))
+                    .child(step_in_block(
+                        SharedString::from(format!("term-out:{active_id}")),
+                        lines_col,
+                        3.0,
+                        rm,
+                    )),
+            )
+            .child(
+                div()
+                    .h(rem(32.0))
+                    .w_full()
+                    .flex_shrink_0()
+                    .px(rem(12.0))
+                    .border_t_1()
+                    .flex()
+                    .items_center()
+                    .gap(rem(8.0))
+                    .font_family(FONT_MONO)
+                    .text_size(TypeScale::XS)
+                    .child(div().text_color(rgba(p.success_foreground)).child("$"))
+                    .child(shell.terminal_input.clone())
+                    .with_spring(
+                        "term-input-focus-border",
+                        spring_bool(Springs::SNAPPY, input_focused, rm),
+                        {
+                            let rest = rgba(p.border);
+                            let active = rgba(p.ring);
+                            move |el, phase| {
+                                el.border_color(phase.interpolate_clamped(rest, active))
+                            }
+                        },
+                    ),
+            );
+    } else {
+        let focused = shell.terminal_focus.is_focused(window);
+        let mut grid_col = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .font_family(FONT_MONO)
+            .text_size(TypeScale::XS)
+            .line_height(rem(17.0));
+
+        if let Some(tab) = shell.terminal.active_tab() {
+            if let Some(live) = &tab.live {
+                for styled_row in live.emulator.render_rows(p, focused) {
+                    grid_col = grid_col.child(
+                        div()
+                            .h(rem(17.0))
+                            .w_full()
+                            .whitespace_nowrap()
+                            .text_color(rgba(p.foreground))
+                            .child(styled_row),
+                    );
+                }
+                if live.emulator.exited {
+                    grid_col = grid_col.child(
+                        div()
+                            .pt(rem(4.0))
+                            .text_color(rgba(p.muted_foreground))
+                            .child("[Process exited — close tab or open a new tab]"),
+                    );
+                }
+            } else {
+                for line in &tab.lines {
+                    let color = match line.tone {
+                        TerminalLineTone::Stderr => p.error_foreground,
+                        _ => p.muted_foreground,
+                    };
+                    grid_col =
+                        grid_col.child(div().text_color(rgba(color)).child(line.text.clone()));
+                }
+            }
+        }
+
+        drawer = drawer.child(
             div()
-                .id("terminal-output-scroll")
+                .id("terminal-live-surface")
+                .track_focus(&shell.terminal_focus)
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .overflow_y_scroll()
+                .overflow_hidden()
                 .px(rem(12.0))
                 .py(rem(8.0))
-                .child(step_in_block(
-                    SharedString::from(format!("term-out:{active_id}")),
-                    lines_col,
-                    3.0,
-                    rm,
-                )),
-        )
-        // Bottom prompt input row
-        .child(
-            div()
-                .h(rem(32.0))
-                .w_full()
-                .flex_shrink_0()
-                .px(rem(12.0))
-                .border_t_1()
-                .flex()
-                .items_center()
-                .gap(rem(8.0))
-                .font_family(FONT_MONO)
-                .text_size(TypeScale::XS)
-                .child(div().text_color(rgba(p.success_foreground)).child("$"))
-                .child(shell.terminal_input.clone())
-                .with_spring(
-                    "term-input-focus-border",
-                    spring_bool(Springs::SNAPPY, input_focused, rm),
+                .cursor_text()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.terminal_focus.focus(window, cx);
+                        cx.notify();
+                    }),
+                )
+                .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                    let lines = match ev.delta {
+                        ScrollDelta::Lines(pt) => pt.y.round() as isize,
+                        ScrollDelta::Pixels(pt) => (f32::from(pt.y) / 17.0).round() as isize,
+                    };
+                    if lines != 0
+                        && let Some(tab) = this.terminal.active_tab_mut()
+                        && let Some(live) = &mut tab.live
                     {
-                        let rest = rgba(p.border);
-                        let active = rgba(p.ring);
-                        move |el, phase| el.border_color(phase.interpolate_clamped(rest, active))
-                    },
-                ),
-        )
+                        live.emulator.scroll_by(lines);
+                        cx.notify();
+                    }
+                }))
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                    let mods = ev.keystroke.modifiers;
+                    let key = ev.keystroke.key.as_str();
+
+                    // Allow toggling drawer via Ctrl+`.
+                    if mods.control && !mods.alt && !mods.shift && key == "`" {
+                        this.toggle_terminal(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+
+                    // Ctrl+Shift+C copies visible buffer text.
+                    if mods.control && mods.shift && !mods.alt && key.eq_ignore_ascii_case("c") {
+                        if let Some(tab) = this.terminal.active_tab()
+                            && let Some(live) = &tab.live
+                        {
+                            let txt = live.emulator.visible_text();
+                            cx.write_to_clipboard(ClipboardItem::new_string(txt));
+                            this.push_toast(ToastTone::Info, "Copied terminal output", None, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+
+                    // Ctrl+Shift+V pastes clipboard text (honoring bracketed paste mode).
+                    if mods.control && mods.shift && !mods.alt && key.eq_ignore_ascii_case("v") {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text())
+                            && let Some(tab) = this.terminal.active_tab_mut()
+                            && let Some(live) = &mut tab.live
+                        {
+                            live.emulator.reset_scrollback();
+                            let payload = if live.emulator.bracketed_paste() {
+                                format!("\x1b[200~{text}\x1b[201~")
+                            } else {
+                                text
+                            };
+                            let _ = live.pty.write_bytes(payload.as_bytes());
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+
+                    if let Some(tab) = this.terminal.active_tab_mut()
+                        && let Some(live) = &mut tab.live
+                        && let Some(bytes) = encode_keystroke(
+                            key,
+                            ev.keystroke.key_char.as_deref(),
+                            mods.control,
+                            mods.alt,
+                            mods.shift,
+                            live.emulator.application_cursor(),
+                        )
+                    {
+                        live.emulator.reset_scrollback();
+                        let _ = live.pty.write_bytes(&bytes);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(grid_col),
+        );
+    }
+
+    drawer
 }
 
 #[cfg(test)]

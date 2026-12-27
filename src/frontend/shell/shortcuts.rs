@@ -130,6 +130,7 @@ impl AppShell {
             || self.find_input.focus_handle(cx).is_focused(window)
             || self.review_arg_input.focus_handle(cx).is_focused(window)
             || self.terminal_input.focus_handle(cx).is_focused(window)
+            || self.terminal_focus.is_focused(window)
             || self
                 .extensions_search_input
                 .focus_handle(cx)
