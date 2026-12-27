@@ -661,21 +661,6 @@ pub(super) fn sidebar(
                     )
                     .child(
                         icon_button(
-                            "footer-usage",
-                            p,
-                            ButtonVariant::GhostMuted,
-                            ButtonSize::Icon,
-                            Icon::ChartNoAxesColumn,
-                            "Usage",
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.route = ShellRoute::Usage;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        icon_button(
                             "footer-extensions",
                             p,
                             ButtonVariant::GhostMuted,
@@ -761,19 +746,24 @@ fn compact_usage_mini(
             .w(px(5.0))
             .h(rem(14.0))
             .rounded_full()
-            .bg(rgba(track))
             .overflow_hidden()
             .flex()
             .flex_col()
             .justify_end();
-        if let Some((ratio, tone)) = slot {
+        if let Some((remaining, tone)) = slot {
+            bar = bar.bg(rgba(track));
             let color = match tone {
                 UsageTone::Normal => p.primary,
                 UsageTone::Warning => p.warning,
                 UsageTone::Error => p.error,
             };
-            let fill_h = (ratio.clamp(0.0, 1.0) * 14.0).max(if ratio > 0.0 { 2.0 } else { 0.0 });
+            let fill_h =
+                (remaining.clamp(0.0, 1.0) * 14.0).max(if remaining > 0.0 { 2.0 } else { 0.0 });
             bar = bar.child(div().w_full().h(rem(fill_h)).rounded_full().bg(rgba(color)));
+        } else {
+            // Unavailable allowance renders as a distinct outlined empty slot
+            // rather than looking like 0% or 100% remaining.
+            bar = bar.border_1().border_color(rgba(track));
         }
         bar
     };
@@ -781,7 +771,7 @@ fn compact_usage_mini(
     div()
         .id("footer-usage-mini")
         .role(gpui::Role::Button)
-        .aria_label("5-hour and weekly usage limits")
+        .aria_label("Remaining 5-hour and weekly usage limits")
         .size(rem(28.0))
         .rounded(Radius::LG)
         .flex()

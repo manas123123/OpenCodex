@@ -141,8 +141,8 @@ impl Default for UsageState {
 pub(crate) type LimitGauge = (f32, UsageTone);
 
 impl UsageState {
-    /// Extracts the 5-hour and weekly rate-limit windows as `(used_ratio_0_to_1, tone)`
-    /// for compact header/footer visualization.
+    /// Extracts the 5-hour and weekly rate-limit windows as `(remaining_ratio_0_to_1, tone)`
+    /// for compact footer visualization (`1.0` = 100% remaining, `0.0` = 0% remaining).
     pub(crate) fn compact_limit_ratios(&self) -> (Option<LimitGauge>, Option<LimitGauge>) {
         let mut five_hour = None;
         let mut weekly = None;
@@ -150,8 +150,8 @@ impl UsageState {
 
         for group in &self.rate_limits {
             for w in &group.windows {
-                let ratio = (w.used_percent.clamp(0.0, 100.0) / 100.0) as f32;
-                let entry = (ratio, w.tone());
+                let remaining = ((100.0 - w.used_percent).clamp(0.0, 100.0) / 100.0) as f32;
+                let entry = (remaining, w.tone());
                 match w.duration_minutes {
                     Some(300) if five_hour.is_none() => five_hour = Some(entry),
                     Some(10_080) if weekly.is_none() => weekly = Some(entry),
@@ -278,7 +278,7 @@ mod tests {
             ],
         });
         let (h5, wk) = usage.compact_limit_ratios();
-        assert_eq!(h5, Some((0.4, UsageTone::Normal)));
-        assert_eq!(wk, Some((0.82, UsageTone::Warning)));
+        assert_eq!(h5, Some((0.6, UsageTone::Normal)));
+        assert_eq!(wk, Some((0.18, UsageTone::Warning)));
     }
 }
