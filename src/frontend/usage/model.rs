@@ -138,6 +138,38 @@ impl Default for UsageState {
     }
 }
 
+pub(crate) type LimitGauge = (f32, UsageTone);
+
+impl UsageState {
+    /// Extracts the 5-hour and weekly rate-limit windows as `(used_ratio_0_to_1, tone)`
+    /// for compact header/footer visualization.
+    pub(crate) fn compact_limit_ratios(&self) -> (Option<LimitGauge>, Option<LimitGauge>) {
+        let mut five_hour = None;
+        let mut weekly = None;
+        let mut fallback = Vec::new();
+
+        for group in &self.rate_limits {
+            for w in &group.windows {
+                let ratio = (w.used_percent.clamp(0.0, 100.0) / 100.0) as f32;
+                let entry = (ratio, w.tone());
+                match w.duration_minutes {
+                    Some(300) if five_hour.is_none() => five_hour = Some(entry),
+                    Some(10_080) if weekly.is_none() => weekly = Some(entry),
+                    _ => fallback.push(entry),
+                }
+            }
+        }
+        let mut iter = fallback.into_iter();
+        if five_hour.is_none() {
+            five_hour = iter.next();
+        }
+        if weekly.is_none() {
+            weekly = iter.next();
+        }
+        (five_hour, weekly)
+    }
+}
+
 /// Formats compact token counts (`842`, `42.8k`, `1.24M`).
 pub(crate) fn format_tokens(count: u64) -> String {
     if count >= 1_000_000 {
@@ -220,5 +252,33 @@ mod tests {
         };
         assert_eq!(win.displayed_percent(true), 64.0);
         assert_eq!(win.displayed_percent(false), 36.0);
+    }
+
+    #[test]
+    fn compact_limit_ratios_extracts_five_hour_and_weekly_windows() {
+        let empty = UsageState::default();
+        assert_eq!(empty.compact_limit_ratios(), (None, None));
+
+        let mut usage = UsageState::default();
+        usage.rate_limits.push(RateLimitGroup {
+            name: "Codex".into(),
+            windows: vec![
+                RateWindowDisplay {
+                    label: "Weekly window".into(),
+                    used_percent: 82.0,
+                    duration_minutes: Some(10_080),
+                    reset_label: "Resets Thu".into(),
+                },
+                RateWindowDisplay {
+                    label: "5-hour window".into(),
+                    used_percent: 40.0,
+                    duration_minutes: Some(300),
+                    reset_label: "Resets in 2h".into(),
+                },
+            ],
+        });
+        let (h5, wk) = usage.compact_limit_ratios();
+        assert_eq!(h5, Some((0.4, UsageTone::Normal)));
+        assert_eq!(wk, Some((0.82, UsageTone::Warning)));
     }
 }

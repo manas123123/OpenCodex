@@ -6,8 +6,9 @@ use gpui::{Context, ListOffset};
 
 use crate::{
     codex::{
-        ActivityKind, ActivityState, Approval, Client, Event, HistoryTurn, Library, LibraryAction,
-        LibraryEntry, Model, RateLimit, Role, TokenUsage, TurnStatus, append_activity,
+        ActivityKind, ActivityState, Approval, Client, Event, HistoryTurn, ImageAttachment,
+        Library, LibraryAction, LibraryEntry, Model, RateLimit, Role, TokenUsage, TurnStatus,
+        append_activity,
     },
     frontend::{
         composer::model::{
@@ -55,6 +56,7 @@ pub(in crate::frontend::shell) struct LiveSessionState {
     pub terminal_generation: u64,
     pub library_actions: HashMap<String, LibraryAction>,
     pub token_order: Vec<String>,
+    pub staged_images: HashMap<String, ImageAttachment>,
 }
 
 /// Maps App Server `HistoryTurn` records into frontend `TranscriptItem` rows.

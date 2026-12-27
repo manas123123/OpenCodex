@@ -8,9 +8,11 @@
 //! - Dynamic placeholder & disabled state
 //! - Bounded scrollable multi-line viewport (`max_h = 192px`, matching T3 Code composer editor)
 
+use std::path::PathBuf;
+
 use gpui::{
-    ClipboardItem, Context, FocusHandle, Focusable, KeyDownEvent, Render, Window, div, prelude::*,
-    px, rgba,
+    ClipboardEntry, ClipboardItem, Context, FocusHandle, Focusable, KeyDownEvent, Render, Window,
+    div, prelude::*, px, rgba,
 };
 
 use crate::frontend::theme::{Palette, TypeScale, rem, with_alpha};
@@ -23,6 +25,10 @@ pub(crate) enum ComposerEditorEvent {
     Escape,
     /// User pressed `Alt+1`..`Alt+9` while focused during a pending user-input question.
     OptionShortcut(usize),
+    /// User pasted raw image bytes directly from the clipboard (`Ctrl+V`).
+    PasteImage(Vec<u8>),
+    /// User pasted image file paths copied from the OS file manager (`Ctrl+V`).
+    PastePaths(Vec<PathBuf>),
 }
 
 impl gpui::EventEmitter<ComposerEditorEvent> for ComposerEditor {}
@@ -345,8 +351,32 @@ impl ComposerEditor {
                     return;
                 }
                 "v" if !self.disabled => {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        self.insert(&text, cx);
+                    if let Some(item) = cx.read_from_clipboard() {
+                        for entry in item.entries() {
+                            if let ClipboardEntry::Image(img) = entry {
+                                cx.emit(ComposerEditorEvent::PasteImage(img.bytes.clone()));
+                                cx.stop_propagation();
+                                return;
+                            }
+                        }
+                        for entry in item.entries() {
+                            if let ClipboardEntry::ExternalPaths(ext) = entry {
+                                let imgs: Vec<PathBuf> = ext
+                                    .paths()
+                                    .iter()
+                                    .filter(|p| is_image_path(p))
+                                    .cloned()
+                                    .collect();
+                                if !imgs.is_empty() {
+                                    cx.emit(ComposerEditorEvent::PastePaths(imgs));
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                            }
+                        }
+                        if let Some(text) = item.text() {
+                            self.insert(&text, cx);
+                        }
                     }
                     cx.stop_propagation();
                     return;
@@ -644,6 +674,17 @@ impl Render for ComposerEditor {
 
         container
     }
+}
+
+fn is_image_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+            )
+        })
 }
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ use crate::{
         },
         state::{ConnectionState, FolderDot, ShellRoute, ThreadStatus},
         theme::{Layout, Palette, Radius, TypeScale, rem, with_alpha},
+        usage::model::UsageTone,
     },
 };
 
@@ -704,6 +705,7 @@ pub(super) fn sidebar(
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))),
                     )
+                    .child(compact_usage_mini(shell, p, cx))
                     .into_any_element()
             },
             3.0,
@@ -742,6 +744,59 @@ pub(super) fn sidebar(
         .child(thread_header)
         .child(scroll_stage)
         .child(footer)
+}
+
+fn compact_usage_mini(
+    shell: &AppShell,
+    p: &Palette,
+    cx: &mut Context<AppShell>,
+) -> impl IntoElement {
+    let (h5, wk) = shell.usage.compact_limit_ratios();
+    let track = with_alpha(p.muted_foreground, 0x26);
+    let hover_bg = p.accent;
+    let focus_ring = p.focus_ring_inset();
+
+    let gauge = |slot: Option<(f32, UsageTone)>| {
+        let mut bar = div()
+            .w(px(5.0))
+            .h(rem(14.0))
+            .rounded_full()
+            .bg(rgba(track))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .justify_end();
+        if let Some((ratio, tone)) = slot {
+            let color = match tone {
+                UsageTone::Normal => p.primary,
+                UsageTone::Warning => p.warning,
+                UsageTone::Error => p.error,
+            };
+            let fill_h = (ratio.clamp(0.0, 1.0) * 14.0).max(if ratio > 0.0 { 2.0 } else { 0.0 });
+            bar = bar.child(div().w_full().h(rem(fill_h)).rounded_full().bg(rgba(color)));
+        }
+        bar
+    };
+
+    div()
+        .id("footer-usage-mini")
+        .role(gpui::Role::Button)
+        .aria_label("5-hour and weekly usage limits")
+        .size(rem(28.0))
+        .rounded(Radius::LG)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(3.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(rgba(hover_bg)))
+        .focus_visible(move |s| s.shadow(focus_ring.clone()))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.state.route = ShellRoute::Usage;
+            cx.notify();
+        }))
+        .child(gauge(h5))
+        .child(gauge(wk))
 }
 
 fn thread_row(

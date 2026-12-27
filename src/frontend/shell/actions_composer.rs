@@ -249,6 +249,93 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn attach_pasted_image(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        let key = ComposerState::draft_key(self.state.selected_thread.as_deref());
+        self.composer.inline_notice = None;
+        self.composer.sample_attachment_seq += 1;
+        let seq = self.composer.sample_attachment_seq;
+        let id = format!("paste-img-{seq}");
+        let name = format!("pasted-image-{seq}.png");
+        let size_bytes = bytes.len();
+
+        let staged = if self.backend.is_preview() {
+            None
+        } else {
+            let used: usize = self
+                .composer
+                .draft(&key)
+                .attachments
+                .iter()
+                .filter_map(|a| self.live.staged_images.get(&a.id))
+                .map(|img| img.len())
+                .sum();
+            let remaining = MAX_IMAGE_BYTES.saturating_sub(used);
+            match ImageAttachment::from_bytes(&name, &bytes, remaining) {
+                Ok(img) => Some(img),
+                Err(err) => {
+                    self.composer.inline_notice = Some(err);
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+
+        let att = DraftAttachment {
+            id: id.clone(),
+            name,
+            mime: "image/png".into(),
+            size_bytes,
+            kind: AttachmentKind::Image,
+            path: None,
+            preview_caption: self
+                .backend
+                .is_preview()
+                .then(|| "Pasted image (preview)".into()),
+        };
+        if let Err(err) = self.composer.draft_mut(&key).try_add_attachment(att) {
+            self.composer.inline_notice = Some(err);
+        } else if let Some(img) = staged {
+            self.live.staged_images.insert(id, img);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn attach_pasted_paths(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = ComposerState::draft_key(self.state.selected_thread.as_deref());
+        self.composer.inline_notice = None;
+        for path in paths.into_iter().take(MAX_ATTACHMENTS) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "pasted-image.png".into());
+            let size_bytes = std::fs::metadata(&path)
+                .map(|m| m.len() as usize)
+                .unwrap_or(0);
+            self.composer.sample_attachment_seq += 1;
+            let att = DraftAttachment {
+                id: format!("paste-file-{}", self.composer.sample_attachment_seq),
+                name,
+                mime: "image/*".into(),
+                size_bytes,
+                kind: AttachmentKind::Image,
+                path: Some(path),
+                preview_caption: self
+                    .backend
+                    .is_preview()
+                    .then(|| "Pasted image (preview)".into()),
+            };
+            if let Err(err) = self.composer.draft_mut(&key).try_add_attachment(att) {
+                self.composer.inline_notice = Some(err);
+                break;
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn trigger_attach_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = ComposerState::draft_key(self.state.selected_thread.as_deref());
         self.composer.inline_notice = None;
@@ -568,7 +655,10 @@ impl AppShell {
         let mut remaining_budget = MAX_IMAGE_BYTES;
         let mut images = Vec::new();
         for att in &draft.attachments {
-            if let Some(path) = &att.path {
+            if let Some(staged) = self.live.staged_images.get(&att.id) {
+                remaining_budget = remaining_budget.saturating_sub(staged.len());
+                images.push(staged.clone());
+            } else if let Some(path) = &att.path {
                 match ImageAttachment::from_file(path, remaining_budget) {
                     Ok(img) => {
                         remaining_budget = remaining_budget.saturating_sub(img.len());
@@ -597,6 +687,9 @@ impl AppShell {
         if let BackendPort::Live(client) = &self.backend {
             match client.send(thread_id, cwd, prompt, settings, self.composer.access) {
                 Ok(()) => {
+                    for att in &draft.attachments {
+                        self.live.staged_images.remove(&att.id);
+                    }
                     self.composer.drafts.remove(&key);
                     self.composer.inline_notice = None;
                     self.composer.active_popover = None;

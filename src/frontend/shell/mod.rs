@@ -329,6 +329,12 @@ impl AppShell {
                 ComposerEditorEvent::OptionShortcut(opt_idx) => {
                     this.trigger_pending_question_shortcut(*opt_idx, cx);
                 }
+                ComposerEditorEvent::PasteImage(bytes) => {
+                    this.attach_pasted_image(bytes.clone(), cx);
+                }
+                ComposerEditorEvent::PastePaths(paths) => {
+                    this.attach_pasted_paths(paths.clone(), cx);
+                }
             },
         )
         .detach();
