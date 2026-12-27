@@ -15,7 +15,7 @@
 | **M1–M8.1** | Native GPUI frontend rewrite, motion system, M8/M8.1 architectural cutover (`phase1-frontend-complete`) | Manually accepted (Phase 1 approved) |
 | **M9–M10** | Live `codex app-server` integration & production entry-point cutover | Functionally verified (partial manual gaps below) |
 | **Milestone A** | Consolidated Master Inventory & Reconciliation | **Functionally verified (this document)** |
-| **Milestone B** | Sidebar Organization & Navigation UX (Projects / Recents / Pinned / Custom Collections) | **Implemented but unverified (ready for manual acceptance)** |
+| **Milestone B** | Sidebar Organization & Navigation UX (Projects / Recents / Pinned / Custom Collections) | **Implemented but unverified (discoverable controls added; awaiting manual acceptance)** |
 | **Milestone C** | Remaining Backend Functionality & Data Fidelity (reconnect, unarchive/fork/compact/steer check, activity grouping, approval feedback) | Partially implemented |
 | **Milestone D** | Composer & Transcript Interactions (drag selection, IME, scroll-up anchoring during streaming, cross-block selection) | Partially implemented |
 | **Milestone E** | Integrated Terminal Completeness (ConPTY verified; check selection, copy, history, shell picker, lifecycle) | Partially implemented |

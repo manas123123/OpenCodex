@@ -270,13 +270,13 @@ pub(super) fn sidebar(
                         },
                         ButtonSize::IconSm,
                         Icon::ListFilter,
-                        "Filter or add projects",
+                        "Organize, sort, or filter sidebar",
                         false,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.scope_menu_open = !this.scope_menu_open;
-                        this.thread_menu_target = None;
-                        this.scenario_menu_open = false;
+                        let next = !this.scope_menu_open;
+                        this.close_popovers();
+                        this.scope_menu_open = next;
                         cx.notify();
                     })),
                 )
@@ -546,6 +546,39 @@ pub(super) fn sidebar(
     let drop_ring_color = p.ring;
     let drop_bg = with_alpha(p.ring, 0x1A);
 
+    // Discoverable Collections header with an always-visible `+` button so users can
+    // create their first custom collection in one click without hunting in menus.
+    if !has_query || !model.groups.is_empty() {
+        let add_btn = icon_button(
+            "sidebar-new-collection",
+            p,
+            ButtonVariant::GhostMuted,
+            ButtonSize::IconMicro,
+            Icon::Plus,
+            "New collection",
+            false,
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.begin_create_label(window, cx);
+            cx.stop_propagation();
+        }))
+        .into_any_element();
+
+        list = list.child(
+            div()
+                .when(!model.pinned.is_empty(), |d| d.mt(rem(8.0)))
+                .child(collapsible_section_header(
+                    "sidebar-collections-header",
+                    p,
+                    SectionTone::Muted,
+                    "Collections",
+                    None,
+                    Some(add_btn),
+                    rm,
+                )),
+        );
+    }
+
     // Custom Collections (user-defined; hold references to projects and/or standalone chats).
     for (o_idx, org) in model.groups.into_iter().enumerate() {
         let lid = org.id.clone();
@@ -772,6 +805,62 @@ pub(super) fn sidebar(
     // Dropping a project from a custom collection onto this header removes its collection reference.
     if !model.projects.is_empty() || model.hidden_project_count > 0 {
         let projects_expanded = !shell.state.prefs.projects_section_collapsed || has_query;
+        let hidden_n = model.hidden_project_count;
+        let projects_actions = div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .when(hidden_n > 0, |row| {
+                row.child(
+                    button(
+                        "sidebar-projects-restore",
+                        p,
+                        ButtonVariant::GhostMuted,
+                        ButtonSize::Micro,
+                        Some(&format!("{hidden_n} hidden")),
+                        Some(Icon::Eye),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.restore_all_hidden_projects(cx);
+                        cx.stop_propagation();
+                    })),
+                )
+            })
+            .when(!model.projects.is_empty(), |row| {
+                row.child(
+                    icon_button(
+                        "sidebar-projects-collapse-all",
+                        p,
+                        ButtonVariant::GhostMuted,
+                        ButtonSize::IconMicro,
+                        Icon::Minimize2,
+                        "Collapse all projects",
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.collapse_all_projects(cx);
+                        cx.stop_propagation();
+                    })),
+                )
+            })
+            .child(
+                icon_button(
+                    "sidebar-projects-add",
+                    p,
+                    ButtonVariant::GhostMuted,
+                    ButtonSize::IconMicro,
+                    Icon::Plus,
+                    "Add project folder",
+                    false,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.prompt_add_project(window, cx);
+                    cx.stop_propagation();
+                })),
+            )
+            .into_any_element();
+
         list = list.child(
             div()
                 .id("sidebar-projects-drop")
@@ -803,7 +892,7 @@ pub(super) fn sidebar(
                         SectionTone::Muted,
                         "Projects",
                         Some(projects_expanded),
-                        None,
+                        Some(projects_actions),
                         rm,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
