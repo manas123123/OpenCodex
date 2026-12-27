@@ -384,6 +384,25 @@ pub(super) fn sidebar(
     }
 
     if let ConnectionState::Disconnected(reason) = &shell.state.connection {
+        let reconnect_action = if !shell.is_preview_mode() {
+            Some(
+                button(
+                    "sidebar-reconnect-btn",
+                    p,
+                    ButtonVariant::Outline,
+                    ButtonSize::Xs,
+                    Some("Reconnect"),
+                    Some(Icon::RefreshCw),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.reconnect_live(window, cx);
+                }))
+                .into_any_element(),
+            )
+        } else {
+            None
+        };
         list = list.child(step_in_block(
             "sidebar-disc-in",
             div().mb(rem(6.0)).child(alert(
@@ -393,7 +412,7 @@ pub(super) fn sidebar(
                 Some(Icon::CircleAlert),
                 "Codex disconnected",
                 Some(reason.clone()),
-                None,
+                reconnect_action,
             )),
             4.0,
             rm,

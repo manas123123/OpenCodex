@@ -46,8 +46,8 @@ use crate::{
         primitives::{ButtonSize, ButtonVariant, EmptySize, button, empty_state},
         settings::{self, SettingsSection},
         state::{
-            AppState, Preferences, SIDEBAR_OVERLAY_BREAKPOINT, ShellRoute, clamp_sidebar_width,
-            should_collapse_sidebar_drag, ui_rem_px,
+            AppState, ConnectionState, Preferences, SIDEBAR_OVERLAY_BREAKPOINT, ShellRoute,
+            ThreadStatus, clamp_sidebar_width, should_collapse_sidebar_drag, ui_rem_px,
         },
         theme::{FONT_SANS, Palette, ThemeMode, rem},
         transcript::{
@@ -58,7 +58,7 @@ use crate::{
     },
 };
 
-use backend::{BackendPort, LiveSessionState};
+use backend::{BackendPort, LiveSessionState, settle_streaming_on_disconnect};
 pub(crate) use menus::ThreadMenuAnchor;
 use text_input::{SingleLineInput, TextInputEvent};
 
@@ -136,13 +136,20 @@ impl AppShell {
 
         let events = client.events.clone();
         let this = cx.weak_entity();
+        let gen_id = 0u64;
         window
             .spawn(cx, async move |cx| {
                 while let Ok(event) = events.recv().await {
-                    if !matches!(
-                        cx.update(|_, cx| this.update(cx, |this, cx| this.on_event(event, cx))),
-                        Ok(Ok(()))
-                    ) {
+                    let keep_going = cx.update(|_, cx| {
+                        this.update(cx, |this, cx| {
+                            if this.live.connection_gen != gen_id {
+                                return false;
+                            }
+                            this.on_event(event, cx);
+                            true
+                        })
+                    });
+                    if !matches!(keep_going, Ok(Ok(true))) {
                         break;
                     }
                 }
@@ -150,6 +157,71 @@ impl AppShell {
             .detach();
 
         Self::init(state, BackendPort::Live(client), None, window, cx)
+    }
+
+    /// Replaces a disconnected `codex app-server` client with a fresh process,
+    /// guarding against duplicate event streams via `live.connection_gen`.
+    pub(crate) fn reconnect_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.backend.is_preview() {
+            return;
+        }
+        self.live.connection_gen = self.live.connection_gen.wrapping_add(1);
+        let gen_id = self.live.connection_gen;
+        self.live.loaded_threads.clear();
+        self.live.older_cursors.clear();
+        self.live.active_turns.clear();
+        self.composer.approvals.clear();
+        self.state.connection = ConnectionState::Connecting;
+        self.state.loading_threads = true;
+        self.state.notice = None;
+        self.state.archiving.clear();
+        settle_streaming_on_disconnect(&mut self.state.transcripts);
+        for meta in self.state.thread_meta.values_mut() {
+            if matches!(meta.status, ThreadStatus::Working | ThreadStatus::Attention) {
+                meta.status = ThreadStatus::Settled;
+            }
+        }
+
+        let client = Client::launch();
+        let events = client.events.clone();
+        // Replacing `self.backend` drops the previous `Client`, terminating its job object.
+        self.backend = BackendPort::Live(client);
+        let this = cx.weak_entity();
+        window
+            .spawn(cx, async move |cx| {
+                while let Ok(event) = events.recv().await {
+                    let keep_going = cx.update(|_, cx| {
+                        this.update(cx, |this, cx| {
+                            if this.live.connection_gen != gen_id {
+                                return false;
+                            }
+                            this.on_event(event, cx);
+                            true
+                        })
+                    });
+                    if !matches!(keep_going, Ok(Ok(true))) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+
+        self.sync_composer_editor_for_active_thread(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_threads(&mut self, cx: &mut Context<Self>) {
+        if let BackendPort::Live(client) = &self.backend {
+            match client.list() {
+                Ok(()) => {
+                    self.state.loading_threads = true;
+                }
+                Err(err) => {
+                    self.state.notice = Some(format!("Could not refresh threads: {err}"));
+                }
+            }
+            cx.notify();
+        }
     }
 
     /// Launches the exact same shell driven by isolated deterministic fixtures (`--preview`).

@@ -40,6 +40,27 @@ impl AppShell {
         self.recompute_thread_find(false);
     }
 
+    /// Updates transcript slot count during streaming without forcing the user back
+    /// to the bottom if they scrolled upward to read earlier messages.
+    pub(crate) fn sync_transcript_list_preserving_scroll(&mut self) {
+        let slots = self.active_transcript().map_or(0, slot_count_for);
+        let prev = self.transcript_list.item_count();
+        let was_following = self.transcript_list.is_following_tail();
+        if slots > prev {
+            self.transcript_list.splice(prev..prev, slots - prev);
+            if was_following && slots > 0 {
+                self.transcript_list.scroll_to_reveal_item(slots - 1);
+            }
+        } else if slots < prev {
+            self.transcript_list.reset(slots);
+            if was_following && slots > 0 {
+                self.transcript_list.scroll_to_reveal_item(slots - 1);
+            }
+        }
+        self.rebuild_transcript_prompts();
+        self.recompute_thread_find(false);
+    }
+
     pub(crate) fn copy_text_with_feedback(
         &mut self,
         id: String,

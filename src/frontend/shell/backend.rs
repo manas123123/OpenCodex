@@ -51,6 +51,7 @@ impl BackendPort {
 /// Live-session coordination state tracked alongside `BackendPort::Live`.
 #[derive(Default)]
 pub(in crate::frontend::shell) struct LiveSessionState {
+    pub connection_gen: u64,
     pub loaded_threads: HashSet<String>,
     pub older_cursors: HashMap<String, String>,
     pub active_turns: HashMap<String, String>,
@@ -754,7 +755,7 @@ impl AppShell {
                 let transcript = self.state.transcripts.entry(thread_id.clone()).or_default();
                 apply_stream_delta(transcript, item_id, &text);
                 if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
-                    self.sync_transcript_list();
+                    self.sync_transcript_list_preserving_scroll();
                 }
                 cx.notify();
             }
@@ -768,7 +769,7 @@ impl AppShell {
                 let transcript = self.state.transcripts.entry(thread_id.clone()).or_default();
                 upsert_agent_message(transcript, item_id, role, text);
                 if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
-                    self.sync_transcript_list();
+                    self.sync_transcript_list_preserving_scroll();
                 }
                 cx.notify();
             }
@@ -813,7 +814,7 @@ impl AppShell {
                     });
                 }
                 if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
-                    self.sync_transcript_list();
+                    self.sync_transcript_list_preserving_scroll();
                 }
                 cx.notify();
             }
@@ -824,17 +825,39 @@ impl AppShell {
                 duration_ms: _,
             } => {
                 self.live.active_turns.remove(&thread_id);
+                let terminal_entry_status = match status {
+                    TurnStatus::Interrupted => EntryStatus::Interrupted,
+                    TurnStatus::Failed => EntryStatus::Failed,
+                    TurnStatus::InProgress => EntryStatus::Running,
+                    TurnStatus::Completed | TurnStatus::Other(_) => EntryStatus::Completed,
+                };
                 if let Some(transcript) = self.state.transcripts.get_mut(&thread_id) {
                     for item in &mut transcript.items {
-                        if let TranscriptItem::AssistantMessage {
-                            streaming,
-                            interrupted,
-                            ..
-                        } = item
-                            && *streaming
-                        {
-                            *streaming = false;
-                            *interrupted = status == TurnStatus::Interrupted;
+                        match item {
+                            TranscriptItem::AssistantMessage {
+                                streaming,
+                                interrupted,
+                                ..
+                            } if *streaming => {
+                                *streaming = false;
+                                *interrupted = status == TurnStatus::Interrupted;
+                            }
+                            TranscriptItem::ActivityCard { entry }
+                                if entry.status == EntryStatus::Running =>
+                            {
+                                entry.status = terminal_entry_status;
+                            }
+                            TranscriptItem::WorkGroup {
+                                running, entries, ..
+                            } if *running => {
+                                *running = false;
+                                for entry in entries {
+                                    if entry.status == EntryStatus::Running {
+                                        entry.status = terminal_entry_status;
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -906,9 +929,20 @@ impl AppShell {
             }
             Event::Disconnected(reason) => {
                 self.live.active_turns.clear();
+                let had_approvals = !self.composer.approvals.is_empty();
+                self.composer.approvals.clear();
                 settle_streaming_on_disconnect(&mut self.state.transcripts);
+                for meta in self.state.thread_meta.values_mut() {
+                    if matches!(meta.status, ThreadStatus::Working | ThreadStatus::Attention) {
+                        meta.status = ThreadStatus::Settled;
+                    }
+                }
                 self.usage.last_refreshed = "Disconnected — usage stale".into();
                 self.state.apply_event(Event::Disconnected(reason));
+                if had_approvals {
+                    self.state.notice =
+                        Some("Connection lost; pending approvals were cleared.".into());
+                }
                 self.sync_composer_editor_for_active_thread(cx);
                 cx.notify();
             }

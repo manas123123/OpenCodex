@@ -594,6 +594,25 @@ impl AppShell {
                 .justify_start()
                 .on_click(cx.listener(|this, _, window, cx| this.begin_create_label(window, cx))),
             )
+            .when(!self.backend.is_preview(), |col| {
+                col.child(
+                    button(
+                        "scope-refresh-threads",
+                        p,
+                        ButtonVariant::Ghost,
+                        ButtonSize::Xs,
+                        Some("Refresh threads"),
+                        Some(Icon::RefreshCw),
+                        false,
+                    )
+                    .w_full()
+                    .justify_start()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_popovers();
+                        this.refresh_threads(cx);
+                    })),
+                )
+            })
             .child(
                 button(
                     "scope-add-project",
