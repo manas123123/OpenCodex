@@ -544,7 +544,6 @@ pub(super) fn sidebar(
     let has_groups = !model.groups.is_empty();
     let drop_ring_color = p.ring;
     let drop_bg = with_alpha(p.ring, 0x1A);
-    let guide_border = with_alpha(p.sidebar_border, 0xAA);
 
     // Level 0: Custom Organizational Groups (`OrgGroup`).
     for (o_idx, org) in model.groups.into_iter().enumerate() {
@@ -719,8 +718,6 @@ pub(super) fn sidebar(
             let mut inner = div()
                 .ml(rem(10.0))
                 .pl(rem(10.0))
-                .border_l_1()
-                .border_color(rgba(guide_border))
                 .flex()
                 .flex_col()
                 .gap(px(2.0));
@@ -1066,7 +1063,6 @@ fn project_section(
     let chip_palette = *p;
     let drop_ring = p.ring;
     let drop_bg = with_alpha(p.ring, 0x1A);
-    let guide_border = with_alpha(p.sidebar_border, 0x80);
     let show_actions = is_hovered || menu_open;
     let has_menu = !shell.state.prefs.sidebar_labels.is_empty() || group_path.is_some();
 
@@ -1241,8 +1237,6 @@ fn project_section(
             div()
                 .ml(rem(12.0))
                 .pl(rem(8.0))
-                .border_l_1()
-                .border_color(rgba(guide_border))
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
