@@ -39,17 +39,18 @@ The user-authored Vercel v0 React export is the visual and interaction design re
 - **Dependency boundaries:**
   - Only `shell/mod.rs` and `shell/backend.rs` reference `crate::codex::Client`. Shared thin value types (`ThreadSummary`, `Event`, `Access`, `MAX_IMAGE_BYTES`, `TurnStatus`) are reused directly across `state/`, `composer/model.rs`, and `preview/`.
   - `shell/header.rs` is the sole caller of `crate::titlebar::{hovered, record_bounds}`.
-- **Phase 1–3 status (on `feat/gpui-frontend-rewrite`; do not merge to `main` without approval):**
+- **Master roadmap (single source of truth):** See [docs/master-roadmap.md](docs/master-roadmap.md) for the consolidated feature inventory, statuses, known functional/UX gaps, and remaining dependency-ordered Milestones **B–I** on `feat/gpui-frontend-rewrite`. Do not merge to `main` without approval.
+- **Phase 1–3 summary:**
   - **Phase 1 (M1–M8.1):** Complete and approved (checkpoint tag `phase1-frontend-complete`).
   - **M9 (Backend Integration):** Complete — all 30 `codex::Event` variants and live `codex::Client` actions wired (`016cba7`, `dfee6f0`, `fd6cec4`).
   - **M10 (Production Readiness):** Complete — default entry point cut over to live mode, preview fixtures cleared from live init, disconnect recovery settles active streams, release idle benchmarks verified.
-  - **M11 + Phase 3 Functional Improvements (completed on branch):**
+  - **M11 + Phase 3 improvements (reconciled into Master Roadmap):**
     - ConPTY interactive terminal (`portable-pty` + `vt100`) with DSR (`ESC[6n`) / DA1 (`ESC[c`) query replies and `-NoLogo` PowerShell startup (`17d2429`, `d71ea66`).
-    - Direct clipboard image paste (`Ctrl+V`) and compact remaining-allowance 5h/weekly mini usage indicator in the sidebar footer, removing the redundant legacy usage icon (`7ef7e61`, `cdbd7ec`).
+    - Direct clipboard image paste (`Ctrl+V`) and compact remaining-allowance 5h/weekly mini usage indicator in the sidebar footer (`7ef7e61`, `cdbd7ec`).
     - Composer live enablement sync on `Event::Connected` and `Event::Threads` (`5280456`).
     - Dark-mode-only lock (`ThemePreference::resolve` always returns `ThemeMode::Dark`, theme toggle & light/system UI controls removed) (`7518723`).
-    - Hierarchical sidebar organization: custom labels/groups, indented projects and direct conversations with guide hairlines, `Manual` / `Alphabetical` / `Recent` sort modes, native GPUI drag-and-drop reordering/moving with boundary auto-scroll, context menus, and isolated local persistence (`ad277f4`).
-    - Expanded Usage dashboard: bounded, deduplicated local token history ledger (`usage-history.json`, strictly skipped in `--preview`), `Today`/`7d`/`30d` time-range filtering, native bar chart, breakdowns by model/project/conversation, exact local reset date/time + countdown, and explicitly labeled estimated shorter-window resets before longer-window reset.
+    - Initial sidebar groups/drag-and-drop (`ad277f4`, guide lines removed in `3a0ab00`) — evolving to non-exclusive `Projects` / `Recents` / `Pinned` + Custom Collections in **Milestone B**.
+    - Expanded Usage dashboard (`d28d030`, muted-bg contrast fixed in `e9d00ef`): bounded, deduplicated local token history ledger (`usage-history.json`, strictly skipped in `--preview`), `Today`/`7d`/`30d` filters, native bar chart, model/project/conversation breakdowns, exact local reset date/time + countdown, and estimated shorter-window resets.
 - **Font & rendering baseline:** `frontend::register_fonts` registers bundled `Inter Variable` (UI) and `Geist Mono` (code). GPUI `0.3.0` stays pinned. Repeating animations run via `Svg::with_timed_transformation` on the cached GPU scene and pause when minimized/hidden or under `reduced_motion`.
 - **Version compatibility:** `codex-cli 0.172.0` schema verification, experimental API use, packaging/update policy, and license/branding review remain open decisions before public release.
 
