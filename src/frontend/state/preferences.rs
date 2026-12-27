@@ -123,6 +123,11 @@ pub(crate) struct Preferences {
     pub project: Option<PathBuf>,
     pub pinned: Vec<String>,
     pub collapsed_projects: Vec<String>,
+    pub projects_section_collapsed: bool,
+    pub recents_section_collapsed: bool,
+    pub pinned_section_collapsed: bool,
+    pub hidden_projects: Vec<String>,
+    pub project_display_names: HashMap<String, String>,
     pub sidebar_labels: Vec<SidebarLabel>,
     pub project_groups: HashMap<String, String>,
     pub thread_groups: HashMap<String, String>,
@@ -143,6 +148,11 @@ impl Default for Preferences {
             project: None,
             pinned: Vec::new(),
             collapsed_projects: Vec::new(),
+            projects_section_collapsed: false,
+            recents_section_collapsed: false,
+            pinned_section_collapsed: false,
+            hidden_projects: Vec::new(),
+            project_display_names: HashMap::new(),
             sidebar_labels: Vec::new(),
             project_groups: HashMap::new(),
             thread_groups: HashMap::new(),
@@ -163,7 +173,8 @@ impl Preferences {
         prefs.ui_scale_percent = clamp_ui_scale(prefs.ui_scale_percent);
         prefs.projects.truncate(32);
         prefs.pinned.truncate(100);
-        prefs.collapsed_projects.truncate(64);
+        prefs.collapsed_projects.truncate(128);
+        prefs.hidden_projects.truncate(64);
         prefs.sidebar_labels.truncate(MAX_SIDEBAR_LABELS);
         prefs.project_order.truncate(64);
         let valid_labels: HashSet<&str> =
@@ -273,5 +284,10 @@ mod tests {
         assert_eq!(legacy.left_width, 280);
         assert_eq!(legacy.sidebar_sort, SidebarSort::Manual);
         assert!(legacy.sidebar_labels.is_empty());
+        assert!(legacy.hidden_projects.is_empty());
+        assert!(legacy.project_display_names.is_empty());
+        assert!(!legacy.projects_section_collapsed);
+        assert!(!legacy.recents_section_collapsed);
+        assert!(!legacy.pinned_section_collapsed);
     }
 }

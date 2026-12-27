@@ -136,13 +136,20 @@ pub(crate) fn resolve_rename_commit(next: &str, original: &str) -> RenameCommit 
     }
 }
 
-/// Stable display key for a project folder (case-normalized on Windows).
+/// Stable display key for a project folder (slash- and case-normalized on Windows).
 pub(crate) fn project_key(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    if cfg!(windows) {
-        raw.to_ascii_lowercase()
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let is_windows_subpath = normalized.len() > 3 && normalized.as_bytes().get(1) == Some(&b':');
+    let is_posix_subpath = normalized.len() > 1 && normalized.starts_with('/');
+    let trimmed = if is_windows_subpath || is_posix_subpath {
+        normalized.trim_end_matches('/')
     } else {
-        raw.into_owned()
+        normalized.as_str()
+    };
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_owned()
     }
 }
 
@@ -180,8 +187,10 @@ pub(crate) struct SidebarModel<'a> {
     pub pinned: Vec<&'a ThreadSummary>,
     pub groups: Vec<OrgGroup<'a>>,
     pub projects: Vec<ProjectGroup<'a>>,
+    pub recents: Vec<&'a ThreadSummary>,
     pub total_matches: usize,
     pub scoped_project_name: Option<String>,
+    pub hidden_project_count: usize,
 }
 
 /// Centralized non-UI state owned by `AppShell`.
@@ -498,9 +507,12 @@ impl AppState {
         &mut self,
         dragged_key: &str,
         target_key: &str,
-        target_label: Option<String>,
+        target_label: Option<Option<String>>,
     ) -> bool {
-        let mut changed = self.assign_project_to_label(dragged_key, target_label);
+        let mut changed = match target_label {
+            Some(label_id) => self.assign_project_to_label(dragged_key, label_id),
+            None => false,
+        };
         if dragged_key == target_key {
             return changed;
         }
@@ -633,40 +645,155 @@ impl AppState {
             }
             self.prefs.projects.push(path.clone());
         }
+        // Re-adding a previously hidden project restores it cleanly.
+        self.prefs.hidden_projects.retain(|h| h != &key);
         self.prefs.project = Some(path.clone());
         self.active_project = Some(path);
         self.navigate_to(None);
         true
     }
 
-    /// Returns all known project `(key, display_name, path)` entries for the filter menu.
+    pub(crate) fn effective_project_name(&self, key: &str, path: Option<&Path>) -> String {
+        if let Some(custom) = self.prefs.project_display_names.get(key)
+            && !custom.trim().is_empty()
+        {
+            return custom.clone();
+        }
+        path.map(project_display_name)
+            .unwrap_or_else(|| "Other chats".into())
+    }
+
+    pub(crate) fn set_project_display_name(&mut self, key: &str, next: &str) -> bool {
+        let trimmed = next.trim();
+        if trimmed.is_empty() {
+            return self.prefs.project_display_names.remove(key).is_some();
+        }
+        if self
+            .prefs
+            .project_display_names
+            .get(key)
+            .map(String::as_str)
+            == Some(trimmed)
+        {
+            return false;
+        }
+        self.prefs
+            .project_display_names
+            .insert(key.to_owned(), trimmed.to_owned());
+        true
+    }
+
+    pub(crate) fn is_project_hidden(&self, key: &str) -> bool {
+        self.prefs.hidden_projects.iter().any(|h| h == key)
+    }
+
+    /// Hides a project from the automatic Projects section without deleting files or chats.
+    pub(crate) fn hide_project(&mut self, key: &str) -> bool {
+        if self.is_project_hidden(key) {
+            return false;
+        }
+        if self.prefs.hidden_projects.len() >= 64 {
+            return false;
+        }
+        self.prefs.hidden_projects.push(key.to_owned());
+        if self.scoped_project_key.as_deref() == Some(key) {
+            self.scoped_project_key = None;
+        }
+        true
+    }
+
+    pub(crate) fn restore_project(&mut self, key: &str) -> bool {
+        let prev = self.prefs.hidden_projects.len();
+        self.prefs.hidden_projects.retain(|h| h != key);
+        self.prefs.hidden_projects.len() != prev
+    }
+
+    pub(crate) fn restore_all_hidden_projects(&mut self) -> bool {
+        if self.prefs.hidden_projects.is_empty() {
+            return false;
+        }
+        self.prefs.hidden_projects.clear();
+        true
+    }
+
+    pub(crate) fn collapse_all_projects(&mut self) -> bool {
+        let mut changed = false;
+        for (key, _, _) in self.known_projects() {
+            if !self.is_project_collapsed(&key) {
+                self.prefs.collapsed_projects.push(key.clone());
+                changed = true;
+            }
+            for label in &self.prefs.sidebar_labels {
+                let scoped = format!("{}::{key}", label.id);
+                if !self.is_project_collapsed(&scoped) {
+                    self.prefs.collapsed_projects.push(scoped);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    pub(crate) fn toggle_projects_section_collapsed(&mut self) -> bool {
+        self.prefs.projects_section_collapsed = !self.prefs.projects_section_collapsed;
+        true
+    }
+
+    pub(crate) fn toggle_recents_section_collapsed(&mut self) -> bool {
+        self.prefs.recents_section_collapsed = !self.prefs.recents_section_collapsed;
+        true
+    }
+
+    pub(crate) fn toggle_pinned_section_collapsed(&mut self) -> bool {
+        let next = !self.prefs.pinned_section_collapsed;
+        self.prefs.pinned_section_collapsed = next;
+        self.pinned_collapsed = next;
+        true
+    }
+
+    /// Returns all known project `(key, display_name, path)` entries for menus.
     pub(crate) fn known_projects(&self) -> Vec<(String, String, PathBuf)> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for path in &self.prefs.projects {
             let key = project_key(path);
             if seen.insert(key.clone()) {
-                out.push((key, project_display_name(path), path.clone()));
+                let name = self.effective_project_name(&key, Some(path));
+                out.push((key, name, path.clone()));
             }
         }
         for thread in &self.threads {
             if let Some(path) = &thread.cwd {
                 let key = project_key(path);
                 if seen.insert(key.clone()) {
-                    out.push((key, project_display_name(path), path.clone()));
+                    let name = self.effective_project_name(&key, Some(path));
+                    out.push((key, name, path.clone()));
                 }
             }
         }
         out
     }
 
-    /// Derives pinned + custom organizational groups + ungrouped project sections
-    /// filtered by search and scope while honoring `prefs.sidebar_sort`.
+    /// Derives non-exclusive built-in collections (`Pinned`, `Projects`, `Recents`)
+    /// alongside user-defined custom collections (`groups`).
+    ///
+    /// - Pinning never removes a thread from `Projects`, `Recents`, or custom collections.
+    /// - Adding a project or thread to a custom collection adds a reference while
+    ///   keeping it eligible in `Projects` and `Recents`.
+    /// - Each item belongs to at most one custom collection by default.
     pub(crate) fn sidebar_model(&self) -> SidebarModel<'_> {
         let query = self.search_query.trim().to_ascii_lowercase();
         let scope = self.scoped_project_key.as_deref();
-        let matches = |t: &ThreadSummary| {
-            let text_ok = query.is_empty() || t.title.to_ascii_lowercase().contains(&query);
+        let matches_thread = |t: &ThreadSummary| {
+            let proj_name_ok = !query.is_empty()
+                && t.cwd.as_deref().is_some_and(|cwd| {
+                    let pk = project_key(cwd);
+                    self.effective_project_name(&pk, Some(cwd))
+                        .to_ascii_lowercase()
+                        .contains(&query)
+                });
+            let text_ok =
+                query.is_empty() || t.title.to_ascii_lowercase().contains(&query) || proj_name_ok;
             let scope_ok = scope.is_none_or(|wanted| {
                 t.cwd
                     .as_deref()
@@ -682,35 +809,41 @@ impl AppState {
             .map(|l| l.id.as_str())
             .collect();
 
-        let mut pinned = Vec::new();
-        let mut group_order: Vec<String> = Vec::new();
-        let mut group_map: HashMap<String, (Option<PathBuf>, String, Vec<&ThreadSummary>)> =
+        // Collect all known workspace projects (key -> (path, name, threads)).
+        let mut all_proj_order: Vec<String> = Vec::new();
+        let mut all_proj_map: HashMap<String, (Option<PathBuf>, String, Vec<&ThreadSummary>)> =
             HashMap::new();
-        let mut direct_group_threads: HashMap<String, Vec<&ThreadSummary>> = HashMap::new();
+        let mut hidden_project_count = 0usize;
 
-        if query.is_empty() {
-            for path in &self.prefs.projects {
-                let key = project_key(path);
-                if scope.is_some_and(|wanted| wanted != key) {
-                    continue;
-                }
-                group_map.entry(key.clone()).or_insert_with(|| {
-                    group_order.push(key);
-                    (Some(path.clone()), project_display_name(path), Vec::new())
-                });
+        for path in &self.prefs.projects {
+            let key = project_key(path);
+            if scope.is_some_and(|wanted| wanted != key) {
+                continue;
             }
+            let name = self.effective_project_name(&key, Some(path));
+            if !query.is_empty() && !name.to_ascii_lowercase().contains(&query) {
+                continue;
+            }
+            all_proj_map.entry(key.clone()).or_insert_with(|| {
+                all_proj_order.push(key);
+                (Some(path.clone()), name, Vec::new())
+            });
         }
 
+        let mut pinned: Vec<&ThreadSummary> = Vec::new();
+        let mut recents: Vec<&ThreadSummary> = Vec::new();
+        let mut direct_group_threads: HashMap<String, Vec<&ThreadSummary>> = HashMap::new();
         let mut total_matches = 0usize;
+
         for thread in &self.threads {
-            if !matches(thread) {
+            if !matches_thread(thread) {
                 continue;
             }
             total_matches += 1;
+            recents.push(thread);
 
             if self.is_pinned(&thread.id) {
                 pinned.push(thread);
-                continue;
             }
 
             if let Some(lid) = self.prefs.thread_groups.get(&thread.id)
@@ -720,24 +853,23 @@ impl AppState {
                     .entry(lid.clone())
                     .or_default()
                     .push(thread);
-                continue;
             }
 
-            let (key, path, name) = match &thread.cwd {
-                Some(cwd) => (
-                    project_key(cwd),
-                    Some(cwd.clone()),
-                    project_display_name(cwd),
-                ),
-                None => ("__unassigned__".to_owned(), None, "Other chats".to_owned()),
-            };
-            let entry = group_map.entry(key.clone()).or_insert_with(|| {
-                group_order.push(key);
-                (path, name, Vec::new())
-            });
-            entry.2.push(thread);
+            if let Some(cwd) = &thread.cwd {
+                let key = project_key(cwd);
+                let name = self.effective_project_name(&key, Some(cwd));
+                let entry = all_proj_map.entry(key.clone()).or_insert_with(|| {
+                    all_proj_order.push(key);
+                    (Some(cwd.clone()), name, Vec::new())
+                });
+                entry.2.push(thread);
+            }
         }
 
+        // Recents stays in backend recency order; cap to 15 when not searching.
+        if query.is_empty() {
+            recents.truncate(15);
+        }
         self.sort_threads("__pinned__", &mut pinned);
 
         let scoped_project_name = scope.and_then(|wanted| {
@@ -747,47 +879,68 @@ impl AppState {
                 .map(|(_, name, _)| name)
         });
 
-        let mut grouped_projects: HashMap<String, Vec<ProjectGroup<'_>>> = HashMap::new();
-        let mut ungrouped_projects: Vec<ProjectGroup<'_>> = Vec::new();
-
-        for key in group_order {
-            let Some((path, name, mut threads)) = group_map.remove(&key) else {
+        // Build automatic Projects section (non-hidden projects, regardless of custom collection).
+        let mut builtin_projects: Vec<ProjectGroup<'_>> = Vec::new();
+        for key in &all_proj_order {
+            if self.is_project_hidden(key) {
+                hidden_project_count += 1;
+                continue;
+            }
+            let Some((path, name, mut threads)) = all_proj_map.get(key).cloned() else {
                 continue;
             };
-            self.sort_threads(&key, &mut threads);
-            let collapsed = query.is_empty() && self.is_project_collapsed(&key);
+            self.sort_threads(key, &mut threads);
+            let collapsed = query.is_empty() && self.is_project_collapsed(key);
             let folder_dot = if collapsed {
                 resolve_folder_dot(threads.iter().map(|t| self.meta(&t.id).status))
             } else {
                 None
             };
-            let proj = ProjectGroup {
+            builtin_projects.push(ProjectGroup {
                 key: key.clone(),
                 path,
                 name,
                 threads,
                 collapsed,
                 folder_dot,
-            };
-            if let Some(lid) = self.prefs.project_groups.get(&key)
-                && valid_labels.contains(lid.as_str())
-            {
-                grouped_projects.entry(lid.clone()).or_default().push(proj);
-            } else {
-                ungrouped_projects.push(proj);
-            }
+            });
         }
+        self.sort_projects(&mut builtin_projects);
 
-        self.sort_projects(&mut ungrouped_projects);
-
+        // Build custom collections with referenced projects + standalone threads.
         let mut groups = Vec::new();
         for label in &self.prefs.sidebar_labels {
-            let mut projects = grouped_projects.remove(&label.id).unwrap_or_default();
+            let mut projects = Vec::new();
+            for key in &all_proj_order {
+                if self.prefs.project_groups.get(key).map(String::as_str) != Some(label.id.as_str())
+                {
+                    continue;
+                }
+                let Some((path, name, mut threads)) = all_proj_map.get(key).cloned() else {
+                    continue;
+                };
+                self.sort_threads(key, &mut threads);
+                let scoped_collapse_key = format!("{}::{key}", label.id);
+                let collapsed = query.is_empty() && self.is_project_collapsed(&scoped_collapse_key);
+                let folder_dot = if collapsed {
+                    resolve_folder_dot(threads.iter().map(|t| self.meta(&t.id).status))
+                } else {
+                    None
+                };
+                projects.push(ProjectGroup {
+                    key: key.clone(),
+                    path,
+                    name,
+                    threads,
+                    collapsed,
+                    folder_dot,
+                });
+            }
             self.sort_projects(&mut projects);
+
             let mut direct_threads = direct_group_threads.remove(&label.id).unwrap_or_default();
             self.sort_threads(&format!("__group__:{}", label.id), &mut direct_threads);
             let has_content = !projects.is_empty() || !direct_threads.is_empty();
-            // While searching or scoping, hide empty groups so results stay tight.
             if (!query.is_empty() || scope.is_some()) && !has_content {
                 continue;
             }
@@ -818,32 +971,55 @@ impl AppState {
         SidebarModel {
             pinned,
             groups,
-            projects: ungrouped_projects,
+            projects: builtin_projects,
+            recents,
             total_matches,
             scoped_project_name,
+            hidden_project_count,
         }
     }
 
-    /// Ordered visible thread IDs for Up/Down keyboard navigation.
+    /// Ordered, deduplicated visible thread IDs for Up/Down keyboard navigation.
     pub(crate) fn visible_thread_ids(&self) -> Vec<String> {
         let model = self.sidebar_model();
+        let mut seen = HashSet::new();
         let mut ids = Vec::new();
-        if !self.pinned_collapsed {
-            ids.extend(model.pinned.iter().map(|t| t.id.clone()));
+        let mut push = |id: &str| {
+            if seen.insert(id.to_owned()) {
+                ids.push(id.to_owned());
+            }
+        };
+        if !self.prefs.pinned_section_collapsed {
+            for t in &model.pinned {
+                push(&t.id);
+            }
         }
         for org in &model.groups {
             if !org.collapsed {
                 for project in &org.projects {
                     if !project.collapsed {
-                        ids.extend(project.threads.iter().map(|t| t.id.clone()));
+                        for t in &project.threads {
+                            push(&t.id);
+                        }
                     }
                 }
-                ids.extend(org.direct_threads.iter().map(|t| t.id.clone()));
+                for t in &org.direct_threads {
+                    push(&t.id);
+                }
             }
         }
-        for group in &model.projects {
-            if !group.collapsed {
-                ids.extend(group.threads.iter().map(|t| t.id.clone()));
+        if !self.prefs.projects_section_collapsed {
+            for group in &model.projects {
+                if !group.collapsed {
+                    for t in &group.threads {
+                        push(&t.id);
+                    }
+                }
+            }
+        }
+        if !self.prefs.recents_section_collapsed {
+            for t in &model.recents {
+                push(&t.id);
             }
         }
         ids
@@ -1055,21 +1231,25 @@ mod tests {
         assert_eq!(model.total_matches, 4);
         assert_eq!(model.pinned.len(), 1);
         assert_eq!(model.pinned[0].id, "t2");
-        assert_eq!(model.projects.len(), 4);
+        // Non-exclusive built-ins: pinned thread stays in Projects & Recents.
+        assert_eq!(model.projects.len(), 3); // empty, alpha, beta (unassigned goes to Recents only)
+        assert_eq!(model.recents.len(), 4);
 
-        // Project scoping limits both pinned and project sections.
+        // Project scoping limits pinned, Projects, and Recents.
         state.scoped_project_key = Some(project_key(Path::new("C:/work/beta")));
         let scoped = state.sidebar_model();
         assert_eq!(scoped.total_matches, 1);
         assert_eq!(scoped.scoped_project_name.as_deref(), Some("beta"));
         assert!(scoped.pinned.is_empty());
+        assert_eq!(scoped.recents.len(), 1);
 
         state.scoped_project_key = None;
         state.search_query = "ARCHITECTURE".into();
         let filtered = state.sidebar_model();
         assert_eq!(filtered.total_matches, 1);
         assert_eq!(filtered.pinned.len(), 1);
-        assert!(filtered.projects.is_empty());
+        assert_eq!(filtered.projects.len(), 1); // alpha stays visible because t2 matches
+        assert_eq!(filtered.recents.len(), 1);
     }
 
     #[test]
@@ -1148,7 +1328,17 @@ mod tests {
         assert_eq!(model.groups[0].projects[0].key, beta_key);
         assert_eq!(model.groups[0].direct_threads.len(), 1);
         assert_eq!(model.groups[0].direct_threads[0].id, "t3");
-        assert_eq!(model.projects.len(), 1);
+        // Reference semantics: beta remains in built-in Projects and t3 remains in Recents!
+        assert_eq!(model.projects.len(), 2);
+        assert_eq!(model.recents.len(), 3);
+
+        // Moving between custom collections transfers membership rather than duplicating.
+        assert!(state.assign_project_to_label(&beta_key, Some(ops_id.clone())));
+        let transferred = state.sidebar_model();
+        assert!(transferred.groups[0].projects.is_empty());
+        assert_eq!(transferred.groups[1].projects.len(), 1);
+        assert_eq!(transferred.projects.len(), 2);
+        assert!(state.assign_project_to_label(&beta_key, Some(core_id.clone())));
 
         // Backend refresh keeps all local org metadata intact.
         state.apply_event(Event::Threads(state.threads.clone()));
@@ -1170,12 +1360,43 @@ mod tests {
         assert!(state.reorder_labels(&ops_id, &core_id));
         assert_eq!(state.prefs.sidebar_labels[0].id, ops_id);
 
-        // Deleting a label unassigns items without deleting projects/threads.
+        // Deleting a label removes metadata only without deleting projects/threads.
         assert!(state.delete_label(&core_id));
         assert_eq!(state.threads.len(), 3);
         let after = state.sidebar_model();
         assert_eq!(after.groups.len(), 1);
-        assert_eq!(after.projects.len(), 3);
+        assert_eq!(after.projects.len(), 2);
+        assert_eq!(after.recents.len(), 3);
+    }
+
+    #[test]
+    fn windows_path_normalization_hide_restore_and_display_names() {
+        let k1 = project_key(Path::new(r"C:\Work\Alpha\"));
+        let k2 = project_key(Path::new("c:/work/alpha"));
+        let k3 = project_key(Path::new("c:/work/alpha2"));
+        #[cfg(windows)]
+        assert_eq!(k1, k2);
+        assert_ne!(k2, k3);
+
+        let mut state = AppState::new(Preferences::default(), None);
+        state.threads = vec![
+            thread("t1", "Chat 1", Some("C:/work/alpha")),
+            thread("t2", "Chat 2", Some("C:/work/beta")),
+        ];
+        let alpha = project_key(Path::new("C:/work/alpha"));
+        assert!(state.set_project_display_name(&alpha, "Alpha Main"));
+        assert_eq!(
+            state.effective_project_name(&alpha, Some(Path::new("C:/work/alpha"))),
+            "Alpha Main"
+        );
+        assert!(state.hide_project(&alpha));
+        let hidden = state.sidebar_model();
+        assert_eq!(hidden.hidden_project_count, 1);
+        assert_eq!(hidden.projects.len(), 1);
+        assert_eq!(hidden.recents.len(), 2); // hiding project never deletes chats
+        assert!(state.collapse_all_projects());
+        assert!(state.restore_all_hidden_projects());
+        assert_eq!(state.sidebar_model().projects.len(), 2);
     }
 
     #[test]

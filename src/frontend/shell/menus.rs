@@ -106,7 +106,11 @@ impl AppShell {
                         .py(rem(3.0))
                         .text_size(TypeScale::XS2)
                         .text_color(rgba(p.muted_foreground))
-                        .child("Move to group"),
+                        .child(if current_label.is_some() {
+                            "Move to collection"
+                        } else {
+                            "Add to collection"
+                        }),
                 );
                 for (idx, label) in self.state.prefs.sidebar_labels.iter().enumerate() {
                     let lid = label.id.clone();
@@ -141,7 +145,7 @@ impl AppShell {
                             p,
                             ButtonVariant::Ghost,
                             ButtonSize::Xs,
-                            Some("Remove from group"),
+                            Some("Remove from collection"),
                             Some(Icon::X),
                             false,
                         )
@@ -207,7 +211,7 @@ impl AppShell {
                     p,
                     ButtonVariant::Ghost,
                     ButtonSize::Xs,
-                    Some("Rename group"),
+                    Some("Rename collection"),
                     Some(Icon::Pencil),
                     false,
                 )
@@ -272,7 +276,7 @@ impl AppShell {
                     p,
                     ButtonVariant::GhostDestructive,
                     ButtonSize::Xs,
-                    Some("Delete group"),
+                    Some("Delete collection"),
                     Some(Icon::Trash),
                     false,
                 )
@@ -328,6 +332,24 @@ impl AppShell {
             );
         }
 
+        let pk_rename = project_key.clone();
+        surface = surface.child(
+            button(
+                "proj-menu-rename",
+                p,
+                ButtonVariant::Ghost,
+                ButtonSize::Xs,
+                Some("Rename display name…"),
+                Some(Icon::Pencil),
+                false,
+            )
+            .w_full()
+            .justify_start()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.begin_rename_project_display(pk_rename.clone(), window, cx);
+            })),
+        );
+
         if !self.state.prefs.sidebar_labels.is_empty() {
             surface = surface.child(separator(p, Orientation::Horizontal)).child(
                 div()
@@ -335,7 +357,11 @@ impl AppShell {
                     .py(rem(3.0))
                     .text_size(TypeScale::XS2)
                     .text_color(rgba(p.muted_foreground))
-                    .child("Move to group"),
+                    .child(if current_label.is_some() {
+                        "Move to collection"
+                    } else {
+                        "Add to collection"
+                    }),
             );
             for (idx, label) in self.state.prefs.sidebar_labels.iter().enumerate() {
                 let lid = label.id.clone();
@@ -370,7 +396,7 @@ impl AppShell {
                         p,
                         ButtonVariant::Ghost,
                         ButtonSize::Xs,
-                        Some("Remove from group"),
+                        Some("Remove from collection"),
                         Some(Icon::X),
                         false,
                     )
@@ -382,6 +408,36 @@ impl AppShell {
                 );
             }
         }
+
+        let is_hidden = self.state.is_project_hidden(&project_key);
+        let pk_hide = project_key.clone();
+        surface = surface.child(separator(p, Orientation::Horizontal)).child(
+            button(
+                "proj-menu-hide",
+                p,
+                ButtonVariant::Ghost,
+                ButtonSize::Xs,
+                Some(if is_hidden {
+                    "Show in Projects"
+                } else {
+                    "Hide from Projects"
+                }),
+                Some(Icon::Eye),
+                false,
+            )
+            .w_full()
+            .justify_start()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if is_hidden {
+                    if this.state.restore_project(&pk_hide) {
+                        this.close_popovers();
+                        this.save_prefs(cx);
+                    }
+                } else {
+                    this.hide_project(&pk_hide, cx);
+                }
+            })),
+        );
 
         Some(animated_overlay("anim-project-menu", surface, rm))
     }
@@ -481,6 +537,7 @@ impl AppShell {
                 }))
             }));
 
+        let hidden_count = self.state.prefs.hidden_projects.len();
         surface = surface
             .child(separator(p, Orientation::Horizontal))
             .child(
@@ -495,11 +552,41 @@ impl AppShell {
             .child(separator(p, Orientation::Horizontal))
             .child(
                 button(
+                    "scope-collapse-all",
+                    p,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Xs,
+                    Some("Collapse all projects"),
+                    Some(Icon::Minimize2),
+                    false,
+                )
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(|this, _, _, cx| this.collapse_all_projects(cx))),
+            )
+            .when(hidden_count > 0, |col| {
+                col.child(
+                    button(
+                        "scope-restore-hidden",
+                        p,
+                        ButtonVariant::Ghost,
+                        ButtonSize::Xs,
+                        Some(&format!("Restore hidden projects ({hidden_count})")),
+                        Some(Icon::Eye),
+                        false,
+                    )
+                    .w_full()
+                    .justify_start()
+                    .on_click(cx.listener(|this, _, _, cx| this.restore_all_hidden_projects(cx))),
+                )
+            })
+            .child(
+                button(
                     "scope-new-group",
                     p,
                     ButtonVariant::Ghost,
                     ButtonSize::Xs,
-                    Some("New group…"),
+                    Some("New collection…"),
                     Some(Icon::Plus),
                     false,
                 )

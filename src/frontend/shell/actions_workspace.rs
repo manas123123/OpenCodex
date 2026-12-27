@@ -276,6 +276,57 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn begin_rename_project_display(
+        &mut self,
+        project_key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .state
+            .known_projects()
+            .into_iter()
+            .find(|(k, _, _)| k == &project_key)
+            .map(|(_, name, _)| name)
+            .unwrap_or_default();
+        self.close_popovers();
+        self.editing_label = Some(LabelEditMode::RenameProject(project_key));
+        self.label_input
+            .update(cx, |input, cx| input.set_value_selected(current, cx));
+        self.label_input.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn hide_project(&mut self, project_key: &str, cx: &mut Context<Self>) {
+        self.close_popovers();
+        if self.state.hide_project(project_key) {
+            self.push_toast(
+                ToastTone::Info,
+                "Project hidden from Projects",
+                Some(
+                    "Files and conversations were kept intact. Restore via the filter menu.".into(),
+                ),
+                cx,
+            );
+            self.save_prefs(cx);
+        }
+    }
+
+    pub(super) fn restore_all_hidden_projects(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
+        if self.state.restore_all_hidden_projects() {
+            self.push_toast(ToastTone::Success, "Hidden projects restored", None, cx);
+            self.save_prefs(cx);
+        }
+    }
+
+    pub(super) fn collapse_all_projects(&mut self, cx: &mut Context<Self>) {
+        self.close_popovers();
+        if self.state.collapse_all_projects() {
+            self.save_prefs(cx);
+        }
+    }
+
     pub(super) fn commit_label_input(&mut self, raw: &str, cx: &mut Context<Self>) {
         let Some(mode) = self.editing_label.take() else {
             return;
@@ -285,16 +336,33 @@ impl AppShell {
                 if self.state.create_label(raw, None).is_some() {
                     self.save_prefs(cx);
                 } else {
-                    self.push_toast(ToastTone::Warning, "Group name cannot be empty", None, cx);
+                    self.push_toast(
+                        ToastTone::Warning,
+                        "Collection name cannot be empty",
+                        None,
+                        cx,
+                    );
                 }
             }
             LabelEditMode::Rename(id) => match self.state.rename_label(&id, raw) {
                 RenameCommit::Commit(_) => self.save_prefs(cx),
                 RenameCommit::RejectEmpty => {
-                    self.push_toast(ToastTone::Warning, "Group name cannot be empty", None, cx);
+                    self.push_toast(
+                        ToastTone::Warning,
+                        "Collection name cannot be empty",
+                        None,
+                        cx,
+                    );
                 }
                 RenameCommit::Noop => cx.notify(),
             },
+            LabelEditMode::RenameProject(key) => {
+                if self.state.set_project_display_name(&key, raw) {
+                    self.save_prefs(cx);
+                } else {
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -303,7 +371,7 @@ impl AppShell {
         if self.state.delete_label(id) {
             self.push_toast(
                 ToastTone::Info,
-                "Group removed",
+                "Collection removed",
                 Some("Projects and conversations were kept intact.".into()),
                 cx,
             );

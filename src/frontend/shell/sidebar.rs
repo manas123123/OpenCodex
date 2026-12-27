@@ -336,8 +336,9 @@ pub(super) fn sidebar(
 
     if let Some(edit_mode) = &shell.editing_label {
         let heading = match edit_mode {
-            LabelEditMode::Create => "New group",
-            LabelEditMode::Rename(_) => "Rename group",
+            LabelEditMode::Create => "New collection",
+            LabelEditMode::Rename(_) => "Rename collection",
+            LabelEditMode::RenameProject(_) => "Rename project",
         };
         list = list.child(step_in_block(
             "sidebar-label-editor-in",
@@ -441,7 +442,7 @@ pub(super) fn sidebar(
     }
 
     if !model.pinned.is_empty() {
-        let expanded = !shell.state.pinned_collapsed;
+        let expanded = !shell.state.prefs.pinned_section_collapsed;
         list = list.child(
             collapsible_section_header(
                 "sidebar-pinned-header",
@@ -453,8 +454,8 @@ pub(super) fn sidebar(
                 rm,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                this.state.pinned_collapsed = !this.state.pinned_collapsed;
-                cx.notify();
+                this.state.toggle_pinned_section_collapsed();
+                this.save_prefs(cx);
             })),
         );
         if expanded {
@@ -489,7 +490,7 @@ pub(super) fn sidebar(
                     EmptySize::Compact,
                     Some(Icon::Search),
                     "No matches",
-                    "No recent thread titles matched your search.",
+                    "No projects or chats matched your search.",
                     Some(
                         button(
                             "sidebar-empty-clear",
@@ -510,6 +511,7 @@ pub(super) fn sidebar(
         } else if shell.state.connection.is_connected()
             && model.projects.is_empty()
             && model.groups.is_empty()
+            && model.recents.is_empty()
         {
             list = list.child(step_in_block(
                 "sidebar-empty-proj-in",
@@ -541,11 +543,10 @@ pub(super) fn sidebar(
         }
     }
 
-    let has_groups = !model.groups.is_empty();
     let drop_ring_color = p.ring;
     let drop_bg = with_alpha(p.ring, 0x1A);
 
-    // Level 0: Custom Organizational Groups (`OrgGroup`).
+    // Custom Collections (user-defined; hold references to projects and/or standalone chats).
     for (o_idx, org) in model.groups.into_iter().enumerate() {
         let lid = org.id.clone();
         let lid_hover = org.id.clone();
@@ -698,7 +699,7 @@ pub(super) fn sidebar(
                                 ButtonVariant::GhostMuted,
                                 ButtonSize::IconXs,
                                 Icon::Ellipsis,
-                                "Group actions",
+                                "Collection actions",
                                 false,
                             )
                             .on_click(cx.listener(
@@ -767,23 +768,19 @@ pub(super) fn sidebar(
         }
     }
 
-    // Explicit "Ungrouped" drop zone when custom groups exist so items can be dragged out cleanly.
-    if has_groups {
+    // Built-in Projects section (automatic; always shows non-hidden projects).
+    // Dropping a project from a custom collection onto this header removes its collection reference.
+    if !model.projects.is_empty() || model.hidden_project_count > 0 {
+        let projects_expanded = !shell.state.prefs.projects_section_collapsed || has_query;
         list = list.child(
             div()
-                .id("sidebar-ungrouped-drop")
-                .mt(rem(10.0))
-                .px(Layout::SIDEBAR_ROW_INSET)
-                .py(rem(4.0))
+                .id("sidebar-projects-drop")
+                .mt(rem(8.0))
                 .rounded(Radius::MD)
-                .text_size(TypeScale::XS2)
-                .font_weight(TypeScale::WEIGHT_MEDIUM)
-                .text_color(rgba(with_alpha(p.sidebar_muted_foreground, 0xB3)))
-                .child("Projects & recent")
                 .can_drop(|any, _, _| {
                     matches!(
                         any.downcast_ref::<SidebarDragPayload>(),
-                        Some(SidebarDragPayload::Project(_) | SidebarDragPayload::Thread(_))
+                        Some(SidebarDragPayload::Project(_))
                     )
                 })
                 .drag_over::<SidebarDragPayload>(move |style, _, _, _| {
@@ -793,42 +790,116 @@ pub(super) fn sidebar(
                         .border_color(rgba(drop_ring_color))
                 })
                 .on_drop::<SidebarDragPayload>(cx.listener(|this, payload, _, cx| {
-                    let changed = match payload {
-                        SidebarDragPayload::Project(pkey) => {
-                            this.state.assign_project_to_label(pkey, None)
-                        }
-                        SidebarDragPayload::Thread(tid) => {
-                            this.state.assign_thread_to_label(tid, None)
-                        }
-                        SidebarDragPayload::Label(_) => false,
-                    };
-                    if changed {
+                    if let SidebarDragPayload::Project(pkey) = payload
+                        && this.state.assign_project_to_label(pkey, None)
+                    {
                         this.save_prefs(cx);
                     }
-                })),
+                }))
+                .child(
+                    collapsible_section_header(
+                        "sidebar-projects-header",
+                        p,
+                        SectionTone::Muted,
+                        "Projects",
+                        Some(projects_expanded),
+                        None,
+                        rm,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state.toggle_projects_section_collapsed();
+                        this.save_prefs(cx);
+                    })),
+                ),
         );
+
+        if projects_expanded {
+            list = list.child(collapsible_content(
+                "sidebar-projects-list",
+                div().flex().flex_col().gap(px(2.0)).children(
+                    model
+                        .projects
+                        .into_iter()
+                        .enumerate()
+                        .map(|(g_idx, group)| {
+                            project_section(shell, g_idx, group, None, cx, p, rm, live_reduced)
+                        }),
+                ),
+                rm,
+            ));
+        }
     }
 
-    // Ungrouped project folder shelves matching `SidebarProjectFolderHeader.tsx`.
-    for (g_idx, group) in model.projects.into_iter().enumerate() {
+    // Built-in Recents section (automatic; chats remain eligible even if pinned or in a collection).
+    // Dropping a conversation from a custom collection onto this header removes its collection reference.
+    if !model.recents.is_empty() {
+        let recents_expanded = !shell.state.prefs.recents_section_collapsed || has_query;
         list = list.child(
             div()
-                .when(
-                    !has_groups && (g_idx > 0 || !model.pinned.is_empty()),
-                    |d| d.mt(rem(8.0)),
-                )
-                .when(has_groups && g_idx > 0, |d| d.mt(rem(4.0)))
-                .child(project_section(
-                    shell,
-                    g_idx,
-                    group,
-                    None,
-                    cx,
-                    p,
-                    rm,
-                    live_reduced,
-                )),
+                .id("sidebar-recents-drop")
+                .mt(rem(8.0))
+                .rounded(Radius::MD)
+                .can_drop(|any, _, _| {
+                    matches!(
+                        any.downcast_ref::<SidebarDragPayload>(),
+                        Some(SidebarDragPayload::Thread(_))
+                    )
+                })
+                .drag_over::<SidebarDragPayload>(move |style, _, _, _| {
+                    style
+                        .bg(rgba(drop_bg))
+                        .border_t_2()
+                        .border_color(rgba(drop_ring_color))
+                })
+                .on_drop::<SidebarDragPayload>(cx.listener(|this, payload, _, cx| {
+                    if let SidebarDragPayload::Thread(tid) = payload
+                        && this.state.assign_thread_to_label(tid, None)
+                    {
+                        this.save_prefs(cx);
+                    }
+                }))
+                .child(
+                    collapsible_section_header(
+                        "sidebar-recents-header",
+                        p,
+                        SectionTone::Muted,
+                        "Recents",
+                        Some(recents_expanded),
+                        None,
+                        rm,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state.toggle_recents_section_collapsed();
+                        this.save_prefs(cx);
+                    })),
+                ),
         );
+
+        if recents_expanded {
+            list = list.child(collapsible_content(
+                "sidebar-recents-list",
+                div().flex().flex_col().gap(px(2.0)).children(
+                    model
+                        .recents
+                        .into_iter()
+                        .enumerate()
+                        .map(|(r_idx, thread)| {
+                            thread_row(
+                                shell,
+                                ("rec", r_idx),
+                                thread,
+                                false,
+                                "__recents__",
+                                None,
+                                cx,
+                                p,
+                                live_reduced,
+                            )
+                        }),
+                ),
+                rm,
+            ));
+        }
     }
 
     // Wrap scroll area with T3 Code's 0.75rem (`12px`) subtle top/bottom fade masks.
@@ -1041,16 +1112,21 @@ fn project_section(
     rm: bool,
     live_reduced: bool,
 ) -> Div {
-    let key = group.key.clone();
-    let hover_key = group.key.clone();
+    let collapse_key = match &parent_label {
+        Some(lid) => format!("{lid}::{}", group.key),
+        None => group.key.clone(),
+    };
+    let key = collapse_key.clone();
+    let hover_key = collapse_key.clone();
     let menu_key = group.key.clone();
     let drag_key = group.key.clone();
     let drop_key = group.key.clone();
     let can_drop_key = group.key.clone();
     let drag_name = group.name.clone();
     let group_path = group.path.clone();
-    let is_hovered = shell.hovered_project.as_deref() == Some(group.key.as_str());
-    let menu_open = shell.project_menu_target.as_deref() == Some(group.key.as_str());
+    let is_hovered = shell.hovered_project.as_deref() == Some(collapse_key.as_str());
+    let menu_open = shell.project_menu_target.as_deref() == Some(group.key.as_str())
+        && (is_hovered || parent_label.is_none());
     let has_collapsed_count = group.collapsed && !group.threads.is_empty();
     let count_text = group.threads.len().to_string();
     let dot_color = group.folder_dot.map(|dot| match dot {
@@ -1064,7 +1140,7 @@ fn project_section(
     let drop_ring = p.ring;
     let drop_bg = with_alpha(p.ring, 0x1A);
     let show_actions = is_hovered || menu_open;
-    let has_menu = !shell.state.prefs.sidebar_labels.is_empty() || group_path.is_some();
+    let has_menu = true;
 
     let folder_row = div()
         .relative()
@@ -1107,13 +1183,13 @@ fn project_section(
                         .border_color(rgba(drop_ring))
                 })
                 .on_drop::<SidebarDragPayload>({
-                    let parent_label = parent_label.clone();
+                    let target_collection = parent_label.clone().map(Some);
                     cx.listener(move |this, payload, _, cx| {
                         if let SidebarDragPayload::Project(dragged_key) = payload
                             && this.state.reorder_project(
                                 dragged_key,
                                 &drop_key,
-                                parent_label.clone(),
+                                target_collection.clone(),
                             )
                         {
                             this.save_prefs(cx);
@@ -1252,7 +1328,7 @@ fn project_section(
                                 thread,
                                 false,
                                 &container_key,
-                                Some(parent_label.clone()),
+                                parent_label.clone().map(Some),
                                 cx,
                                 p,
                                 live_reduced,

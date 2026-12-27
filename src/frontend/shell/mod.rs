@@ -66,6 +66,7 @@ use text_input::{SingleLineInput, TextInputEvent};
 pub(super) enum LabelEditMode {
     Create,
     Rename(String),
+    RenameProject(String),
 }
 
 pub(crate) struct AppShell {
