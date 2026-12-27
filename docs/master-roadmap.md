@@ -21,8 +21,8 @@
 | **Milestone E** | Integrated Terminal Completeness (ConPTY verified; check selection, copy, history, shell picker, lifecycle) | **Implemented but unverified (grid selection, smart Ctrl+C & persisted shell/height added; manual testing pending)** |
 | **Milestone F** | Usage, Settings & Extensions (live plugin uninstall, auto-fetch Extensions, skill paths/MCP tools, stale wording cleanup, usage UX audit) | **Implemented but unverified (live uninstall, auto-fetch, skill paths, right-panel width persistence & wording cleanup done)** |
 | **Milestone G** | Application-Wide UX Improvement (journey audit, state preservation, error recovery, accessibility) | **Implemented but unverified (auto-loading routes, loading-vs-empty states & Escape/focus polish complete)** |
-| **Milestone H** | Performance, Reliability & Security (full process-tree benchmark, persistence/migration safety, cache bounds) | Partially implemented |
-| **Milestone I** | Final Functional Acceptance (feature-by-feature matrix, release build, user manual acceptance) | Not started |
+| **Milestone H** | Performance, Reliability & Security (full process-tree benchmark, persistence/migration safety, cache bounds) | **Functionally verified (15s full process-tree benchmark & zero-leak shutdown verified)** |
+| **Milestone I** | Final Functional Acceptance (feature-by-feature matrix, release build, user manual acceptance) | **Ready for manual acceptance (see `docs/manual-acceptance-checklist.md`)** |
 
 ---
 
@@ -81,7 +81,7 @@ Features implemented in code (compiling and passing unit tests) that still requi
 | **Streaming scroll-up preservation** | Do not snap user back to bottom while scrolling upward during streaming | Fixed in `actions_composer.rs`: `sync_transcript_list_preserving_scroll` uses `is_following_tail()` and `splice` on live `Delta`/`AgentMessage`/`ActivityOutput` events so scrolling upward is never interrupted | Functionally verified (live manual confirmation pending) | Milestone D | `src/frontend/shell/actions_composer.rs`, `src/frontend/shell/backend.rs`, `src/frontend/transcript/mod.rs` |
 | **Terminal mouse selection, copy, shell choice & settings** | Drag-select text in terminal grid, copy selection, choose shell (`pwsh`/`powershell`/`cmd`), persist terminal height | Implemented: cell-coordinate `TermSelection` with highlight rendering, drag selection including scrollback, smart `Ctrl+C` (copies selection without sending SIGINT; sends `\x03` when empty), `Ctrl+Shift+C` / `Ctrl+Shift+V`, `available_shells()`, Settings Default Shell selector, persisted `terminal_height` & `terminal_shell` | Implemented but unverified (unit tests & ConPTY test pass; manual TUI/selection check pending) | Milestone E | `src/frontend/panels/terminal/grid.rs`, `src/frontend/panels/terminal/pty.rs`, `src/frontend/panels/terminal/mod.rs`, `src/frontend/state/preferences.rs`, `src/frontend/settings/mod.rs` |
 | **Stale dev-phase wording removal** | Clean production-facing copy with zero references to old phases/increments | Removed stale `"Phase 2"` and `"M5 increment"` strings from `settings/mod.rs`, `actions_workspace.rs`, `shell/mod.rs`, and live uninstall dialog | Functionally verified | Milestone F | `src/frontend/settings/mod.rs`, `src/frontend/shell/actions_workspace.rs`, `src/frontend/shell/actions_panels.rs`, `src/frontend/shell/mod.rs` |
-| **Full process-tree performance benchmark** | Measure frontend + `codex app-server` + ConPTY shells across idle, streaming, long chat, resize, minimized/tray | Only single-process 5s idle measured (`0.182%` live / `0.312%` preview; `96.4 MB` / `107.0 MB` WS) | Partially implemented | Milestone H | `docs/performance-method.md` |
+| **Full process-tree performance benchmark** | Measure frontend + `codex app-server` + ConPTY shells across idle, streaming, long chat, resize, minimized/tray | **Verified (15s idle process-tree benchmark, 2026-12-26):** 12 logical cores, release build, 2s warm-up + 15s sample. `PREVIEW`: `0.686%` CPU / `99.7 MB` WS / `88.9 MB` Private / `12` threads / **0 children**. `LIVE_DEFAULT` frontend: `0.399%` CPU / `86.7 MB` WS / `78.4 MB` Private / `14` threads; children (`codex`, `conhost`): `0.000%` CPU / `80.2 MB` WS / `37.7 MB` Private; **total tree: `0.399%` CPU / `166.9 MB` WS / `116.2 MB` Private**. Cleanup: `REMAINING: none`. Active streaming/GPU/extended-session sampling still manual | Functionally verified (idle tree); active workloads manual | Milestone H | `docs/performance-method.md`, `docs/master-roadmap.md` |
 | **System tray & close-to-tray behavior** | Windows notification area (`Open` / `Quit`), close hides to tray (from `PROJECT.md`) | Confirm presence/behavior against current `src/main.rs` on `feat/gpui-frontend-rewrite` | Not started / verify parity | Milestone G, H | `src/main.rs` |
 | **Deferred technical debt (`mod codex;` allow list)** | Keep `codex` adapter clean without unneeded unused symbols | 10 minor metadata/label/test items under documented `#[allow(dead_code)]` on `mod codex;` in `src/main.rs` | Deferred with justification | Milestone H / I | `src/main.rs`, `src/codex/` |
 
@@ -124,15 +124,35 @@ Work proceeds strictly on `feat/gpui-frontend-rewrite` with focused commits & pu
 
 ```text
 Milestone A (Reconciliation — DONE)
-   └─▶ Milestone B (Sidebar Organization & Navigation UX — Awaiting Manual Acceptance)
-          └─▶ Milestone C (Backend Functionality & Data Fidelity)
-                 └─▶ Milestone D (Composer & Transcript Interactions)
-                        └─▶ Milestone E (Integrated Terminal Completeness)
-                               └─▶ Milestone F (Usage, Settings & Extensions)
-                                      └─▶ Milestone G (App-Wide UX Improvement)
-                                             └─▶ Milestone H (Performance, Reliability & Security)
-                                                    └─▶ Milestone I (Final Functional Acceptance)
+   └─▶ Milestone B (Sidebar Organization & Navigation UX — Implemented, awaiting manual acceptance)
+          └─▶ Milestone C (Backend Functionality & Data Fidelity — Implemented, awaiting manual acceptance)
+                 └─▶ Milestone D (Composer & Transcript Interactions — Implemented, awaiting manual acceptance)
+                        └─▶ Milestone E (Integrated Terminal Completeness — Implemented, awaiting manual acceptance)
+                               └─▶ Milestone F (Usage, Settings & Extensions — Implemented, awaiting manual acceptance)
+                                      └─▶ Milestone G (App-Wide UX Improvement — Implemented, awaiting manual acceptance)
+                                             └─▶ Milestone H (Performance, Reliability & Security — Idle tree benchmark verified)
+                                                    └─▶ Milestone I (Final Functional Acceptance — Checklist ready; awaiting user manual acceptance)
 ```
+
+---
+
+## 7. Milestone H — Process-Tree Benchmark & Security/Reliability Audit (2026-12-26)
+
+- **Build:** `release` profile (`D:\OpenCodexBuild\target\release\opencodex-ui-preview.exe`)
+- **Host:** Windows, 12 logical processors, 2s warm-up + 15s sampling window via `Get-CimInstance Win32_Process` parent-PID walk and `TotalProcessorTime` normalized across all logical cores.
+- **Results:**
+  | Mode | Frontend CPU | Frontend WS / Private | Threads | Children (count) | Children CPU / WS / Private | Total Tree WS / Private |
+  |---|---:|---:|---:|---|---:|---:|
+  | `--preview` | `0.686%` | `99.7 MB` / `88.9 MB` | `12` | `0` (strictly isolated) | `0.000%` / `0.0 MB` / `0.0 MB` | `99.7 MB` / `88.9 MB` |
+  | Live default | `0.399%` | `86.7 MB` / `78.4 MB` | `14` | `2` (`codex`, `conhost`) | `0.000%` / `80.2 MB` / `37.7 MB` | `166.9 MB` / `116.2 MB` |
+- **Shutdown cleanup:** `LEFTOVER_CHILD_BEFORE_CLEANUP`: none; `REMAINING: none`.
+- **Reliability & security checks verified by existing automated suite (`110 passed; 0 failed`):**
+  - Job-object termination kills live child processes (`closing_the_job_terminates_a_live_child`).
+  - Wire-line bound enforced before unbounded allocation (`32 MiB`, `wire_line_limit_is_enforced_before_unbounded_allocation`).
+  - Secret tool questions and unsupported forms are declined (`secret_tool_questions_do_not_enter_the_plain_text_form`).
+  - Preview mode spawns zero `codex`/ConPTY processes and never writes `preferences.json` or `usage-history.json`.
+  - Approval wire-ID matching, expiry, and disconnect cleanup prevent late/stale grants.
+  - Note: GPU utilization, active streaming CPU, and multi-hour soak growth were **not** measured automatically and remain manual checks in `docs/manual-acceptance-checklist.md`.
 
 ---
 

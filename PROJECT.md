@@ -39,7 +39,7 @@ The user-authored Vercel v0 React export is the visual and interaction design re
 - **Dependency boundaries:**
   - Only `shell/mod.rs` and `shell/backend.rs` reference `crate::codex::Client`. Shared thin value types (`ThreadSummary`, `Event`, `Access`, `MAX_IMAGE_BYTES`, `TurnStatus`) are reused directly across `state/`, `composer/model.rs`, and `preview/`.
   - `shell/header.rs` is the sole caller of `crate::titlebar::{hovered, record_bounds}`.
-- **Master roadmap (single source of truth):** See [docs/master-roadmap.md](docs/master-roadmap.md) for the consolidated feature inventory, statuses, known functional/UX gaps, and remaining dependency-ordered Milestones **B–I** on `feat/gpui-frontend-rewrite`. Do not merge to `main` without approval.
+- **Master roadmap & manual acceptance (single source of truth):** See [docs/master-roadmap.md](docs/master-roadmap.md) (Milestones **A–I** implemented / benchmarked, awaiting user manual acceptance) and [docs/manual-acceptance-checklist.md](docs/manual-acceptance-checklist.md) (13-section acceptance checklist). Do not merge to `main` or publish a release without explicit user approval.
 - **Phase 1–3 summary:**
   - **Phase 1 (M1–M8.1):** Complete and approved (checkpoint tag `phase1-frontend-complete`).
   - **M9 (Backend Integration):** Complete — all 30 `codex::Event` variants and live `codex::Client` actions wired (`016cba7`, `dfee6f0`, `fd6cec4`).
