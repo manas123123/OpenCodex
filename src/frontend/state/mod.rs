@@ -15,9 +15,9 @@ use std::{
 use crate::codex::{Event, ThreadSummary};
 
 pub(crate) use preferences::{
-    Preferences, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT, ThemePreference,
-    UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP, clamp_sidebar_width,
-    should_collapse_sidebar_drag, step_ui_scale, ui_rem_px,
+    Preferences, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT, UI_SCALE_DEFAULT, UI_SCALE_MAX,
+    UI_SCALE_MIN, UI_SCALE_STEP, clamp_sidebar_width, should_collapse_sidebar_drag, step_ui_scale,
+    ui_rem_px,
 };
 
 use super::transcript::model::ThreadTranscript;

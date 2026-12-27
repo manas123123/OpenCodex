@@ -674,22 +674,6 @@ pub(super) fn sidebar(
                             cx.notify();
                         })),
                     )
-                    .child(
-                        icon_button(
-                            "footer-theme",
-                            p,
-                            ButtonVariant::GhostMuted,
-                            ButtonSize::Icon,
-                            if shell.theme.is_dark() {
-                                Icon::Sun
-                            } else {
-                                Icon::Moon
-                            },
-                            "Toggle theme",
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))),
-                    )
                     .child(compact_usage_mini(shell, p, cx))
                     .into_any_element()
             },

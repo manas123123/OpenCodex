@@ -60,18 +60,9 @@ pub(crate) enum ThemePreference {
 }
 
 impl ThemePreference {
-    pub(crate) fn resolve(self, system_dark: bool) -> ThemeMode {
-        match self {
-            Self::Dark => ThemeMode::Dark,
-            Self::Light => ThemeMode::Light,
-            Self::System => {
-                if system_dark {
-                    ThemeMode::Dark
-                } else {
-                    ThemeMode::Light
-                }
-            }
-        }
+    /// Application is dark-mode only; saved Light/System preferences resolve to Dark.
+    pub(crate) fn resolve(self, _system_dark: bool) -> ThemeMode {
+        ThemeMode::Dark
     }
 }
 
@@ -182,8 +173,8 @@ mod tests {
     #[test]
     fn theme_preference_resolves_explicit_and_system_modes() {
         assert_eq!(ThemePreference::Dark.resolve(false), ThemeMode::Dark);
-        assert_eq!(ThemePreference::Light.resolve(true), ThemeMode::Light);
+        assert_eq!(ThemePreference::Light.resolve(true), ThemeMode::Dark);
         assert_eq!(ThemePreference::System.resolve(true), ThemeMode::Dark);
-        assert_eq!(ThemePreference::System.resolve(false), ThemeMode::Light);
+        assert_eq!(ThemePreference::System.resolve(false), ThemeMode::Dark);
     }
 }

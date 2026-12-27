@@ -79,10 +79,6 @@ impl ComposerEditor {
         &self.value
     }
 
-    pub(crate) fn set_palette(&mut self, palette: Palette) {
-        self.palette = palette;
-    }
-
     pub(crate) fn set_placeholder(&mut self, placeholder: impl Into<String>) {
         self.placeholder = placeholder.into();
     }

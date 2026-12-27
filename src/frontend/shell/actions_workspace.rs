@@ -9,57 +9,14 @@ use crate::frontend::{
     panels::RIGHT_PANEL_DEFAULT_WIDTH,
     preview,
     state::{
-        RenameCommit, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT, ThemePreference,
-        UI_SCALE_DEFAULT, resolve_rename_commit, step_ui_scale, ui_rem_px,
+        RenameCommit, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OVERLAY_BREAKPOINT, UI_SCALE_DEFAULT,
+        resolve_rename_commit, step_ui_scale, ui_rem_px,
     },
 };
 
 use super::{AppShell, BackendPort, ThreadMenuAnchor};
 
 impl AppShell {
-    pub(super) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        self.theme = self.theme.toggled();
-        self.state.prefs.theme = if self.theme.is_dark() {
-            ThemePreference::Dark
-        } else {
-            ThemePreference::Light
-        };
-        let p = *self.theme.palette();
-        self.search_input.update(cx, |i, _| i.set_palette(p));
-        self.rename_input.update(cx, |i, _| i.set_palette(p));
-        self.find_input.update(cx, |i, _| i.set_palette(p));
-        self.review_arg_input.update(cx, |i, _| i.set_palette(p));
-        self.terminal_input.update(cx, |i, _| i.set_palette(p));
-        self.extensions_search_input
-            .update(cx, |i, _| i.set_palette(p));
-        self.composer_editor.update(cx, |e, _| e.set_palette(p));
-        self.save_prefs(cx);
-    }
-
-    pub(crate) fn set_theme_preference(
-        &mut self,
-        pref: ThemePreference,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.prefs.theme = pref;
-        let system_dark = matches!(
-            window.appearance(),
-            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-        );
-        self.theme = pref.resolve(system_dark);
-        let p = *self.theme.palette();
-        self.search_input.update(cx, |i, _| i.set_palette(p));
-        self.rename_input.update(cx, |i, _| i.set_palette(p));
-        self.find_input.update(cx, |i, _| i.set_palette(p));
-        self.review_arg_input.update(cx, |i, _| i.set_palette(p));
-        self.terminal_input.update(cx, |i, _| i.set_palette(p));
-        self.extensions_search_input
-            .update(cx, |i, _| i.set_palette(p));
-        self.composer_editor.update(cx, |e, _| e.set_palette(p));
-        self.save_prefs(cx);
-    }
-
     pub(crate) fn adjust_ui_scale(
         &mut self,
         delta: i16,

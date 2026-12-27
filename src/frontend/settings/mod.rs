@@ -17,12 +17,12 @@ use crate::frontend::{
     panels::RIGHT_PANEL_DEFAULT_WIDTH,
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, SwitchSize, SwitchState, badge, button,
-        grouped_card, icon_button, segmented_track, switch,
+        grouped_card, icon_button, switch,
     },
     shell::AppShell,
     state::{
-        ConnectionState, SIDEBAR_DEFAULT_WIDTH, ThemePreference, UI_SCALE_DEFAULT, UI_SCALE_MAX,
-        UI_SCALE_MIN, UI_SCALE_STEP, project_display_name, project_key,
+        ConnectionState, SIDEBAR_DEFAULT_WIDTH, UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN,
+        UI_SCALE_STEP, project_display_name, project_key,
     },
     theme::{FONT_MONO, Palette, Radius, T3_REFERENCE_COMMIT, TypeScale, rem, with_alpha},
 };
@@ -242,72 +242,7 @@ fn setting_row(
 }
 
 fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
-    let theme_pref = shell.state.prefs.theme;
-    let active_bg = if p.is_dark {
-        with_alpha(p.foreground, 0x1A)
-    } else {
-        p.card
-    };
-
-    let mut theme_seg = segmented_track(p).items_center();
-
     let rm = shell.state.prefs.reduced_motion;
-    for (idx, pref, label, ic) in [
-        (0usize, ThemePreference::Dark, "Dark", Icon::Moon),
-        (1, ThemePreference::Light, "Light", Icon::Sun),
-        (2, ThemePreference::System, "System", Icon::Monitor),
-    ] {
-        let selected = theme_pref == pref;
-        let focus_ring = p.focus_ring_inset();
-        theme_seg = theme_seg.child(
-            div()
-                .id(("set-theme", idx))
-                .role(gpui::Role::Button)
-                .aria_label(label)
-                .relative()
-                .cursor_pointer()
-                .focus_visible(move |s| s.shadow(focus_ring.clone()))
-                .h(rem(24.0))
-                .px(rem(9.0))
-                .rounded(Radius::MD)
-                .flex()
-                .items_center()
-                .gap(rem(5.0))
-                .text_size(TypeScale::XS2)
-                .font_weight(if selected {
-                    TypeScale::WEIGHT_MEDIUM
-                } else {
-                    TypeScale::WEIGHT_NORMAL
-                })
-                .text_color(rgba(if selected {
-                    p.foreground
-                } else {
-                    p.muted_foreground
-                }))
-                .child(spring_bg_layer(
-                    ("set-theme-bg", idx),
-                    Radius::MD,
-                    selected,
-                    0x0000_0000,
-                    active_bg,
-                    rm,
-                ))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_theme_preference(pref, window, cx);
-                }))
-                .child(icon(
-                    ic,
-                    rem(12.0),
-                    if selected {
-                        p.foreground
-                    } else {
-                        p.muted_foreground
-                    },
-                ))
-                .child(label),
-        );
-    }
-
     let scale = shell.state.prefs.ui_scale_percent;
     let layout_modified = shell.state.prefs.left_width != SIDEBAR_DEFAULT_WIDTH
         || shell.right_panel.width != RIGHT_PANEL_DEFAULT_WIDTH;
@@ -378,17 +313,11 @@ fn appearance_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette)
         .child(section_heading(
             p,
             "Appearance",
-            "Theme palette, motion preferences, and panel geometry.",
+            "Motion preferences and panel geometry (dark mode).",
         ))
         .child(grouped_card(
             p,
             vec![
-                setting_row(
-                    p,
-                    "Color theme",
-                    "Matches T3 Code's true-black dark canvas and zinc light theme.",
-                    theme_seg,
-                ),
                 setting_row(
                     p,
                     "Reduced motion",
