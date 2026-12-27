@@ -20,7 +20,7 @@
 | **Milestone D** | Composer & Transcript Interactions (drag selection, IME, scroll-up anchoring during streaming, cross-block selection) | **Implemented but unverified (automated tests pass; manual testing pending)** |
 | **Milestone E** | Integrated Terminal Completeness (ConPTY verified; check selection, copy, history, shell picker, lifecycle) | **Implemented but unverified (grid selection, smart Ctrl+C & persisted shell/height added; manual testing pending)** |
 | **Milestone F** | Usage, Settings & Extensions (live plugin uninstall, auto-fetch Extensions, skill paths/MCP tools, stale wording cleanup, usage UX audit) | **Implemented but unverified (live uninstall, auto-fetch, skill paths, right-panel width persistence & wording cleanup done)** |
-| **Milestone G** | Application-Wide UX Improvement (journey audit, state preservation, error recovery, accessibility) | Not started |
+| **Milestone G** | Application-Wide UX Improvement (journey audit, state preservation, error recovery, accessibility) | **Implemented but unverified (auto-loading routes, loading-vs-empty states & Escape/focus polish complete)** |
 | **Milestone H** | Performance, Reliability & Security (full process-tree benchmark, persistence/migration safety, cache bounds) | Partially implemented |
 | **Milestone I** | Final Functional Acceptance (feature-by-feature matrix, release build, user manual acceptance) | Not started |
 

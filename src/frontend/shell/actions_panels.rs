@@ -229,6 +229,7 @@ impl AppShell {
         if let Some(scenario) = self.preview_scenario {
             preview::actions::refresh_extensions(self, scenario, cx);
         } else if let BackendPort::Live(client) = &self.backend {
+            self.live.extensions_fetching = true;
             let cwd = self
                 .state
                 .active_project_path()
@@ -240,6 +241,7 @@ impl AppShell {
                 crate::codex::Library::Mcp,
             ] {
                 if let Err(err) = client.library(kind, cwd.clone()) {
+                    self.live.extensions_fetching = false;
                     self.state.notice = Some(format!("Could not refresh extensions: {err}"));
                 }
             }
@@ -328,6 +330,15 @@ impl AppShell {
             action: ConfirmAction::UninstallPlugin(id.to_owned()),
         });
         cx.notify();
+    }
+
+    pub(crate) fn open_usage(&mut self, cx: &mut Context<Self>) {
+        self.state.route = crate::frontend::state::ShellRoute::Usage;
+        if !self.backend.is_preview() && self.usage.rate_limits.is_empty() {
+            self.refresh_usage_view(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     pub(crate) fn refresh_usage_view(&mut self, cx: &mut Context<Self>) {

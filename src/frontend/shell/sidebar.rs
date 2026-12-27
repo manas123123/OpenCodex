@@ -1201,8 +1201,7 @@ fn compact_usage_mini(
         .hover(move |s| s.bg(rgba(hover_bg)))
         .focus_visible(move |s| s.shadow(focus_ring.clone()))
         .on_click(cx.listener(|this, _, _, cx| {
-            this.state.route = ShellRoute::Usage;
-            cx.notify();
+            this.open_usage(cx);
         }))
         .child(gauge(h5))
         .child(gauge(wk))

@@ -76,8 +76,7 @@ impl AppShell {
         if mods.control && !mods.alt && mods.shift {
             match key {
                 "u" | "U" => {
-                    self.state.route = ShellRoute::Usage;
-                    cx.notify();
+                    self.open_usage(cx);
                     cx.stop_propagation();
                 }
                 "e" | "E" => {

@@ -567,6 +567,10 @@ impl AppShell {
         self.backend.is_preview()
     }
 
+    pub(crate) fn is_fetching_extensions(&self) -> bool {
+        self.live.extensions_fetching
+    }
+
     /// Suppresses repeating scene animations when either user `reduced_motion`
     /// is enabled or the window is minimized/hidden/cloaked.
     pub(crate) fn effective_reduced_motion(&self) -> bool {

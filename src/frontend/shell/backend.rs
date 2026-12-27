@@ -53,6 +53,7 @@ impl BackendPort {
 pub(in crate::frontend::shell) struct LiveSessionState {
     pub connection_gen: u64,
     pub extensions_loaded: bool,
+    pub extensions_fetching: bool,
     pub loaded_threads: HashSet<String>,
     pub older_cursors: HashMap<String, String>,
     pub active_turns: HashMap<String, String>,
@@ -562,6 +563,7 @@ impl AppShell {
                 kind,
                 entries: Ok(entries),
             } => {
+                self.live.extensions_fetching = false;
                 match kind {
                     Library::Skills => {
                         self.live
@@ -595,6 +597,7 @@ impl AppShell {
                 kind: _,
                 entries: Err(err),
             } => {
+                self.live.extensions_fetching = false;
                 self.state.notice = Some(format!("Could not load library entries: {err}"));
                 cx.notify();
             }

@@ -189,12 +189,20 @@ fn skills_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Any
     let rm = shell.state.prefs.reduced_motion;
     let skills = shell.extensions.filtered_skills();
     if skills.is_empty() {
+        let (title, body) = if shell.is_fetching_extensions() {
+            ("Loading skills…", "Fetching workspace skills from Codex.")
+        } else {
+            (
+                "No matching skills",
+                "Try clearing your search or refreshing workspace skills.",
+            )
+        };
         return empty_state(
             p,
             EmptySize::Compact,
             Some(Icon::Sparkles),
-            "No matching skills",
-            "Try clearing your search or refreshing workspace skills.",
+            title,
+            body,
             None,
         )
         .into_any_element();
@@ -292,15 +300,16 @@ fn skills_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Any
 fn plugins_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyElement {
     let plugins = shell.extensions.filtered_plugins();
     if plugins.is_empty() {
-        return empty_state(
-            p,
-            EmptySize::Compact,
-            Some(Icon::Plug),
-            "No matching plugins",
-            "Try clearing your search or refreshing plugin marketplaces.",
-            None,
-        )
-        .into_any_element();
+        let (title, body) = if shell.is_fetching_extensions() {
+            ("Loading plugins…", "Fetching installed plugins from Codex.")
+        } else {
+            (
+                "No matching plugins",
+                "Try clearing your search or refreshing plugin marketplaces.",
+            )
+        };
+        return empty_state(p, EmptySize::Compact, Some(Icon::Plug), title, body, None)
+            .into_any_element();
     }
 
     let mut rows = Vec::with_capacity(plugins.len());
@@ -415,15 +424,19 @@ fn plugins_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> An
 fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyElement {
     let servers = shell.extensions.filtered_mcp();
     if servers.is_empty() {
-        return empty_state(
-            p,
-            EmptySize::Compact,
-            Some(Icon::Wrench),
-            "No matching MCP servers",
-            "Try clearing your search or check your Codex CLI MCP config.",
-            None,
-        )
-        .into_any_element();
+        let (title, body) = if shell.is_fetching_extensions() {
+            (
+                "Loading MCP servers…",
+                "Fetching configured MCP servers from Codex.",
+            )
+        } else {
+            (
+                "No matching MCP servers",
+                "Try clearing your search or check your Codex CLI MCP config.",
+            )
+        };
+        return empty_state(p, EmptySize::Compact, Some(Icon::Wrench), title, body, None)
+            .into_any_element();
     }
 
     let rm = shell.state.prefs.reduced_motion;
