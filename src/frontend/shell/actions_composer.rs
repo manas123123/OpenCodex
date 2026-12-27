@@ -155,11 +155,11 @@ impl AppShell {
         let approval = self.composer.approvals.get(&key);
 
         let (text, placeholder, disabled) = if !connected {
-            (
-                self.composer.draft(&key).text,
-                "Reconnect to Codex to send a message".to_owned(),
-                true,
-            )
+            let ph = match self.state.connection {
+                crate::frontend::state::ConnectionState::Connecting => "Connecting to Codex...",
+                _ => "Reconnect to Codex to send a message",
+            };
+            (self.composer.draft(&key).text, ph.to_owned(), true)
         } else if let Some(req) = approval {
             if let Some(q) = req.active_question() {
                 let custom = req

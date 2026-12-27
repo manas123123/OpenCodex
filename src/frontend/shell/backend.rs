@@ -456,6 +456,7 @@ impl AppShell {
                     let _ = client.read_workspace(self.state.active_project.clone());
                     let _ = client.library(Library::Account, cwd);
                 }
+                self.sync_composer_editor_for_active_thread(cx);
                 cx.notify();
             }
             Event::CommandOutput { generation, output } => {
@@ -871,7 +872,11 @@ impl AppShell {
                 cx.notify();
             }
             other => {
+                let was_connected = self.state.connection.is_connected();
                 let should_save = self.state.apply_event(other);
+                if !was_connected && self.state.connection.is_connected() {
+                    self.sync_composer_editor_for_active_thread(cx);
+                }
                 if should_save {
                     self.save_prefs(cx);
                 } else {
