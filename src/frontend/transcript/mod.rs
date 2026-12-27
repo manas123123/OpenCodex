@@ -268,16 +268,39 @@ fn render_list_slot(
     let rm = shell.state.prefs.reduced_motion;
     let is_recent = shell.transcript_view.is_recent(item_id);
     let is_last = item_ix + 1 == transcript.items.len();
-    let content = if is_recent {
-        step_in_block(
-            SharedString::from(format!("row-in:{item_id}")),
-            row_el,
-            6.0,
-            rm,
+    let is_selected = shell.transcript_view.is_item_selected(item_ix);
+    let sel_bg = with_alpha(p.primary, 0x18);
+    let content = div()
+        .id(("tx-slot-sel", item_ix))
+        .rounded(Radius::LG)
+        .when(is_selected, |d| d.bg(rgba(sel_bg)))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                if ev.modifiers.shift {
+                    this.transcript_view
+                        .select_item_with_modifier(item_ix, true);
+                    cx.notify();
+                } else if ev.modifiers.control {
+                    this.transcript_view
+                        .select_item_with_modifier(item_ix, false);
+                    cx.notify();
+                } else if this.transcript_view.selected_range.is_some() {
+                    this.transcript_view.clear_selection();
+                    cx.notify();
+                }
+            }),
         )
-    } else {
-        row_el.into_any_element()
-    };
+        .child(if is_recent {
+            step_in_block(
+                SharedString::from(format!("row-in:{item_id}")),
+                row_el,
+                6.0,
+                rm,
+            )
+        } else {
+            row_el.into_any_element()
+        });
     centered_lane(
         div().when(is_last, |d| d.pb(rem(32.0))).child(content),
         is_find_match,

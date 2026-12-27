@@ -445,7 +445,11 @@ impl AppShell {
         )
         .detach();
 
-        let mut composer = ComposerState::default();
+        let mut composer = ComposerState {
+            enter_sends: state.prefs.enter_sends,
+            ..ComposerState::default()
+        };
+        composer_editor.update(cx, |e, _| e.set_enter_sends(state.prefs.enter_sends));
         let mut usage = UsageState::default();
         let mut extensions = ExtensionsState::default();
         let mut terminal = TerminalDrawerState::default();

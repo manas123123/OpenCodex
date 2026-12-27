@@ -23,6 +23,8 @@ impl AppShell {
                 self.confirm_dialog = None;
             } else if self.shortcuts_open {
                 self.shortcuts_open = false;
+            } else if self.transcript_view.selected_range.is_some() {
+                self.transcript_view.clear_selection();
             } else if self.transcript_view.find.open {
                 self.transcript_view.find.open = false;
             } else if self.thread_menu_target.is_some()
@@ -86,6 +88,41 @@ impl AppShell {
                 _ => {}
             }
             return;
+        }
+
+        if mods.control && !mods.alt && !mods.shift && key == "c" {
+            let editing_text = self.search_input.focus_handle(cx).is_focused(window)
+                || self.label_input.focus_handle(cx).is_focused(window)
+                || self.rename_input.focus_handle(cx).is_focused(window)
+                || self.find_input.focus_handle(cx).is_focused(window)
+                || self.review_arg_input.focus_handle(cx).is_focused(window)
+                || self.terminal_input.focus_handle(cx).is_focused(window)
+                || self.terminal_focus.is_focused(window)
+                || self
+                    .extensions_search_input
+                    .focus_handle(cx)
+                    .is_focused(window)
+                || self.composer_editor.focus_handle(cx).is_focused(window);
+            if !editing_text
+                && let Some(range) = self.transcript_view.selected_range
+                && let Some(transcript) = self.active_transcript()
+            {
+                let text = crate::frontend::transcript::model::extract_selected_items_text(
+                    &transcript.items,
+                    range,
+                );
+                if !text.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    self.push_toast(
+                        crate::frontend::overlays::ToastTone::Info,
+                        "Copied selected messages",
+                        None,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                    return;
+                }
+            }
         }
 
         if mods.control && !mods.alt && !mods.shift {

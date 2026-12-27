@@ -513,9 +513,10 @@ fn composer_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.composer.enter_sends = !this.composer.enter_sends;
                         let val = this.composer.enter_sends;
+                        this.state.prefs.enter_sends = val;
                         this.composer_editor
                             .update(cx, |e, _| e.set_enter_sends(val));
-                        cx.notify();
+                        this.save_prefs(cx);
                     })),
                 ),
                 setting_row(

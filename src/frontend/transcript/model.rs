@@ -329,12 +329,34 @@ pub(crate) struct TranscriptViewState {
     pub mermaid_source_ids: HashSet<String>,
     pub recent_item_ids: Vec<String>,
     pub copied_id: Option<String>,
+    pub selected_range: Option<(usize, usize)>,
     pub find: ThreadFindState,
     pub modal_mermaid: Option<String>,
     pub modal_zoom_percent: u16,
 }
 
 impl TranscriptViewState {
+    pub(crate) fn select_item_with_modifier(&mut self, item_ix: usize, extend: bool) {
+        if extend && let Some((anchor, _)) = self.selected_range {
+            self.selected_range = Some((anchor, item_ix));
+        } else if self.selected_range == Some((item_ix, item_ix)) {
+            self.selected_range = None;
+        } else {
+            self.selected_range = Some((item_ix, item_ix));
+        }
+    }
+
+    pub(crate) fn is_item_selected(&self, item_ix: usize) -> bool {
+        let Some((a, b)) = self.selected_range else {
+            return false;
+        };
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        item_ix >= lo && item_ix <= hi
+    }
+
+    pub(crate) fn clear_selection(&mut self) {
+        self.selected_range = None;
+    }
     /// Marks a newly appended transcript item for one-shot entrance motion.
     /// Deduplicated and FIFO-bounded to `MAX_RECENT_ITEMS`.
     pub(crate) fn mark_recent(&mut self, id: impl Into<String>) {
@@ -397,9 +419,94 @@ impl TranscriptViewState {
     }
 }
 
+/// Extracts plain text across an inclusive range of transcript items (safe for
+/// virtualized lists because it operates directly on the backing slice).
+pub(crate) fn extract_selected_items_text(
+    items: &[TranscriptItem],
+    range: (usize, usize),
+) -> String {
+    let (lo, hi) = if range.0 <= range.1 {
+        (range.0, range.1)
+    } else {
+        (range.1, range.0)
+    };
+    let end = hi.min(items.len().saturating_sub(1));
+    if lo >= items.len() {
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    for item in &items[lo..=end] {
+        match item {
+            TranscriptItem::UserMessage { text, .. }
+            | TranscriptItem::AssistantMessage { text, .. } => {
+                if !text.trim().is_empty() {
+                    parts.push(text.clone());
+                }
+            }
+            TranscriptItem::WorkGroup { entries, .. } => {
+                for entry in entries {
+                    parts.push(entry.searchable_text());
+                }
+            }
+            TranscriptItem::ActivityCard { entry } => {
+                parts.push(entry.searchable_text());
+            }
+            TranscriptItem::ProposedPlan {
+                title, markdown, ..
+            } => {
+                parts.push(format!("{title}\n{markdown}"));
+            }
+            TranscriptItem::SystemDivider { label, detail, .. } => {
+                if let Some(d) = detail {
+                    parts.push(format!("{label}: {d}"));
+                } else {
+                    parts.push(label.clone());
+                }
+            }
+        }
+    }
+    parts.join("\n\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_selected_items_text_formats_range_across_blocks() {
+        let items = vec![
+            TranscriptItem::UserMessage {
+                id: "u1".into(),
+                text: "First question".into(),
+                timestamp: None,
+                attachments: Vec::new(),
+            },
+            TranscriptItem::AssistantMessage {
+                id: "a1".into(),
+                text: "First answer".into(),
+                timestamp: None,
+                streaming: false,
+                interrupted: false,
+            },
+            TranscriptItem::SystemDivider {
+                id: "s1".into(),
+                label: "Note".into(),
+                detail: Some("detail".into()),
+                tone: DividerTone::Neutral,
+            },
+        ];
+        // Reversed drag/shift-select range works identically.
+        let text = extract_selected_items_text(&items, (2, 0));
+        assert_eq!(text, "First question\n\nFirst answer\n\nNote: detail");
+
+        let mut view = TranscriptViewState::default();
+        view.select_item_with_modifier(0, false);
+        assert!(view.is_item_selected(0));
+        view.select_item_with_modifier(2, true);
+        assert!(view.is_item_selected(1));
+        view.clear_selection();
+        assert!(!view.is_item_selected(0));
+    }
 
     #[test]
     fn unified_diff_parser_counts_additions_deletions_and_classifies_lines() {

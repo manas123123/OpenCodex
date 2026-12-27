@@ -109,6 +109,10 @@ pub(crate) struct SidebarLabel {
     pub collapsed: bool,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Compatible local preferences persisted separately from Codex storage.
 /// Never written in `--preview` mode.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -117,6 +121,8 @@ pub(crate) struct Preferences {
     pub theme: ThemePreference,
     pub navigation: bool,
     pub reduced_motion: bool,
+    #[serde(default = "default_true")]
+    pub enter_sends: bool,
     pub left_width: u16,
     pub ui_scale_percent: u16,
     pub projects: Vec<PathBuf>,
@@ -142,6 +148,7 @@ impl Default for Preferences {
             theme: ThemePreference::Dark,
             navigation: true,
             reduced_motion: false,
+            enter_sends: true,
             left_width: SIDEBAR_DEFAULT_WIDTH,
             ui_scale_percent: UI_SCALE_DEFAULT,
             projects: Vec::new(),

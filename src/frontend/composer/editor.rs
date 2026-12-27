@@ -8,11 +8,12 @@
 //! - Dynamic placeholder & disabled state
 //! - Bounded scrollable multi-line viewport (`max_h = 192px`, matching T3 Code composer editor)
 
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
 
 use gpui::{
-    ClipboardEntry, ClipboardItem, Context, FocusHandle, Focusable, KeyDownEvent, Render, Window,
-    div, prelude::*, px, rgba,
+    Bounds, ClipboardEntry, ClipboardItem, Context, ElementInputHandler, EntityInputHandler,
+    FocusHandle, Focusable, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Render, UTF16Selection, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use crate::frontend::theme::{Palette, TypeScale, rem, with_alpha};
@@ -45,6 +46,9 @@ pub(crate) struct ComposerEditor {
     value: String,
     anchor: usize,
     cursor: usize,
+    dragging_selection: bool,
+    last_bounds: Option<Bounds<Pixels>>,
+    marked_range: Option<Range<usize>>,
     placeholder: String,
     disabled: bool,
     enter_sends: bool,
@@ -66,6 +70,9 @@ impl ComposerEditor {
             value: String::new(),
             anchor: 0,
             cursor: 0,
+            dragging_selection: false,
+            last_bounds: None,
+            marked_range: None,
             placeholder: "Ask anything...".into(),
             disabled: false,
             enter_sends: true,
@@ -285,6 +292,53 @@ impl ComposerEditor {
         self.anchor = self.cursor;
         cx.emit(ComposerEditorEvent::Changed);
         cx.notify();
+    }
+
+    fn hit_test_offset(
+        &self,
+        pos: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        line_height_px: f32,
+        char_width_px: f32,
+    ) -> usize {
+        if self.value.is_empty() {
+            return 0;
+        }
+        let rel_y = (f32::from(pos.y) - f32::from(bounds.origin.y)).max(0.0);
+        let rel_x = (f32::from(pos.x) - f32::from(bounds.origin.x)).max(0.0);
+        let lines: Vec<&str> = self.value.split('\n').collect();
+        let line_idx =
+            ((rel_y / line_height_px.max(1.0)).floor() as usize).min(lines.len().saturating_sub(1));
+        let col_chars = (rel_x / char_width_px.max(1.0)).round() as usize;
+        let mut line_start = 0usize;
+        for line in &lines[..line_idx] {
+            line_start += line.len() + 1;
+        }
+        line_start + nth_char_byte_offset(lines[line_idx], col_chars)
+    }
+
+    fn utf8_to_utf16(&self, byte_idx: usize) -> usize {
+        let clamped = byte_idx.min(self.value.len());
+        self.value[..clamped].chars().map(char::len_utf16).sum()
+    }
+
+    fn utf16_to_utf8(&self, utf16_idx: usize) -> usize {
+        let mut u16_acc = 0usize;
+        for (byte_idx, ch) in self.value.char_indices() {
+            if u16_acc >= utf16_idx {
+                return byte_idx;
+            }
+            u16_acc += ch.len_utf16();
+        }
+        self.value.len()
+    }
+
+    fn range_utf8_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        self.utf8_to_utf16(range.start)..self.utf8_to_utf16(range.end)
+    }
+
+    fn range_utf16_to_utf8(&self, range: &Range<usize>) -> Range<usize> {
+        self.utf16_to_utf8(range.start)..self.utf16_to_utf8(range.end)
     }
 
     fn handle_key_down(
@@ -563,6 +617,7 @@ impl Render for ComposerEditor {
 
         let mut container = div()
             .id("composer-prompt-editor")
+            .relative()
             .track_focus(&self.focus)
             .w_full()
             .min_h(rem(42.0))
@@ -575,15 +630,69 @@ impl Render for ComposerEditor {
             .line_height(rem(21.0))
             .when(!self.disabled, |d| d.cursor(gpui::CursorStyle::IBeam))
             .when(self.disabled, |d| d.opacity(0.6))
+            .child({
+                let focus = self.focus.clone();
+                let entity = cx.entity().clone();
+                let entity_bounds = cx.entity().clone();
+                canvas(
+                    move |bounds, window, cx| {
+                        entity_bounds.update(cx, |this, _| {
+                            this.last_bounds = Some(bounds);
+                        });
+                        if !focus.is_focused(window) {
+                            return;
+                        }
+                        window.handle_input(
+                            &focus,
+                            ElementInputHandler::new(bounds, entity.clone()),
+                            cx,
+                        );
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+            })
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     if !this.disabled {
                         this.focus.focus(window, cx);
-                        this.cursor = this.value.len();
-                        this.anchor = this.cursor;
+                        let rem_px = f32::from(window.rem_size());
+                        let line_h = 23.0 * (rem_px / 16.0);
+                        let char_w = 7.4 * (rem_px / 16.0);
+                        let next = this
+                            .last_bounds
+                            .map(|b| this.hit_test_offset(event.position, b, line_h, char_w))
+                            .unwrap_or(this.value.len());
+                        this.cursor = next;
+                        if !event.modifiers.shift {
+                            this.anchor = next;
+                        }
+                        this.dragging_selection = true;
                         cx.notify();
                     }
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.dragging_selection
+                    && !this.disabled
+                    && let Some(bounds) = this.last_bounds
+                {
+                    let rem_px = f32::from(window.rem_size());
+                    let line_h = 23.0 * (rem_px / 16.0);
+                    let char_w = 7.4 * (rem_px / 16.0);
+                    let next = this.hit_test_offset(event.position, bounds, line_h, char_w);
+                    if next != this.cursor {
+                        this.cursor = next;
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                    this.dragging_selection = false;
                 }),
             )
             .on_key_down(cx.listener(Self::handle_key_down));
@@ -672,6 +781,148 @@ impl Render for ComposerEditor {
     }
 }
 
+impl EntityInputHandler for ComposerEditor {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let range = self.range_utf16_to_utf8(&range_utf16);
+        *adjusted_range = Some(self.range_utf8_to_utf16(&range));
+        Some(self.value[range].to_owned())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let (start, end) = self.selection_range();
+        Some(UTF16Selection {
+            range: self.range_utf8_to_utf16(&(start..end)),
+            reversed: self.cursor < self.anchor,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        self.marked_range
+            .as_ref()
+            .map(|r| self.range_utf8_to_utf16(r))
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.marked_range = None;
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled {
+            return;
+        }
+        let target = range_utf16
+            .as_ref()
+            .map(|r| self.range_utf16_to_utf8(r))
+            .or_else(|| self.marked_range.take())
+            .unwrap_or_else(|| {
+                let (s, e) = self.selection_range();
+                s..e
+            });
+        let normalized = new_text.replace("\r\n", "\n").replace('\r', "\n");
+        self.push_undo();
+        self.value.replace_range(target.clone(), &normalized);
+        self.cursor = target.start + normalized.len();
+        self.anchor = self.cursor;
+        self.marked_range = None;
+        cx.emit(ComposerEditorEvent::Changed);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled {
+            return;
+        }
+        let target = range_utf16
+            .as_ref()
+            .map(|r| self.range_utf16_to_utf8(r))
+            .or_else(|| self.marked_range.take())
+            .unwrap_or_else(|| {
+                let (s, e) = self.selection_range();
+                s..e
+            });
+        let normalized = new_text.replace("\r\n", "\n").replace('\r', "\n");
+        self.value.replace_range(target.clone(), &normalized);
+        if normalized.is_empty() {
+            self.marked_range = None;
+        } else {
+            self.marked_range = Some(target.start..(target.start + normalized.len()));
+        }
+        if let Some(rel) = new_selected_range_utf16 {
+            let base_u16 = self.utf8_to_utf16(target.start);
+            self.anchor = self.utf16_to_utf8(base_u16 + rel.start);
+            self.cursor = self.utf16_to_utf8(base_u16 + rel.end);
+        } else {
+            self.cursor = target.start + normalized.len();
+            self.anchor = self.cursor;
+        }
+        cx.emit(ComposerEditorEvent::Changed);
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let byte = self.utf16_to_utf8(range_utf16.start).min(self.value.len());
+        let before = &self.value[..byte];
+        let line_idx = before.matches('\n').count() as f32;
+        let col_chars = before.rsplit('\n').next().unwrap_or("").chars().count() as f32;
+        let scale = f32::from(window.rem_size()) / 16.0;
+        let line_h = 23.0 * scale;
+        let char_w = 7.4 * scale;
+        Some(Bounds::new(
+            Point::new(
+                bounds.origin.x + px(col_chars * char_w),
+                bounds.origin.y + px(line_idx * line_h),
+            ),
+            gpui::size(px(2.0), px(line_h)),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let bounds = self.last_bounds?;
+        let scale = f32::from(window.rem_size()) / 16.0;
+        let byte = self.hit_test_offset(point, bounds, 23.0 * scale, 7.4 * scale);
+        Some(self.utf8_to_utf16(byte))
+    }
+}
+
 fn is_image_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -692,5 +943,24 @@ mod tests {
         assert_eq!(nth_char_byte_offset("hello", 2), 2);
         assert_eq!(nth_char_byte_offset("αβγ", 2), "αβ".len());
         assert_eq!(nth_char_byte_offset("hi", 99), 2);
+    }
+
+    #[test]
+    fn hit_test_and_utf16_offsets_handle_multiline_and_unicode() {
+        let value = "hi\nαβγ\n😀!".to_owned();
+        let bytes = |u16_idx: usize| -> usize {
+            let mut acc = 0;
+            for (bi, ch) in value.char_indices() {
+                if acc >= u16_idx {
+                    return bi;
+                }
+                acc += ch.len_utf16();
+            }
+            value.len()
+        };
+        // Emoji occupies 2 UTF-16 code units and 4 UTF-8 bytes.
+        let emoji_start_u16 = "hi\nαβγ\n".chars().map(char::len_utf16).sum::<usize>();
+        let after_emoji_u16 = emoji_start_u16 + 2;
+        assert_eq!(&value[bytes(after_emoji_u16)..], "!");
     }
 }
