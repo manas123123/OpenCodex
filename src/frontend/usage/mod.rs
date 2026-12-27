@@ -5,6 +5,7 @@
 //! References (`pingdotgg/t3code` commit `ac5b1a90c1f54f702863aa65dd91047645248774`):
 //! - `apps/web/src/components/chat/ThreadDetailsUsage.tsx`
 
+pub(crate) mod history;
 pub(crate) mod model;
 
 use gpui::{AnimationExt, Context, Div, SharedString, Stateful, div, prelude::*, px, rgba};
@@ -19,8 +20,10 @@ use crate::frontend::{
     theme::{FONT_MONO, Palette, Radius, TypeScale, rem, with_alpha},
 };
 
+use history::{BreakdownRow, UsageAggregate, UsageTimeRange};
 use model::{
-    RateLimitGroup, ThreadTokenSnapshot, UsageTone, format_tokens, format_window_duration,
+    RateLimitGroup, ThreadTokenSnapshot, UsageTone, estimate_shorter_resets_before_longer,
+    format_tokens, format_window_duration, now_epoch_s,
 };
 
 /// Compact Usage & Context view rendered inside the Right Panel `Usage` tab.
@@ -135,7 +138,8 @@ pub(crate) fn usage_full_view(
                 )
                 .child(account_summary_card(shell, cx, p))
                 .child(context_window_card("full", thread_tokens, p, rm))
-                .child(rate_limits_card("full", shell, cx, p, rm)),
+                .child(rate_limits_card("full", shell, cx, p, rm))
+                .child(local_history_card(shell, cx, p, rm)),
         )
 }
 
@@ -527,10 +531,11 @@ fn rate_limit_group(
             .child(group.name.clone()),
     );
 
+    let now_s = now_epoch_s();
     for (win_idx, window) in group.windows.iter().enumerate() {
         let tone = window.tone();
         let pct_shown = window.displayed_percent(show_used).round() as u64;
-        let fill_ratio = (window.used_percent / 100.0).clamp(0.0, 1.0) as f32;
+        let fill_ratio = (window.displayed_percent(show_used) / 100.0).clamp(0.0, 1.0) as f32;
         let duration_label = if window.label.is_empty() {
             format_window_duration(window.duration_minutes)
         } else {
@@ -555,7 +560,10 @@ fn rate_limit_group(
                                 .font_family(FONT_MONO)
                                 .text_size(TypeScale::XS2)
                                 .text_color(rgba(tone_text_color(tone, p)))
-                                .child(format!("{pct_shown}%")),
+                                .child(format!(
+                                    "{pct_shown}% {}",
+                                    if show_used { "used" } else { "left" }
+                                )),
                         ),
                 )
                 .child(
@@ -588,7 +596,309 @@ fn rate_limit_group(
         );
     }
 
+    if group.windows.len() >= 2 {
+        let cadence = estimate_shorter_resets_before_longer(group, now_s)
+            .unwrap_or_else(|| "Shorter-window reset cadence unavailable".into());
+        col = col.child(
+            div()
+                .mt(px(2.0))
+                .px(rem(8.0))
+                .py(rem(4.0))
+                .rounded(Radius::MD)
+                .bg(rgba(with_alpha(p.muted, 0x80)))
+                .text_size(TypeScale::XS3)
+                .text_color(rgba(p.muted_foreground))
+                .child(cadence),
+        );
+    }
+
     col
+}
+
+fn local_history_card(
+    shell: &AppShell,
+    cx: &mut Context<AppShell>,
+    p: &Palette,
+    reduced_motion: bool,
+) -> Div {
+    let range = shell.usage.time_range;
+    let agg: UsageAggregate = shell.usage.history.aggregate(range, now_epoch_s());
+    let active_bg = if p.is_dark {
+        with_alpha(p.foreground, 0x1A)
+    } else {
+        p.card
+    };
+
+    let mut range_seg = segmented_track(p).items_center();
+    for (idx, opt) in UsageTimeRange::ALL.into_iter().enumerate() {
+        let selected = range == opt;
+        let focus_ring = p.focus_ring_inset();
+        range_seg = range_seg.child(
+            div()
+                .id(("usage-range", idx))
+                .role(gpui::Role::Button)
+                .aria_label(opt.label())
+                .relative()
+                .cursor_pointer()
+                .focus_visible(move |s| s.shadow(focus_ring.clone()))
+                .h(rem(22.0))
+                .px(rem(8.0))
+                .rounded(Radius::MD)
+                .flex()
+                .items_center()
+                .text_size(TypeScale::XS2)
+                .font_weight(if selected {
+                    TypeScale::WEIGHT_MEDIUM
+                } else {
+                    TypeScale::WEIGHT_NORMAL
+                })
+                .text_color(rgba(if selected {
+                    p.foreground
+                } else {
+                    p.muted_foreground
+                }))
+                .child(spring_bg_layer(
+                    ("usage-range-bg", idx),
+                    Radius::MD,
+                    selected,
+                    0x0000_0000,
+                    active_bg,
+                    reduced_motion,
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.usage.time_range = opt;
+                    cx.notify();
+                }))
+                .child(opt.label()),
+        );
+    }
+
+    let kpi_strip = div().flex().flex_wrap().gap(rem(10.0)).children(
+        [
+            ("Total", agg.totals.total, p.foreground),
+            ("Input", agg.totals.input, p.primary),
+            ("Cached", agg.totals.cached_input, p.info),
+            ("Output", agg.totals.output, p.success),
+            ("Reasoning", agg.totals.reasoning_output, p.warning),
+        ]
+        .into_iter()
+        .map(|(label, val, color)| {
+            div()
+                .flex_1()
+                .min_w(rem(92.0))
+                .px(rem(10.0))
+                .py(rem(8.0))
+                .rounded(Radius::LG)
+                .border_1()
+                .border_color(rgba(p.border))
+                .bg(rgba(with_alpha(p.muted, 0x44)))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(TypeScale::XS3)
+                        .text_color(rgba(p.muted_foreground))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .text_size(TypeScale::SM)
+                        .font_weight(TypeScale::WEIGHT_SEMIBOLD)
+                        .text_color(rgba(color))
+                        .child(format_tokens(val)),
+                )
+        }),
+    );
+
+    let max_bucket = agg
+        .buckets
+        .iter()
+        .map(|b| b.total)
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let chart = div()
+        .w_full()
+        .pt(rem(4.0))
+        .flex()
+        .flex_col()
+        .gap(rem(6.0))
+        .child(
+            div()
+                .h(rem(88.0))
+                .w_full()
+                .flex()
+                .items_end()
+                .gap(rem(4.0))
+                .children(agg.buckets.iter().enumerate().map(|(i, b)| {
+                    let frac = (b.total as f32 / max_bucket as f32).clamp(0.0, 1.0);
+                    let bar_h = if b.total == 0 {
+                        2.0
+                    } else {
+                        (frac * 72.0).max(4.0)
+                    };
+                    let color = if b.total == 0 {
+                        with_alpha(p.muted_foreground, 0x33)
+                    } else {
+                        p.primary
+                    };
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .rounded_t(Radius::SM)
+                                .bg(rgba(color))
+                                .with_spring(
+                                    SharedString::from(format!("usage-bar-{}-{i}", range.label())),
+                                    spring_f32(Springs::METER, bar_h, reduced_motion),
+                                    |el, h| el.h(px(h.max(2.0))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(TypeScale::XS3)
+                                .text_color(rgba(p.muted_foreground))
+                                .truncate()
+                                .child(b.label.clone()),
+                        )
+                })),
+        );
+
+    let body = if agg.record_count == 0 {
+        div()
+            .py(rem(12.0))
+            .text_size(TypeScale::XS)
+            .text_color(rgba(p.muted_foreground))
+            .child("No locally observed token deltas recorded in this range yet.")
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap(rem(14.0))
+            .child(kpi_strip)
+            .child(chart)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(rem(14.0))
+                    .child(breakdown_section("By model", &agg.by_model, p.primary, p))
+                    .child(breakdown_section("By project", &agg.by_project, p.info, p)),
+            )
+            .child(breakdown_section(
+                "By conversation",
+                &agg.by_thread,
+                p.success,
+                p,
+            ))
+    };
+
+    surface_card(
+        p,
+        div()
+            .flex()
+            .flex_col()
+            .gap(rem(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(rem(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(TypeScale::XS)
+                                    .font_weight(TypeScale::WEIGHT_MEDIUM)
+                                    .text_color(rgba(p.foreground))
+                                    .child("Locally observed token history"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(TypeScale::XS3)
+                                    .text_color(rgba(p.muted_foreground))
+                                    .child("Tracks deduplicated deltas received by this client only (not account-wide)."),
+                            ),
+                    )
+                    .child(range_seg),
+            )
+            .child(body),
+    )
+}
+
+fn breakdown_section(title: &str, rows: &[BreakdownRow], color: u32, p: &Palette) -> Div {
+    let max_val = rows.iter().map(|r| r.total).max().unwrap_or(0).max(1);
+    div()
+        .flex_1()
+        .min_w(rem(220.0))
+        .flex()
+        .flex_col()
+        .gap(rem(6.0))
+        .child(
+            div()
+                .text_size(TypeScale::XS2)
+                .font_weight(TypeScale::WEIGHT_MEDIUM)
+                .text_color(rgba(p.muted_foreground))
+                .child(title.to_owned()),
+        )
+        .children(rows.iter().map(|row| {
+            let ratio = (row.total as f32 / max_val as f32).clamp(0.0, 1.0);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(rem(8.0))
+                        .text_size(TypeScale::XS2)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgba(p.foreground))
+                                .child(row.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .font_family(FONT_MONO)
+                                .text_color(rgba(p.muted_foreground))
+                                .child(format_tokens(row.total)),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(4.0))
+                        .rounded(Radius::FULL)
+                        .overflow_hidden()
+                        .bg(rgba(with_alpha(p.input, 0x44)))
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded(Radius::FULL)
+                                .bg(rgba(color))
+                                .w(gpui::relative(ratio)),
+                        ),
+                )
+        }))
 }
 
 fn account_summary_card(shell: &AppShell, _cx: &mut Context<AppShell>, p: &Palette) -> Div {

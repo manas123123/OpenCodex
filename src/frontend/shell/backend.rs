@@ -23,7 +23,8 @@ use crate::{
             WorkEntryKind,
         },
         usage::model::{
-            RateLimitGroup, RateWindowDisplay, ThreadTokenSnapshot, format_window_duration,
+            RateLimitGroup, RateWindowDisplay, ThreadTokenSnapshot, format_reset_details,
+            format_window_duration, now_epoch_s,
         },
     },
 };
@@ -237,6 +238,7 @@ pub(super) fn codex_approval_to_request(approval: Approval) -> PendingApprovalRe
 
 /// Converts authoritative `codex::RateLimit` groups into display models.
 pub(super) fn codex_rate_limits_to_groups(limits: Vec<RateLimit>) -> Vec<RateLimitGroup> {
+    let now_s = now_epoch_s();
     limits
         .into_iter()
         .enumerate()
@@ -249,10 +251,8 @@ pub(super) fn codex_rate_limits_to_groups(limits: Vec<RateLimit>) -> Vec<RateLim
                     label: format_window_duration(w.duration_minutes),
                     used_percent: w.used_percent,
                     duration_minutes: w.duration_minutes,
-                    reset_label: w
-                        .resets_at
-                        .map(|ts| format!("Resets at {ts}"))
-                        .unwrap_or_else(|| "Reset time unavailable".into()),
+                    resets_at: w.resets_at,
+                    reset_label: format_reset_details(w.resets_at, now_s),
                 })
                 .collect(),
         })
@@ -506,9 +506,50 @@ impl AppShell {
                     }
                     self.live.token_order.push(thread_id.clone());
                 }
-                self.usage
-                    .per_thread_tokens
-                    .insert(thread_id, codex_tokens_to_snapshot(usage));
+                let snap = codex_tokens_to_snapshot(usage);
+                if !self.backend.is_preview() {
+                    let (thread_title, proj_key, proj_name) = self
+                        .state
+                        .threads
+                        .iter()
+                        .find(|t| t.id == thread_id)
+                        .map(|t| {
+                            let (pk, pn) = t
+                                .cwd
+                                .as_deref()
+                                .map(|p| {
+                                    (
+                                        crate::frontend::state::project_key(p),
+                                        crate::frontend::state::project_display_name(p),
+                                    )
+                                })
+                                .unwrap_or_else(|| ("__unassigned__".into(), "Other chats".into()));
+                            (t.title.clone(), pk, pn)
+                        })
+                        .unwrap_or_else(|| {
+                            (
+                                "Untitled thread".into(),
+                                "__unassigned__".into(),
+                                "Other chats".into(),
+                            )
+                        });
+                    let model_id = self.composer.selected_model.clone();
+                    if self.usage.history.record_snapshot(
+                        now_epoch_s(),
+                        &thread_id,
+                        &thread_title,
+                        &proj_key,
+                        &proj_name,
+                        &model_id,
+                        &snap,
+                    ) && let Err(err) = self.usage.history.save()
+                    {
+                        #[cfg(debug_assertions)]
+                        eprintln!("[usage] failed to persist local usage history: {err}");
+                        let _ = err;
+                    }
+                }
+                self.usage.per_thread_tokens.insert(thread_id, snap);
                 cx.notify();
             }
             Event::Library {

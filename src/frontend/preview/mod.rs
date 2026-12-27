@@ -535,6 +535,9 @@ pub(crate) fn populate_usage_fixtures(scenario: PreviewScenario, usage: &mut Usa
                     total: Some(61_100),
                 },
             );
+            let now_s = crate::frontend::usage::model::now_epoch_s();
+            let h5_reset = Some(now_s + 2 * 3_600 + 48 * 60);
+            let wk_reset = Some(now_s + 4 * 86_400 + 6 * 3_600);
             usage.rate_limits = vec![RateLimitGroup {
                 name: "Codex".into(),
                 windows: vec![
@@ -542,16 +545,87 @@ pub(crate) fn populate_usage_fixtures(scenario: PreviewScenario, usage: &mut Usa
                         label: "5-hour window".into(),
                         used_percent: 42.0,
                         duration_minutes: Some(300),
-                        reset_label: "Resets in 2h 48m".into(),
+                        resets_at: h5_reset,
+                        reset_label: crate::frontend::usage::model::format_reset_details(
+                            h5_reset, now_s,
+                        ),
                     },
                     RateWindowDisplay {
                         label: "Weekly window".into(),
                         used_percent: 84.0,
                         duration_minutes: Some(10_080),
-                        reset_label: "Resets Thu 9:00 AM".into(),
+                        resets_at: wk_reset,
+                        reset_label: crate::frontend::usage::model::format_reset_details(
+                            wk_reset, now_s,
+                        ),
                     },
                 ],
             }];
+            // Isolated in-memory fixture history (never touches disk).
+            let samples = [
+                (
+                    now_s - 4 * 3_600,
+                    "prev-pin-1",
+                    "Port T3 Code transcript",
+                    "c:/dev/opencodex",
+                    "OpenCodex",
+                    "gpt-5.4",
+                    112_000u64,
+                    68_000u64,
+                    24_000u64,
+                    9_200u64,
+                ),
+                (
+                    now_s - 86_400,
+                    "prev-oc-2",
+                    "Composer & approvals",
+                    "c:/dev/opencodex",
+                    "OpenCodex",
+                    "gpt-5.4",
+                    184_000,
+                    96_000,
+                    36_000,
+                    14_400,
+                ),
+                (
+                    now_s - 3 * 86_400,
+                    "prev-oc-3",
+                    "ConPTY terminal engine",
+                    "c:/dev/codex-runtime",
+                    "codex-runtime",
+                    "o3",
+                    94_000,
+                    42_000,
+                    21_500,
+                    7_800,
+                ),
+                (
+                    now_s - 5 * 86_400,
+                    "prev-rt-1",
+                    "Protocol schema audit",
+                    "c:/dev/codex-runtime",
+                    "codex-runtime",
+                    "gpt-5.4-mini",
+                    48_200,
+                    22_000,
+                    12_900,
+                    3_400,
+                ),
+            ];
+            for (ts, tid, title, pkey, pname, model_id, inp, cached, out, reason) in samples {
+                let snap = ThreadTokenSnapshot {
+                    context_window: Some(200_000),
+                    latest_request: Some(inp + out),
+                    input: Some(inp),
+                    cached_input: Some(cached),
+                    output: Some(out),
+                    reasoning_output: Some(reason),
+                    total: Some(inp + out),
+                };
+                usage
+                    .history
+                    .record_snapshot(ts, tid, title, pkey, pname, model_id, &snap);
+            }
         }
     }
 }

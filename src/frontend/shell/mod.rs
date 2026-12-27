@@ -385,6 +385,7 @@ impl AppShell {
             composer.catalog.clear();
             composer.selected_model.clear();
             composer.selected_effort.clear();
+            usage.history = crate::frontend::usage::history::UsageHistory::load();
             if let Some(tab) = terminal.active_tab_mut() {
                 tab.lines = vec![TerminalLine {
                     tone: TerminalLineTone::System,

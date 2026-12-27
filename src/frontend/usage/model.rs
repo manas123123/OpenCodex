@@ -7,7 +7,12 @@
 //! - `apps/web/src/components/chat/ThreadDetailsUsage.tsx`
 //! - `apps/web/src/components/chat/ThreadDetailsUsage.logic.ts`
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use super::history::{UsageHistory, UsageTimeRange};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UsageTone {
@@ -92,6 +97,7 @@ pub(crate) struct RateWindowDisplay {
     pub label: String,
     pub used_percent: f64,
     pub duration_minutes: Option<u64>,
+    pub resets_at: Option<i64>,
     pub reset_label: String,
 }
 
@@ -122,6 +128,8 @@ pub(crate) struct UsageState {
     pub last_refreshed: String,
     pub per_thread_tokens: HashMap<String, ThreadTokenSnapshot>,
     pub rate_limits: Vec<RateLimitGroup>,
+    pub history: UsageHistory,
+    pub time_range: UsageTimeRange,
 }
 
 impl Default for UsageState {
@@ -130,10 +138,12 @@ impl Default for UsageState {
             account_label: None,
             plan_label: None,
             account_tokens: None,
-            show_used_percent: true,
+            show_used_percent: false,
             last_refreshed: "Not loaded".into(),
             per_thread_tokens: HashMap::new(),
             rate_limits: Vec::new(),
+            history: UsageHistory::default(),
+            time_range: UsageTimeRange::Last7Days,
         }
     }
 }
@@ -194,6 +204,169 @@ pub(crate) fn format_window_duration(minutes: Option<u64>) -> String {
     }
 }
 
+/// Current Unix epoch seconds.
+pub(crate) fn now_epoch_s() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Formats relative countdown (e.g. `"Resets in 2h 14m"`) and exact local date/time
+/// (e.g. `"2026-12-27 14:30"`). Uses Win32 `SystemTimeToTzSpecificLocalTime` on
+/// Windows so DST rules at the target timestamp are applied without extra crates.
+pub(crate) fn format_reset_details(resets_at: Option<i64>, now_s: i64) -> String {
+    let Some(ts) = resets_at else {
+        return "Reset time unavailable".into();
+    };
+    let delta = ts.saturating_sub(now_s);
+    let countdown = if delta <= 0 {
+        "Reset due".to_owned()
+    } else if delta < 60 {
+        "Resets in <1m".to_owned()
+    } else if delta < 3_600 {
+        format!("Resets in {}m", delta / 60)
+    } else if delta < 86_400 {
+        let h = delta / 3_600;
+        let m = (delta % 3_600) / 60;
+        if m == 0 {
+            format!("Resets in {h}h")
+        } else {
+            format!("Resets in {h}h {m}m")
+        }
+    } else {
+        let d = delta / 86_400;
+        let h = (delta % 86_400) / 3_600;
+        if h == 0 {
+            format!("Resets in {d}d")
+        } else {
+            format!("Resets in {d}d {h}h")
+        }
+    };
+    format!("{countdown} · {}", format_local_timestamp(ts))
+}
+
+fn format_local_timestamp(epoch_s: i64) -> String {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        struct SystemTimeWin {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+
+        unsafe extern "system" {
+            fn SystemTimeToTzSpecificLocalTime(
+                lp_time_zone_information: *const core::ffi::c_void,
+                lp_universal_time: *const SystemTimeWin,
+                lp_local_time: *mut SystemTimeWin,
+            ) -> i32;
+        }
+
+        let (y, m, d, hh, mm, ss) = civil_from_epoch_utc(epoch_s);
+        let utc = SystemTimeWin {
+            year: y as u16,
+            month: m as u16,
+            day_of_week: 0,
+            day: d as u16,
+            hour: hh as u16,
+            minute: mm as u16,
+            second: ss as u16,
+            milliseconds: 0,
+        };
+        let mut local = SystemTimeWin::default();
+        // SAFETY: `utc` and `local` are valid stack structs and null timezone selects system local TZ.
+        let ok = unsafe { SystemTimeToTzSpecificLocalTime(core::ptr::null(), &utc, &mut local) };
+        if ok != 0 {
+            return format!(
+                "{:04}-{:02}-{:02} {:02}:{:02} local",
+                local.year, local.month, local.day, local.hour, local.minute
+            );
+        }
+    }
+    let (y, m, d, hh, mm, _) = civil_from_epoch_utc(epoch_s);
+    format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02} UTC")
+}
+
+/// Howard Hinnant civil-from-days conversion for Unix epoch seconds (UTC).
+fn civil_from_epoch_utc(epoch_s: i64) -> (i32, u32, u32, u32, u32, u32) {
+    let days = epoch_s.div_euclid(86_400);
+    let secs_of_day = epoch_s.rem_euclid(86_400) as u32;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = (y + i64::from(m <= 2)) as i32;
+    (year, m as u32, d as u32, hour, minute, second)
+}
+
+/// Estimates how many shorter-window resets (e.g. 5h) occur before the longer
+/// window (e.g. weekly) resets. Returns `None` when either window lacks a reset
+/// timestamp or duration, so the UI never fabricates an unsupported schedule.
+pub(crate) fn estimate_shorter_resets_before_longer(
+    group: &RateLimitGroup,
+    now_s: i64,
+) -> Option<String> {
+    let mut windows: Vec<&RateWindowDisplay> = group
+        .windows
+        .iter()
+        .filter(|w| w.duration_minutes.is_some_and(|m| m > 0) && w.resets_at.is_some())
+        .collect();
+    if windows.len() < 2 {
+        return None;
+    }
+    windows.sort_by_key(|w| w.duration_minutes.unwrap_or(0));
+    let shorter = windows[0];
+    let longer = windows[windows.len() - 1];
+    let short_mins = shorter.duration_minutes?;
+    let long_mins = longer.duration_minutes?;
+    if long_mins <= short_mins {
+        return None;
+    }
+    let short_reset = shorter.resets_at?;
+    let long_reset = longer.resets_at?;
+    let short_secs = (short_mins as i64).saturating_mul(60);
+
+    let count = if long_reset <= now_s || short_reset > long_reset {
+        0
+    } else {
+        let remaining_after = long_reset.saturating_sub(short_reset.max(now_s));
+        let upcoming = i64::from(short_reset > now_s);
+        upcoming + (remaining_after / short_secs)
+    };
+    let short_unit = if short_mins % 60 == 0 {
+        format!("{}h", short_mins / 60)
+    } else {
+        format!("{short_mins}m")
+    };
+    let long_name = if long_mins == 10_080 {
+        "weekly".to_owned()
+    } else if long_mins == 1_440 {
+        "daily".to_owned()
+    } else {
+        format_window_duration(Some(long_mins)).to_ascii_lowercase()
+    };
+    Some(format!(
+        "~{count} {short_unit} resets before {long_name} reset (est. — assumes current cadence)"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,6 +421,7 @@ mod tests {
             label: "5-hour window".into(),
             used_percent: 64.0,
             duration_minutes: Some(300),
+            resets_at: None,
             reset_label: "Resets in 2h 14m".into(),
         };
         assert_eq!(win.displayed_percent(true), 64.0);
@@ -267,12 +441,14 @@ mod tests {
                     label: "Weekly window".into(),
                     used_percent: 82.0,
                     duration_minutes: Some(10_080),
+                    resets_at: None,
                     reset_label: "Resets Thu".into(),
                 },
                 RateWindowDisplay {
                     label: "5-hour window".into(),
                     used_percent: 40.0,
                     duration_minutes: Some(300),
+                    resets_at: None,
                     reset_label: "Resets in 2h".into(),
                 },
             ],
@@ -280,5 +456,63 @@ mod tests {
         let (h5, wk) = usage.compact_limit_ratios();
         assert_eq!(h5, Some((0.6, UsageTone::Normal)));
         assert_eq!(wk, Some((0.18, UsageTone::Warning)));
+    }
+
+    #[test]
+    fn reset_details_and_estimated_shorter_resets_behave_accurately() {
+        let now = 1_700_000_000;
+        let label = format_reset_details(Some(now + 2 * 3_600 + 14 * 60), now);
+        assert!(label.starts_with("Resets in 2h 14m · "), "got {label}");
+        assert_eq!(format_reset_details(None, now), "Reset time unavailable");
+
+        let group = RateLimitGroup {
+            name: "Codex".into(),
+            windows: vec![
+                RateWindowDisplay {
+                    label: "5-hour window".into(),
+                    used_percent: 40.0,
+                    duration_minutes: Some(300),
+                    resets_at: Some(now + 2 * 3_600),
+                    reset_label: String::new(),
+                },
+                RateWindowDisplay {
+                    label: "Weekly window".into(),
+                    used_percent: 70.0,
+                    duration_minutes: Some(10_080),
+                    resets_at: Some(now + 2 * 3_600 + 5 * 5 * 3_600),
+                    reset_label: String::new(),
+                },
+            ],
+        };
+        let est = estimate_shorter_resets_before_longer(&group, now).unwrap();
+        assert!(
+            est.contains("~6 5h resets before weekly reset"),
+            "got {est}"
+        );
+
+        // Missing reset timestamp returns None rather than fabricating a number.
+        let incomplete = RateLimitGroup {
+            name: "Codex".into(),
+            windows: vec![
+                RateWindowDisplay {
+                    label: "5-hour window".into(),
+                    used_percent: 40.0,
+                    duration_minutes: Some(300),
+                    resets_at: None,
+                    reset_label: String::new(),
+                },
+                RateWindowDisplay {
+                    label: "Weekly window".into(),
+                    used_percent: 70.0,
+                    duration_minutes: Some(10_080),
+                    resets_at: Some(now + 86_400),
+                    reset_label: String::new(),
+                },
+            ],
+        };
+        assert_eq!(
+            estimate_shorter_resets_before_longer(&incomplete, now),
+            None
+        );
     }
 }
