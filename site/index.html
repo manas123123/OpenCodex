@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open Codex — Fast, Native Desktop Client for Codex CLI</title>
+  <style>
+    :root {
+      --bg: #0b0d10;
+      --surface: #12151a;
+      --border: #232830;
+      --text: #e6e9ef;
+      --muted: #98a2b3;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 16px;
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px rgba(59, 130, 246, 0.7);
+    }
+
+    nav a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 14px;
+      margin-left: 20px;
+      transition: color 0.15s ease;
+    }
+
+    nav a:hover { color: var(--text); }
+
+    .hero {
+      text-align: center;
+      padding: 68px 0 40px;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      font-size: clamp(32px, 5vw, 48px);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.12;
+      margin-bottom: 16px;
+    }
+
+    .hero p {
+      color: var(--muted);
+      font-size: 17px;
+      max-width: 600px;
+      margin: 0 auto 28px;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 22px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      text-decoration: none;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .btn-primary:hover { background: var(--accent-hover); }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover { border-color: #3a424e; }
+
+    .note {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .preview {
+      margin: 28px 0 56px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--surface);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+
+    .preview img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 56px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .stat-value {
+      font-size: 28px;
+      font-weight: 700;
+      font-family: var(--mono);
+      margin-bottom: 4px;
+    }
+
+    .stat-sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    h2 {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      margin-bottom: 20px;
+    }
+
+    .steps {
+      display: grid;
+      gap: 14px;
+      margin-bottom: 56px;
+    }
+
+    .step {
+      display: grid;
+      grid-template-columns: 32px 1fr;
+      gap: 14px;
+      align-items: start;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+    }
+
+    .step-num {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(59, 130, 246, 0.14);
+      color: #60a5fa;
+      font-weight: 600;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1px;
+    }
+
+    .step h3 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .step p {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    pre {
+      margin-top: 10px;
+      background: #0a0c0f;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 14px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      color: #d0d7de;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 24px 0 40px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    footer a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+
+    footer a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a class="brand" href="#">
+        <span class="brand-dot"></span>
+        Open Codex
+      </a>
+      <nav>
+        <a href="#performance">Performance</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/manas123123/OpenCodex">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="badge">Windows x64 &middot; Rust + GPUI 0.3.0</div>
+        <h1>A fast, native desktop client for Codex CLI.</h1>
+        <p>No Electron. No bundled Chromium. Open Codex connects directly to the official <code>codex app-server</code> with near-zero idle CPU and minimal RAM.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/manas123123/OpenCodex/releases/latest">Download for Windows</a>
+          <a class="btn btn-secondary" href="https://github.com/manas123123/OpenCodex">View Source</a>
+        </div>
+        <p class="note">Unsigned early release: if Windows SmartScreen appears, click <strong>More info &rarr; Run anyway</strong>.</p>
+      </section>
+
+      <div class="preview">
+        <img src="screenshots/opencodex-workspace.jpg" alt="Open Codex active workspace showing sidebar collections, WorkLog, composer, integrated ConPTY terminal, and usage gauges" />
+      </div>
+
+      <section id="performance">
+        <h2>Lightweight by design</h2>
+        <div class="stats">
+          <div class="card">
+            <div class="stat-label">Idle CPU</div>
+            <div class="stat-value">0.399%</div>
+            <div class="stat-sub">Windows 12-core, 15s idle sample</div>
+          </div>
+          <div class="card">
+            <div class="stat-label">Frontend RAM</div>
+            <div class="stat-value">86.7 MB</div>
+            <div class="stat-sub">78.4 MB private memory</div>
+          </div>
+          <div class="card">
+            <div class="stat-label">Total Tree RAM</div>
+            <div class="stat-value">166.9 MB</div>
+            <div class="stat-sub">Includes <code>codex</code> &amp; <code>conhost</code></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="install">
+        <h2>Install in 3 steps</h2>
+        <div class="steps">
+          <div class="step">
+            <div class="step-num">1</div>
+            <div>
+              <h3>Download &amp; install Open Codex</h3>
+              <p>Grab the latest <strong>Setup <code>.exe</code></strong> (installs per-user with no admin rights) or <strong>Portable <code>.zip</code></strong> from GitHub Releases. If Windows SmartScreen appears, click <em>More info &rarr; Run anyway</em>.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-num">2</div>
+            <div>
+              <h3>Install &amp; sign in to Codex CLI</h3>
+              <p>Open Codex reuses your official Codex CLI credentials and configuration.</p>
+              <pre>npm install -g @openai/codex@0.172.0
+codex login</pre>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-num">3</div>
+            <div>
+              <h3>Launch Open Codex</h3>
+              <p>Open <strong>Open Codex</strong> from the Start Menu. It connects automatically to <code>codex app-server</code>. To explore the UI without connecting to Codex, run <code>OpenCodex.exe --preview</code>.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>Open Codex &mdash; native desktop UI for OpenAI Codex CLI</span>
+      <div>
+        <a href="https://github.com/manas123123/OpenCodex/releases">Releases</a> &middot;
+        <a href="https://github.com/manas123123/OpenCodex/blob/main/THIRD_PARTY_NOTICES.md">Third-Party Notices</a>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>
