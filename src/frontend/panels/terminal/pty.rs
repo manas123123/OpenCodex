@@ -26,7 +26,12 @@ pub(crate) struct PtySession {
 
 impl PtySession {
     /// Spawns a persistent interactive shell attached to a native PTY (ConPTY on Windows).
-    pub(crate) fn spawn(cwd: Option<&Path>, rows: u16, cols: u16) -> Result<Self, String> {
+    pub(crate) fn spawn(
+        cwd: Option<&Path>,
+        rows: u16,
+        cols: u16,
+        preferred_shell: Option<&str>,
+    ) -> Result<Self, String> {
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -37,7 +42,10 @@ impl PtySession {
             })
             .map_err(|e| format!("Failed to allocate PTY: {e}"))?;
 
-        let shell = resolve_default_shell();
+        let shell = match preferred_shell.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(chosen) => chosen.to_owned(),
+            None => resolve_default_shell(),
+        };
         let mut cmd = CommandBuilder::new(&shell);
         let lower = shell.to_ascii_lowercase();
         if lower.ends_with("pwsh.exe") || lower.ends_with("powershell.exe") {
@@ -121,6 +129,26 @@ impl Drop for PtySession {
     fn drop(&mut self) {
         let _ = self.child.kill();
     }
+}
+
+/// Discovers selectable shell executables for the Settings selector.
+pub(crate) fn available_shells() -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![("", "Auto")];
+    #[cfg(windows)]
+    {
+        if find_on_path("pwsh.exe") {
+            out.push(("pwsh.exe", "PowerShell 7"));
+        }
+        if find_on_path("powershell.exe") {
+            out.push(("powershell.exe", "Windows PowerShell"));
+        }
+        out.push(("cmd.exe", "CMD"));
+    }
+    #[cfg(not(windows))]
+    {
+        out.push(("/bin/sh", "sh"));
+    }
+    out
 }
 
 fn resolve_default_shell() -> String {
@@ -303,7 +331,7 @@ mod tests {
 
     #[test]
     fn pty_spawns_shell_and_executes_command() {
-        let mut session = PtySession::spawn(None, 24, 80).expect("spawn PTY shell");
+        let mut session = PtySession::spawn(None, 24, 80, None).expect("spawn PTY shell");
         let mut emu = super::super::grid::TerminalEmulator::new(24, 80);
         session
             .write_bytes(b"echo OPENCODEX_PTY_OK\r")

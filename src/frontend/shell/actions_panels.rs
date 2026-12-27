@@ -118,7 +118,9 @@ impl AppShell {
         let vp_w = f32::from(window.bounds().size.width);
         let (rows, cols) = estimate_grid_size(f32::from(self.terminal.height), vp_w);
         let cwd = self.state.active_project_path().map(ToOwned::to_owned);
-        match PtySession::spawn(cwd.as_deref(), rows, cols) {
+        let preferred = (!self.state.prefs.terminal_shell.trim().is_empty())
+            .then_some(self.state.prefs.terminal_shell.as_str());
+        match PtySession::spawn(cwd.as_deref(), rows, cols, preferred) {
             Ok(pty) => {
                 let rx = pty.rx.clone();
                 let tab_id_owned = tab_id.to_owned();

@@ -12,11 +12,44 @@ fn nz(v: u16) -> NonZeroU16 {
     NonZeroU16::new(v.max(1)).expect("max(1) is non-zero")
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TermSelection {
+    pub anchor: (u16, u16),
+    pub head: (u16, u16),
+}
+
+impl TermSelection {
+    fn normalized(self) -> ((u16, u16), (u16, u16)) {
+        if self.anchor <= self.head {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        }
+    }
+
+    fn contains(self, row: u16, col: u16) -> bool {
+        let ((sr, sc), (er, ec)) = self.normalized();
+        if row < sr || row > er {
+            return false;
+        }
+        if sr == er {
+            col >= sc && col <= ec
+        } else if row == sr {
+            col >= sc
+        } else if row == er {
+            col <= ec
+        } else {
+            true
+        }
+    }
+}
+
 pub(crate) struct TerminalEmulator {
     parser: vt100::Parser,
     pub rows: u16,
     pub cols: u16,
     scrollback_offset: usize,
+    pub selection: Option<TermSelection>,
     pub exited: bool,
 }
 
@@ -29,8 +62,74 @@ impl TerminalEmulator {
             rows,
             cols,
             scrollback_offset: 0,
+            selection: None,
             exited: false,
         }
+    }
+
+    pub(crate) fn start_selection(&mut self, row: u16, col: u16) {
+        let r = row.min(self.rows.saturating_sub(1));
+        let c = col.min(self.cols.saturating_sub(1));
+        self.selection = Some(TermSelection {
+            anchor: (r, c),
+            head: (r, c),
+        });
+    }
+
+    pub(crate) fn update_selection(&mut self, row: u16, col: u16) -> bool {
+        let Some(sel) = &mut self.selection else {
+            return false;
+        };
+        let r = row.min(self.rows.saturating_sub(1));
+        let c = col.min(self.cols.saturating_sub(1));
+        if sel.head == (r, c) {
+            return false;
+        }
+        sel.head = (r, c);
+        true
+    }
+
+    pub(crate) fn clear_selection(&mut self) -> bool {
+        self.selection.take().is_some()
+    }
+
+    pub(crate) fn selected_text(&self) -> Option<String> {
+        let sel = self.selection?;
+        if sel.anchor == sel.head {
+            return None;
+        }
+        let screen = self.parser.screen();
+        let (rows, cols) = screen.size();
+        let ((sr, sc), (er, ec)) = sel.normalized();
+        let er = er.min(rows.get().saturating_sub(1));
+        let cols_max = cols.get();
+        let mut lines = Vec::new();
+        for row in sr..=er {
+            let start_c = if row == sr { sc } else { 0 };
+            let end_c = if row == er {
+                ec.min(cols_max.saturating_sub(1))
+            } else {
+                cols_max.saturating_sub(1)
+            };
+            let mut line = String::new();
+            for col in start_c..=end_c {
+                let Some(cell) = screen.cell(row, col) else {
+                    continue;
+                };
+                if cell.is_wide_continuation() {
+                    continue;
+                }
+                let ch = cell.contents();
+                if ch.is_empty() {
+                    line.push(' ');
+                } else {
+                    line.push_str(ch);
+                }
+            }
+            lines.push(line.trim_end().to_owned());
+        }
+        let text = lines.join("\n");
+        (!text.is_empty()).then_some(text)
     }
 
     pub(crate) fn process(&mut self, bytes: &[u8]) {
@@ -127,7 +226,14 @@ impl TerminalEmulator {
                 }
 
                 let is_cursor = show_cursor && row == cur_row && col == cur_col;
-                let style = cell_highlight(cell, is_cursor, p, default_fg, default_bg);
+                let is_selected = self
+                    .selection
+                    .is_some_and(|s| s.anchor != s.head && s.contains(row, col));
+                let mut style = cell_highlight(cell, is_cursor, p, default_fg, default_bg);
+                if is_selected {
+                    let s = style.get_or_insert_with(HighlightStyle::default);
+                    s.background_color = Some(rgba(with_alpha(p.primary, 0x4A)).into());
+                }
                 if cur_style != style {
                     if let Some(prev) = cur_style.take() {
                         highlights.push((run_start..start, prev));
@@ -311,5 +417,27 @@ mod tests {
         emu.resize(8, 50);
         assert_eq!(emu.rows, 8);
         assert_eq!(emu.cols, 50);
+    }
+
+    #[test]
+    fn cell_selection_extracts_single_multiline_and_reversed_ranges() {
+        let mut emu = TerminalEmulator::new(6, 40);
+        emu.process(b"Hello World\r\nSecond line\r\nThird line");
+
+        // Single-click (empty selection) yields None so Ctrl+C stays SIGINT.
+        emu.start_selection(0, 2);
+        assert_eq!(emu.selected_text(), None);
+
+        // Single line drag.
+        emu.update_selection(0, 4);
+        assert_eq!(emu.selected_text().as_deref(), Some("llo"));
+
+        // Reversed multiline drag trims trailing spaces per row.
+        emu.start_selection(1, 5);
+        emu.update_selection(0, 6);
+        assert_eq!(emu.selected_text().as_deref(), Some("World\nSecond"));
+
+        assert!(emu.clear_selection());
+        assert_eq!(emu.selected_text(), None);
     }
 }

@@ -543,6 +543,40 @@ fn composer_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -
 
 fn workspace_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> Div {
     let mut rows: Vec<Div> = Vec::new();
+    let current_shell = shell.state.prefs.terminal_shell.clone();
+    let shells = crate::frontend::panels::terminal::pty::available_shells();
+    let shell_chips =
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(rem(4.0))
+            .children(shells.into_iter().enumerate().map(|(idx, (exe, label))| {
+                let selected = current_shell == exe;
+                let exe_owned = exe.to_owned();
+                button(
+                    ("set-term-shell", idx),
+                    p,
+                    if selected {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Outline
+                    },
+                    ButtonSize::Micro,
+                    Some(label),
+                    None,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.prefs.terminal_shell = exe_owned.clone();
+                    this.save_prefs(cx);
+                }))
+            }));
+    rows.push(setting_row(
+        p,
+        "Default terminal shell",
+        "Used when opening new live terminal tabs (existing tabs keep their shell and cwd).",
+        shell_chips,
+    ));
 
     if shell.state.prefs.projects.is_empty() {
         rows.push(setting_row(

@@ -453,6 +453,9 @@ impl AppShell {
         let mut usage = UsageState::default();
         let mut extensions = ExtensionsState::default();
         let mut terminal = TerminalDrawerState::default();
+        if state.prefs.terminal_height >= crate::frontend::panels::terminal::TERMINAL_MIN_HEIGHT {
+            terminal.height = state.prefs.terminal_height;
+        }
         if let Some(scenario) = preview_scenario {
             populate_composer_fixtures(scenario, &mut composer);
             populate_usage_fixtures(scenario, &mut usage);
@@ -750,8 +753,9 @@ impl Render for AppShell {
                     }
                     if this.resizing_terminal {
                         this.resizing_terminal = false;
+                        this.state.prefs.terminal_height = this.terminal.height;
                         this.resize_active_live_terminal(window);
-                        cx.notify();
+                        this.save_prefs(cx);
                     }
                     this.finish_transcript_scrollbar(cx);
                 }),

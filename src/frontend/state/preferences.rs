@@ -123,6 +123,8 @@ pub(crate) struct Preferences {
     pub reduced_motion: bool,
     #[serde(default = "default_true")]
     pub enter_sends: bool,
+    pub terminal_height: u16,
+    pub terminal_shell: String,
     pub left_width: u16,
     pub ui_scale_percent: u16,
     pub projects: Vec<PathBuf>,
@@ -149,6 +151,8 @@ impl Default for Preferences {
             navigation: true,
             reduced_motion: false,
             enter_sends: true,
+            terminal_height: 0,
+            terminal_shell: String::new(),
             left_width: SIDEBAR_DEFAULT_WIDTH,
             ui_scale_percent: UI_SCALE_DEFAULT,
             projects: Vec::new(),

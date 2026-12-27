@@ -14,8 +14,9 @@ pub(crate) mod grid;
 pub(crate) mod pty;
 
 use gpui::{
-    AnimationExt, ClipboardItem, Context, Div, Focusable, KeyDownEvent, ScrollDelta, ScrollEvent,
-    SharedString, Window, div, prelude::*, px, rgba,
+    AnimationExt, Bounds, ClipboardItem, Context, Div, Focusable, KeyDownEvent, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Window,
+    canvas, div, prelude::*, px, rgba,
 };
 
 use crate::frontend::{
@@ -84,6 +85,8 @@ pub(crate) struct TerminalDrawerState {
     pub tabs: Vec<TerminalTab>,
     pub active_tab_id: String,
     pub hovered_tab_id: Option<String>,
+    pub last_grid_bounds: Option<Bounds<Pixels>>,
+    pub selecting: bool,
     tab_seq: usize,
 }
 
@@ -112,9 +115,30 @@ impl Default for TerminalDrawerState {
             }],
             active_tab_id: initial_id,
             hovered_tab_id: None,
+            last_grid_bounds: None,
+            selecting: false,
             tab_seq: 1,
         }
     }
+}
+
+fn point_to_cell(
+    pos: Point<Pixels>,
+    bounds: Bounds<Pixels>,
+    rem_px: f32,
+    rows: u16,
+    cols: u16,
+) -> (u16, u16) {
+    let scale = rem_px / 16.0;
+    let pad_x = 12.0 * scale;
+    let pad_y = 8.0 * scale;
+    let cell_h = (17.0 * scale).max(1.0);
+    let cell_w = (7.2 * scale).max(1.0);
+    let rel_x = (f32::from(pos.x) - f32::from(bounds.origin.x) - pad_x).max(0.0);
+    let rel_y = (f32::from(pos.y) - f32::from(bounds.origin.y) - pad_y).max(0.0);
+    let col = ((rel_x / cell_w).floor() as u16).min(cols.saturating_sub(1));
+    let row = ((rel_y / cell_h).floor() as u16).min(rows.saturating_sub(1));
+    (row, col)
 }
 
 impl TerminalDrawerState {
@@ -563,6 +587,7 @@ pub(crate) fn terminal_drawer(
         drawer = drawer.child(
             div()
                 .id("terminal-live-surface")
+                .relative()
                 .track_focus(&shell.terminal_focus)
                 .flex_1()
                 .min_h_0()
@@ -571,11 +596,62 @@ pub(crate) fn terminal_drawer(
                 .px(rem(12.0))
                 .py(rem(8.0))
                 .cursor_text()
+                .child({
+                    let entity = cx.entity().clone();
+                    canvas(
+                        move |bounds, _, cx| {
+                            entity.update(cx, |this, _| {
+                                this.terminal.last_grid_bounds = Some(bounds);
+                            });
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0()
+                })
                 .on_mouse_down(
                     gpui::MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
+                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                         this.terminal_focus.focus(window, cx);
+                        if let Some(bounds) = this.terminal.last_grid_bounds
+                            && let Some(tab) = this.terminal.active_tab_mut()
+                            && let Some(live) = &mut tab.live
+                        {
+                            let (r, c) = point_to_cell(
+                                ev.position,
+                                bounds,
+                                f32::from(window.rem_size()),
+                                live.emulator.rows,
+                                live.emulator.cols,
+                            );
+                            live.emulator.start_selection(r, c);
+                            this.terminal.selecting = true;
+                        }
                         cx.notify();
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                    if this.terminal.selecting
+                        && let Some(bounds) = this.terminal.last_grid_bounds
+                        && let Some(tab) = this.terminal.active_tab_mut()
+                        && let Some(live) = &mut tab.live
+                    {
+                        let (r, c) = point_to_cell(
+                            ev.position,
+                            bounds,
+                            f32::from(window.rem_size()),
+                            live.emulator.rows,
+                            live.emulator.cols,
+                        );
+                        if live.emulator.update_selection(r, c) {
+                            cx.notify();
+                        }
+                    }
+                }))
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, _| {
+                        this.terminal.selecting = false;
                     }),
                 )
                 .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
@@ -602,12 +678,32 @@ pub(crate) fn terminal_drawer(
                         return;
                     }
 
-                    // Ctrl+Shift+C copies visible buffer text.
+                    // Smart Ctrl+C: copy active selection without sending SIGINT.
+                    if mods.control
+                        && !mods.shift
+                        && !mods.alt
+                        && key.eq_ignore_ascii_case("c")
+                        && let Some(tab) = this.terminal.active_tab_mut()
+                        && let Some(live) = &mut tab.live
+                        && let Some(txt) = live.emulator.selected_text()
+                    {
+                        live.emulator.clear_selection();
+                        cx.write_to_clipboard(ClipboardItem::new_string(txt));
+                        this.push_toast(ToastTone::Info, "Copied selection", None, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+
+                    // Ctrl+Shift+C copies selection if present, else visible buffer text.
                     if mods.control && mods.shift && !mods.alt && key.eq_ignore_ascii_case("c") {
                         if let Some(tab) = this.terminal.active_tab()
                             && let Some(live) = &tab.live
                         {
-                            let txt = live.emulator.visible_text();
+                            let txt = live
+                                .emulator
+                                .selected_text()
+                                .unwrap_or_else(|| live.emulator.visible_text());
                             cx.write_to_clipboard(ClipboardItem::new_string(txt));
                             this.push_toast(ToastTone::Info, "Copied terminal output", None, cx);
                         }
