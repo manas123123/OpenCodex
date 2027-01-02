@@ -203,3 +203,19 @@ pub(crate) enum Event {
     Notice(String),
     Disconnected(String),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_version_gate_accepts_0_172_through_0_180_and_rejects_old_or_major() {
+        assert!(is_supported_codex_version("codex-cli 0.172.0"));
+        assert!(is_supported_codex_version("codex-cli 0.180.0"));
+        assert!(is_supported_codex_version("codex-cli 0.180.0-alpha.5.1"));
+        assert!(is_supported_codex_version("  codex-cli 0.199.3  "));
+        assert!(!is_supported_codex_version("codex-cli 0.171.9"));
+        assert!(!is_supported_codex_version("codex-cli 1.0.0"));
+        assert!(!is_supported_codex_version("unknown"));
+    }
+}

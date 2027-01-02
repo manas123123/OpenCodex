@@ -855,4 +855,9 @@ mod tests {
             PrimaryActionMode::Send
         );
     }
+
+    #[test]
+    fn composer_state_defaults_to_read_only() {
+        assert!(matches!(ComposerState::default().access, Access::ReadOnly));
+    }
 }

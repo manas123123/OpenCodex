@@ -1443,4 +1443,12 @@ mod tests {
             .collect();
         assert_eq!(manual_ids, vec!["t3", "t1", "t2"]);
     }
+
+    #[test]
+    fn project_key_strips_windows_verbatim_prefix() {
+        let plain = project_key(Path::new(r"C:\Users\dev\OpenCodex"));
+        let verbatim = project_key(Path::new(r"\\?\C:\Users\dev\OpenCodex"));
+        assert_eq!(plain, verbatim);
+        assert!(!verbatim.starts_with("//?/"));
+    }
 }

@@ -517,4 +517,32 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn format_tokens_formats_billions_and_cadence_handles_equal_resets() {
+        assert_eq!(format_tokens(4_014_270_000), "4.01B");
+        assert_eq!(format_tokens(1_240_000), "1.24M");
+        let now = 1_700_000_000;
+        let equal = RateLimitGroup {
+            name: "Codex".into(),
+            windows: vec![
+                RateWindowDisplay {
+                    label: "5-hour window".into(),
+                    used_percent: 10.0,
+                    duration_minutes: Some(300),
+                    resets_at: Some(now + 3600),
+                    reset_label: String::new(),
+                },
+                RateWindowDisplay {
+                    label: "Weekly window".into(),
+                    used_percent: 20.0,
+                    duration_minutes: Some(10_080),
+                    resets_at: Some(now + 3600),
+                    reset_label: String::new(),
+                },
+            ],
+        };
+        let label = estimate_shorter_resets_before_longer(&equal, now).unwrap();
+        assert!(label.contains("~0 5h"), "unexpected label: {label}");
+    }
 }

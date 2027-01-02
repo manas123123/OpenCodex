@@ -398,4 +398,25 @@ mod tests {
             "expected OPENCODEX_PTY_OK in PTY output, got: {collected:?}"
         );
     }
+
+    #[test]
+    fn encode_keystroke_handles_ctrl_space_altgr_and_function_keys() {
+        assert_eq!(
+            encode_keystroke("space", None, true, false, false, false),
+            Some(vec![0x00])
+        );
+        // Windows AltGr sets both ctrl and alt; must NOT prepend ESC (0x1B).
+        assert_eq!(
+            encode_keystroke("q", Some("@"), true, true, false, false),
+            Some(b"@".to_vec())
+        );
+        assert_eq!(
+            encode_keystroke("left", None, true, false, false, false),
+            Some(b"\x1b[1;5D".to_vec())
+        );
+        assert_eq!(
+            encode_keystroke("f5", None, false, false, false, false),
+            Some(b"\x1b[15~".to_vec())
+        );
+    }
 }

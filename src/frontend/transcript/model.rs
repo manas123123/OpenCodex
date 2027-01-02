@@ -615,4 +615,11 @@ mod tests {
             Some("item-3")
         );
     }
+
+    #[test]
+    fn count_diff_stats_matches_parse_unified_diff() {
+        let sample = "--- a/x.rs\n+++ b/x.rs\n@@ -1,3 +1,4 @@\n ctx\n-old\n+new1\n+new2\n";
+        let (_, stats) = parse_unified_diff(sample);
+        assert_eq!(count_diff_stats(sample), (stats.additions, stats.deletions));
+    }
 }

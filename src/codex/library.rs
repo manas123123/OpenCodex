@@ -249,4 +249,19 @@ mod tests {
         assert_eq!(method, "plugin/install");
         assert_eq!(params["remoteMarketplaceName"], "trusted-catalog");
     }
+
+    #[test]
+    fn mcp_server_parse_extracts_sorted_tool_names_and_counts() {
+        let items = Library::Mcp
+            .parse(&json!({"data":[{
+                "name":"codex_apps",
+                "authStatus":"bearerToken",
+                "tools":{"zeta":{},"alpha":{}}
+            }]}))
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].description, "2 tools");
+        assert_eq!(items[0].status, "bearerToken");
+        assert_eq!(items[0].tools, vec!["alpha", "zeta"]);
+    }
 }
