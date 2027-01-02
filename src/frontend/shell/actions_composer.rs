@@ -172,6 +172,11 @@ impl AppShell {
     }
 
     pub(crate) fn is_active_turn_running(&self) -> bool {
+        if let Some(id) = self.state.selected_thread.as_deref()
+            && self.live.active_turns.contains_key(id)
+        {
+            return true;
+        }
         self.active_transcript().is_some_and(|t| {
             t.items.iter().any(|item| {
                 matches!(
@@ -180,6 +185,12 @@ impl AppShell {
                         streaming: true,
                         ..
                     } | TranscriptItem::WorkGroup { running: true, .. }
+                        | TranscriptItem::ActivityCard {
+                            entry: crate::frontend::transcript::model::WorkEntry {
+                                status: crate::frontend::transcript::model::EntryStatus::Running,
+                                ..
+                            }
+                        }
                 )
             })
         })

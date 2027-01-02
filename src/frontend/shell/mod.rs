@@ -784,7 +784,8 @@ impl Render for AppShell {
             .font_family(FONT_SANS)
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                let x = f32::from(event.position.x);
+                let scale = (f32::from(this.state.prefs.ui_scale_percent) / 100.0).max(0.5);
+                let x = f32::from(event.position.x) / scale;
                 if this.resizing_sidebar {
                     if should_collapse_sidebar_drag(x) {
                         this.state.prefs.navigation = false;
@@ -799,15 +800,15 @@ impl Render for AppShell {
                         }
                     }
                 } else if this.resizing_right_panel {
-                    let total_w = f32::from(window.bounds().size.width);
+                    let total_w = f32::from(window.bounds().size.width) / scale;
                     let next = clamp_right_panel_width(total_w - x);
                     if next != this.right_panel.width {
                         this.right_panel.width = next;
                         cx.notify();
                     }
                 } else if this.resizing_terminal {
-                    let y = f32::from(event.position.y);
-                    let total_h = f32::from(window.bounds().size.height);
+                    let y = f32::from(event.position.y) / scale;
+                    let total_h = f32::from(window.bounds().size.height) / scale;
                     let next = clamp_terminal_height(total_h - y, total_h);
                     if next != this.terminal.height {
                         this.terminal.height = next;
@@ -982,7 +983,7 @@ impl Render for AppShell {
                     .id("right-panel-overlay-sheet")
                     .occlude()
                     .absolute()
-                    .top_0()
+                    .top(rem(52.0))
                     .bottom_0()
                     .right_0()
                     .child(panels::right_panel(self, cx, &p));
@@ -1012,6 +1013,7 @@ impl Render for AppShell {
                 root.child(
                     div()
                         .id("popover-dismiss-layer")
+                        .occlude()
                         .absolute()
                         .inset_0()
                         .on_mouse_down(

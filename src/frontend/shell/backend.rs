@@ -599,7 +599,11 @@ impl AppShell {
                     Library::Account => {
                         if let Some(first) = entries.into_iter().next() {
                             self.usage.account_label = Some(first.name);
-                            self.usage.plan_label = Some(first.status);
+                            self.usage.plan_label = if first.description.trim().is_empty() {
+                                None
+                            } else {
+                                Some(first.description)
+                            };
                         }
                     }
                 }

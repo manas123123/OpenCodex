@@ -180,9 +180,11 @@ impl UsageState {
     }
 }
 
-/// Formats compact token counts (`842`, `42.8k`, `1.24M`).
+/// Formats compact token counts (`842`, `42.8k`, `1.24M`, `4.01B`).
 pub(crate) fn format_tokens(count: u64) -> String {
-    if count >= 1_000_000 {
+    if count >= 1_000_000_000 {
+        format!("{:.2}B", count as f64 / 1_000_000_000.0)
+    } else if count >= 1_000_000 {
         format!("{:.2}M", count as f64 / 1_000_000.0)
     } else if count >= 10_000 {
         format!("{:.1}k", count as f64 / 1_000.0)
@@ -343,7 +345,7 @@ pub(crate) fn estimate_shorter_resets_before_longer(
     let long_reset = longer.resets_at?;
     let short_secs = (short_mins as i64).saturating_mul(60);
 
-    let count = if long_reset <= now_s || short_reset > long_reset {
+    let count = if long_reset <= now_s || short_reset >= long_reset {
         0
     } else {
         let remaining_after = long_reset.saturating_sub(short_reset.max(now_s));

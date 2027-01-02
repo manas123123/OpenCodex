@@ -280,7 +280,7 @@ fn variant_colors(variant: ButtonVariant, p: &Palette) -> VariantColors {
                 p.popover
             },
             hover_bg: if p.is_dark {
-                with_alpha(p.input, 0xA3)
+                p.accent
             } else {
                 with_alpha(p.accent, 0x80)
             },
@@ -292,7 +292,11 @@ fn variant_colors(variant: ButtonVariant, p: &Palette) -> VariantColors {
         },
         ButtonVariant::Secondary => VariantColors {
             bg: p.secondary,
-            hover_bg: with_alpha(p.secondary, 0xE6),
+            hover_bg: if p.is_dark {
+                with_alpha(p.foreground, 0x1A)
+            } else {
+                with_alpha(p.secondary, 0xE6)
+            },
             border: 0x0000_0000,
             hover_border: 0x0000_0000,
             text: p.secondary_foreground,
@@ -421,7 +425,11 @@ pub(crate) fn button(
                     d.active(|s| s.opacity(0.86))
                 })
                 .when(variant == ButtonVariant::Secondary, |d| {
-                    let pressed_bg = with_alpha(colors.bg, 0xCC);
+                    let pressed_bg = if palette.is_dark {
+                        with_alpha(palette.foreground, 0x12)
+                    } else {
+                        with_alpha(colors.bg, 0xCC)
+                    };
                     d.active(move |s| s.bg(rgba(pressed_bg)).opacity(0.94))
                 })
         });
@@ -429,10 +437,10 @@ pub(crate) fn button(
     if !disabled {
         match variant {
             ButtonVariant::Default => {
-                el = el.shadow(palette.filled_button_shadows(palette.primary >> 8));
+                el = el.shadow(palette.filled_button_shadows(palette.primary));
             }
             ButtonVariant::Destructive => {
-                el = el.shadow(palette.filled_button_shadows(palette.error >> 8));
+                el = el.shadow(palette.filled_button_shadows(palette.error));
             }
             ButtonVariant::Outline | ButtonVariant::DestructiveOutline => {
                 el = el.shadow(palette.control_shadows());

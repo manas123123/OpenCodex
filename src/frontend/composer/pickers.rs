@@ -376,6 +376,8 @@ pub(crate) fn model_effort_popover(
         .id("composer-model-effort-popover")
         .occlude()
         .w(rem(336.0))
+        .max_h(rem(360.0))
+        .overflow_y_scroll()
         .p(rem(8.0))
         .gap(rem(8.0))
         .child(

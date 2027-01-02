@@ -107,7 +107,7 @@ pub(crate) fn usage_full_view(
                                         .text_size(TypeScale::XS)
                                         .text_color(rgba(p.muted_foreground))
                                         .child(format!(
-                                            "Active thread: {thread_title} · Updated {}",
+                                            "Active thread: {thread_title} · {}",
                                             shell.usage.last_refreshed
                                         )),
                                 ),
@@ -762,7 +762,7 @@ fn local_history_card(
                                 .with_spring(
                                     SharedString::from(format!("usage-bar-{}-{i}", range.label())),
                                     spring_f32(Springs::METER, bar_h, reduced_motion),
-                                    |el, h| el.h(px(h.max(2.0))),
+                                    |el, h| el.h(rem(h.max(2.0))),
                                 ),
                         )
                         .child(

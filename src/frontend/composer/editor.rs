@@ -363,6 +363,7 @@ impl ComposerEditor {
 
         if key == "escape" {
             cx.emit(ComposerEditorEvent::Escape);
+            cx.stop_propagation();
             return;
         }
 
@@ -387,14 +388,13 @@ impl ComposerEditor {
                     return;
                 }
                 "c" => {
-                    let copied = if self.has_selection() {
+                    if self.has_selection() {
                         let (s, e) = self.selection_range();
-                        self.value[s..e].to_owned()
-                    } else {
-                        self.value.clone()
-                    };
-                    cx.write_to_clipboard(ClipboardItem::new_string(copied));
-                    cx.stop_propagation();
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            self.value[s..e].to_owned(),
+                        ));
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 "x" if !self.disabled => {
@@ -605,7 +605,9 @@ impl ComposerEditor {
                 cx.stop_propagation();
             }
             _ => {
-                if let Some(ch) = event.keystroke.key_char.as_deref() {
+                if !event.prefer_character_input
+                    && let Some(ch) = event.keystroke.key_char.as_deref()
+                {
                     self.insert(ch, cx);
                     cx.stop_propagation();
                 }
