@@ -33,22 +33,9 @@
       font-family: var(--sans);
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
-      position: relative;
-      overflow-x: hidden;
-    }
-
-    #halftone-bg {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 0;
-      pointer-events: none;
-    }
-
-    main, footer {
-      position: relative;
-      z-index: 1;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 50% -15%, rgba(59, 130, 246, 0.14), transparent 65%);
+      background-repeat: no-repeat;
     }
 
     .container {
@@ -502,7 +489,6 @@
   </style>
 </head>
 <body>
-  <canvas id="halftone-bg" aria-hidden="true"></canvas>
   <header>
     <div class="container nav-inner">
       <a class="brand" href="#">
@@ -660,126 +646,5 @@ codex login</pre>
       <a href="https://github.com/manas123123/OpenCodex/blob/main/THIRD_PARTY_NOTICES.md">Third-Party Notices</a>
     </div>
   </footer>
-
-  <script>
-    (() => {
-      const canvas = document.getElementById("halftone-bg");
-      if (!canvas) return;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const spacing = 14;
-      const maxDotRadius = 5.9;
-      const orbMaxRadius = 2.6;
-
-      let width = 0;
-      let height = 0;
-      let dpr = 1;
-      let rafId = null;
-      let lastFrame = 0;
-      let phase = 0;
-
-      function resize() {
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
-        width = window.innerWidth;
-        height = window.innerHeight;
-        canvas.width = Math.floor(width * dpr);
-        canvas.height = Math.floor(height * dpr);
-        canvas.style.width = width + "px";
-        canvas.style.height = height + "px";
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        draw(phase);
-      }
-
-      function draw(t) {
-        ctx.clearRect(0, 0, width, height);
-
-        const orbX = width * 0.56;
-        const orbY = height * 0.24;
-        const orbRadius = Math.min(Math.max(width * 0.11, 95), 145);
-        const orbRadiusSq = orbRadius * orbRadius;
-
-        const rows = Math.ceil(height / spacing) + 1;
-        const cols = Math.ceil(width / spacing) + 2;
-
-        ctx.fillStyle = "rgba(14, 148, 178, 0.9)";
-        ctx.beginPath();
-
-        for (let row = 0; row < rows; row++) {
-          const y = row * spacing;
-          const xOffset = (row % 2) * (spacing * 0.5);
-
-          for (let col = -1; col < cols; col++) {
-            const x = col * spacing + xOffset;
-            const nx = x / Math.max(width, 1);
-
-            // Flowing lower halftone wave crest matching reference silhouette.
-            const crestY =
-              height * 0.54 +
-              Math.sin(nx * Math.PI * 1.45 - 0.55 + t * 0.55) * (height * 0.085) +
-              Math.sin(nx * Math.PI * 2.6 + 1.1 - t * 0.35) * (height * 0.03);
-
-            let r = 0;
-            if (y > crestY - spacing * 0.5) {
-              const depth = (y - crestY) / Math.max(height - crestY, 1);
-              const clamped = Math.max(0, Math.min(1, depth * 1.18));
-              const waveDot = Math.pow(clamped, 0.88) * maxDotRadius;
-              if (waveDot > r) r = waveDot;
-            }
-
-            // Subtle upper circular halftone orb.
-            const dx = x - orbX;
-            const dy = y - orbY;
-            const distSq = dx * dx + dy * dy;
-            if (distSq < orbRadiusSq) {
-              const falloff = 1 - Math.sqrt(distSq) / orbRadius;
-              const orbDot = Math.pow(falloff, 1.35) * orbMaxRadius;
-              if (orbDot > r) r = orbDot;
-            }
-
-            if (r > 0.35) {
-              ctx.moveTo(x + r, y);
-              ctx.arc(x, y, r, 0, Math.PI * 2);
-            }
-          }
-        }
-
-        ctx.fill();
-      }
-
-      function tick(now) {
-        if (document.hidden) {
-          rafId = null;
-          return;
-        }
-        if (now - lastFrame >= 33) {
-          const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.1) : 0;
-          lastFrame = now;
-          phase += dt;
-          draw(phase);
-        }
-        rafId = requestAnimationFrame(tick);
-      }
-
-      function startLoop() {
-        if (reduceMotion || document.hidden || rafId !== null) return;
-        lastFrame = 0;
-        rafId = requestAnimationFrame(tick);
-      }
-
-      resize();
-      window.addEventListener("resize", resize);
-      document.addEventListener("visibilitychange", () => {
-        if (document.hidden && rafId !== null) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        } else {
-          startLoop();
-        }
-      });
-      startLoop();
-    })();
-  </script>
 </body>
 </html>
