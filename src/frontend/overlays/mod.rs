@@ -106,7 +106,7 @@ pub(crate) fn toast_stack(
     let mut stack = div()
         .id("toast-stack")
         .absolute()
-        .bottom(rem(16.0))
+        .top(rem(60.0))
         .right(rem(16.0))
         .w(rem(340.0))
         .flex()

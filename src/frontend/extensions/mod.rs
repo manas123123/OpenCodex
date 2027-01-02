@@ -444,8 +444,17 @@ fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyEle
     for (idx, server) in servers.into_iter().enumerate() {
         let id = server.id.clone();
         let expanded = shell.extensions.expanded_mcp_id.as_deref() == Some(server.id.as_str());
-        let ok = server.auth_status.eq_ignore_ascii_case("connected")
-            || server.auth_status.eq_ignore_ascii_case("ready");
+        let status_lower = server.auth_status.to_ascii_lowercase();
+        let status_variant = if matches!(
+            status_lower.as_str(),
+            "connected" | "ready" | "authenticated" | "oauth" | "bearertoken"
+        ) {
+            BadgeVariant::Success
+        } else if status_lower == "unsupported" || status_lower == "unknown" {
+            BadgeVariant::Secondary
+        } else {
+            BadgeVariant::Warning
+        };
         let tool_count = server.tools.len();
 
         let focus_ring = p.focus_ring_inset();
@@ -491,11 +500,7 @@ fn mcp_list(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> AnyEle
                                 )
                                 .child(badge(
                                     p,
-                                    if ok {
-                                        BadgeVariant::Success
-                                    } else {
-                                        BadgeVariant::Warning
-                                    },
+                                    status_variant,
                                     BadgeSize::Sm,
                                     server.auth_status.clone(),
                                     None,

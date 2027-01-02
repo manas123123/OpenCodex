@@ -34,32 +34,39 @@ pub(crate) enum Block {
     Rule,
 }
 
-type CacheEntry = (String, usize, Rc<[Block]>);
+type CacheEntry = (String, usize, u64, Rc<[Block]>);
+
+fn text_hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
+}
 
 #[derive(Default)]
 pub(crate) struct MarkdownCache(RefCell<VecDeque<CacheEntry>>);
 
 impl MarkdownCache {
-    pub(crate) fn parse_cached(&self, key: &str, text: &str, streaming: bool) -> Rc<[Block]> {
+    pub(crate) fn parse_cached(&self, key: &str, text: &str, _streaming: bool) -> Rc<[Block]> {
         let len = text.len();
-        if streaming {
-            return Rc::from(parse_markdown(text));
-        }
+        let hash = text_hash(text);
         let mut entries = self.0.borrow_mut();
-        if let Some(pos) = entries
-            .iter()
-            .position(|(k, cached_len, _)| k == key && *cached_len == len)
-        {
-            let item = entries.remove(pos).unwrap();
-            let blocks = item.2.clone();
-            entries.push_back(item);
-            return blocks;
+        if let Some(pos) = entries.iter().position(|(k, _, _, _)| k == key) {
+            let existing = &entries[pos];
+            if existing.1 == len && existing.2 == hash {
+                let item = entries.remove(pos).unwrap();
+                let blocks = item.3.clone();
+                entries.push_back(item);
+                return blocks;
+            }
+            // Replace existing slot in-place when content updates (e.g. streaming).
+            entries.remove(pos);
         }
         let blocks: Rc<[Block]> = Rc::from(parse_markdown(text));
         if entries.len() >= CACHE_CAPACITY {
             entries.pop_front();
         }
-        entries.push_back((key.to_owned(), len, blocks.clone()));
+        entries.push_back((key.to_owned(), len, hash, blocks.clone()));
         blocks
     }
 }

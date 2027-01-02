@@ -122,7 +122,7 @@ pub(crate) fn proposed_plan_card(
                         })
                         .child(
                             button(
-                                ("copy-plan", id.len()),
+                                SharedString::from(format!("copy-plan:{id}")),
                                 p,
                                 ButtonVariant::Outline,
                                 ButtonSize::Xs,
@@ -176,7 +176,7 @@ pub(crate) fn proposed_plan_card(
                     let rm = shell.state.prefs.reduced_motion;
                     slot.child(
                         button(
-                            ("toggle-plan", id.len()),
+                            SharedString::from(format!("toggle-plan:{id}")),
                             p,
                             ButtonVariant::Outline,
                             ButtonSize::Xs,
@@ -208,7 +208,7 @@ pub(crate) fn proposed_plan_card(
                             .gap(rem(6.0))
                             .child(
                                 button(
-                                    ("dismiss-plan", id.len()),
+                                    SharedString::from(format!("dismiss-plan:{id}")),
                                     p,
                                     ButtonVariant::Outline,
                                     ButtonSize::Xs,
@@ -228,7 +228,7 @@ pub(crate) fn proposed_plan_card(
                             )
                             .child(
                                 button(
-                                    ("implement-plan", id.len()),
+                                    SharedString::from(format!("implement-plan:{id}")),
                                     p,
                                     ButtonVariant::Default,
                                     ButtonSize::Xs,

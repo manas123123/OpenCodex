@@ -362,7 +362,11 @@ fn pending_user_input_panel(
 
     if approval.expanded {
         let mut options_col = div().flex().flex_col().gap(px(2.0)).mt(rem(6.0));
-        let hover_bg = with_alpha(p.muted, if p.is_dark { 0xFF } else { 0xCC });
+        let hover_bg = if p.is_dark {
+            p.accent
+        } else {
+            with_alpha(p.muted, 0xCC)
+        };
 
         for (idx, opt) in question.options.iter().enumerate() {
             let selected =

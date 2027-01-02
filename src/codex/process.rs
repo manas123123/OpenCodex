@@ -117,7 +117,16 @@ impl Client {
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::current_dir().ok())
             .and_then(|path| path.canonicalize().ok().filter(|path| path.is_dir()))
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| {
+                let s = path.to_string_lossy();
+                if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+                    format!(r"\\{rest}")
+                } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+                    rest.to_owned()
+                } else {
+                    s.into_owned()
+                }
+            })
             .unwrap_or_default();
         let (commands, input) = mpsc::sync_channel(256);
         let (events, event_rx) = async_channel::bounded(256);
@@ -265,11 +274,11 @@ fn run(input: Receiver<Input>, sender: SyncSender<Input>, events: EventSender<Ev
             return;
         }
     };
-    if version != SUPPORTED_VERSION {
+    if !super::is_supported_codex_version(&version) {
         emit(
             &events,
             Event::Disconnected(format!(
-                "Unsupported Codex version: {version}; expected {SUPPORTED_VERSION} (schema {})",
+                "Unsupported Codex version: {version}; expected {SUPPORTED_VERSION}+ (< 1.0.0, baseline schema {})",
                 &SCHEMA_SHA256[..12]
             )),
         );
@@ -472,6 +481,8 @@ fn run(input: Receiver<Input>, sender: SyncSender<Input>, events: EventSender<Ev
     }
     let _ = child.kill();
     let _ = child.wait();
+    #[cfg(windows)]
+    drop(_job);
     drop(input);
     let _ = reader.join();
 }

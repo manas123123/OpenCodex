@@ -13,6 +13,7 @@ pub(crate) struct LibraryEntry {
     pub name: String,
     pub description: String,
     pub status: String,
+    pub tools: Vec<String>,
     pub action: Option<LibraryAction>,
 }
 
@@ -158,12 +159,21 @@ impl Library {
                         .as_str()
                         .unwrap_or("Unknown")
                         .to_owned();
-                    let tools = server["tools"].as_object().map_or(0, |tools| tools.len());
-                    let description = format!("{tools} tool{}", if tools == 1 { "" } else { "s" });
+                    let mut tools: Vec<String> = server["tools"]
+                        .as_object()
+                        .map(|map| map.keys().take(200).cloned().collect())
+                        .unwrap_or_default();
+                    tools.sort();
+                    let tool_count = server["tools"].as_object().map_or(0, |t| t.len());
+                    let description = format!(
+                        "{tool_count} tool{}",
+                        if tool_count == 1 { "" } else { "s" }
+                    );
                     Some(LibraryEntry {
                         name,
                         description,
                         status,
+                        tools,
                         action: None,
                     })
                 })
@@ -181,6 +191,7 @@ impl Library {
                     name: name.into(),
                     description: account["planType"].as_str().unwrap_or_default().to_owned(),
                     status: "Connected".into(),
+                    tools: Vec::new(),
                     action: None,
                 }])
             }
@@ -208,6 +219,7 @@ fn entry(value: &Value, status: &str, action: Option<LibraryAction>) -> Option<L
         name: name.chars().take(150).collect(),
         description: description.chars().take(768).collect(),
         status: status.into(),
+        tools: Vec::new(),
         action,
     })
 }
@@ -236,5 +248,20 @@ mod tests {
         let (_, method, params) = items[2].action.clone().unwrap().request();
         assert_eq!(method, "plugin/install");
         assert_eq!(params["remoteMarketplaceName"], "trusted-catalog");
+    }
+
+    #[test]
+    fn mcp_server_parse_extracts_sorted_tool_names_and_counts() {
+        let items = Library::Mcp
+            .parse(&json!({"data":[{
+                "name":"codex_apps",
+                "authStatus":"bearerToken",
+                "tools":{"zeta":{},"alpha":{}}
+            }]}))
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].description, "2 tools");
+        assert_eq!(items[0].status, "bearerToken");
+        assert_eq!(items[0].tools, vec!["alpha", "zeta"]);
     }
 }

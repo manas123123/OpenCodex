@@ -131,24 +131,28 @@ impl Drop for PtySession {
     }
 }
 
-/// Discovers selectable shell executables for the Settings selector.
-pub(crate) fn available_shells() -> Vec<(&'static str, &'static str)> {
-    let mut out = vec![("", "Auto")];
-    #[cfg(windows)]
-    {
-        if find_on_path("pwsh.exe") {
-            out.push(("pwsh.exe", "PowerShell 7"));
+/// Discovers selectable shell executables for the Settings selector (cached once per process).
+pub(crate) fn available_shells() -> &'static [(&'static str, &'static str)] {
+    static SHELLS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
+        std::sync::OnceLock::new();
+    SHELLS.get_or_init(|| {
+        let mut out = vec![("", "Auto")];
+        #[cfg(windows)]
+        {
+            if find_on_path("pwsh.exe") {
+                out.push(("pwsh.exe", "PowerShell 7"));
+            }
+            if find_on_path("powershell.exe") {
+                out.push(("powershell.exe", "Windows PowerShell"));
+            }
+            out.push(("cmd.exe", "CMD"));
         }
-        if find_on_path("powershell.exe") {
-            out.push(("powershell.exe", "Windows PowerShell"));
+        #[cfg(not(windows))]
+        {
+            out.push(("/bin/sh", "sh"));
         }
-        out.push(("cmd.exe", "CMD"));
-    }
-    #[cfg(not(windows))]
-    {
-        out.push(("/bin/sh", "sh"));
-    }
-    out
+        out
+    })
 }
 
 fn resolve_default_shell() -> String {
@@ -218,22 +222,40 @@ pub(crate) fn encode_keystroke(
     shift: bool,
     app_cursor: bool,
 ) -> Option<Vec<u8>> {
-    if ctrl && !alt && key.len() == 1 {
-        let ch = key.as_bytes()[0].to_ascii_lowercase();
-        if ch.is_ascii_lowercase() {
-            return Some(vec![ch - b'a' + 1]);
+    if ctrl && !alt {
+        if key == "space" {
+            return Some(vec![0x00]);
         }
-        return match ch {
-            b'@' | b' ' => Some(vec![0x00]),
-            b'[' => Some(vec![0x1B]),
-            b'\\' => Some(vec![0x1C]),
-            b']' => Some(vec![0x1D]),
-            b'^' => Some(vec![0x1E]),
-            b'_' => Some(vec![0x1F]),
-            _ => None,
-        };
+        if key == "left" {
+            return Some(b"\x1b[1;5D".to_vec());
+        }
+        if key == "right" {
+            return Some(b"\x1b[1;5C".to_vec());
+        }
+        if key == "up" {
+            return Some(b"\x1b[1;5A".to_vec());
+        }
+        if key == "down" {
+            return Some(b"\x1b[1;5B".to_vec());
+        }
+        if key.len() == 1 {
+            let ch = key.as_bytes()[0].to_ascii_lowercase();
+            if ch.is_ascii_lowercase() {
+                return Some(vec![ch - b'a' + 1]);
+            }
+            return match ch {
+                b'@' | b' ' => Some(vec![0x00]),
+                b'[' => Some(vec![0x1B]),
+                b'\\' => Some(vec![0x1C]),
+                b']' => Some(vec![0x1D]),
+                b'^' => Some(vec![0x1E]),
+                b'_' => Some(vec![0x1F]),
+                _ => None,
+            };
+        }
     }
 
+    let is_alt_gr = ctrl && alt;
     let special: Option<&[u8]> = match key {
         "enter" => Some(b"\r"),
         "backspace" => Some(b"\x7f"),
@@ -249,13 +271,25 @@ pub(crate) fn encode_keystroke(
         "delete" => Some(b"\x1b[3~"),
         "pageup" => Some(b"\x1b[5~"),
         "pagedown" => Some(b"\x1b[6~"),
+        "f1" => Some(b"\x1bOP"),
+        "f2" => Some(b"\x1bOQ"),
+        "f3" => Some(b"\x1bOR"),
+        "f4" => Some(b"\x1bOS"),
+        "f5" => Some(b"\x1b[15~"),
+        "f6" => Some(b"\x1b[17~"),
+        "f7" => Some(b"\x1b[18~"),
+        "f8" => Some(b"\x1b[19~"),
+        "f9" => Some(b"\x1b[20~"),
+        "f10" => Some(b"\x1b[21~"),
+        "f11" => Some(b"\x1b[23~"),
+        "f12" => Some(b"\x1b[24~"),
         "space" => Some(b" "),
         _ => None,
     };
 
     if let Some(seq) = special {
-        let mut out = Vec::with_capacity(seq.len() + usize::from(alt));
-        if alt {
+        let mut out = Vec::with_capacity(seq.len() + usize::from(alt && !is_alt_gr));
+        if alt && !is_alt_gr {
             out.push(0x1B);
         }
         out.extend_from_slice(seq);
@@ -265,8 +299,9 @@ pub(crate) fn encode_keystroke(
     if let Some(text) = key_char
         && !text.is_empty()
     {
-        let mut out = Vec::with_capacity(text.len() + usize::from(alt));
-        if alt {
+        // On Windows, AltGr reports ctrl=true && alt=true; never prepend ESC.
+        let mut out = Vec::with_capacity(text.len() + usize::from(alt && !is_alt_gr));
+        if alt && !is_alt_gr {
             out.push(0x1B);
         }
         out.extend_from_slice(text.as_bytes());
@@ -361,6 +396,27 @@ mod tests {
             collected.contains("OPENCODEX_PTY_OK")
                 || emu.visible_text().contains("OPENCODEX_PTY_OK"),
             "expected OPENCODEX_PTY_OK in PTY output, got: {collected:?}"
+        );
+    }
+
+    #[test]
+    fn encode_keystroke_handles_ctrl_space_altgr_and_function_keys() {
+        assert_eq!(
+            encode_keystroke("space", None, true, false, false, false),
+            Some(vec![0x00])
+        );
+        // Windows AltGr sets both ctrl and alt; must NOT prepend ESC (0x1B).
+        assert_eq!(
+            encode_keystroke("q", Some("@"), true, true, false, false),
+            Some(b"@".to_vec())
+        );
+        assert_eq!(
+            encode_keystroke("left", None, true, false, false, false),
+            Some(b"\x1b[1;5D".to_vec())
+        );
+        assert_eq!(
+            encode_keystroke("f5", None, false, false, false, false),
+            Some(b"\x1b[15~".to_vec())
         );
     }
 }

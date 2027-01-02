@@ -618,7 +618,7 @@ impl Default for ComposerState {
             catalog,
             selected_model,
             selected_effort,
-            access: Access::Workspace,
+            access: Access::ReadOnly,
             enter_sends: true,
             drafts: HashMap::new(),
             review: ReviewSetupState::default(),
@@ -854,5 +854,10 @@ mod tests {
             composer.primary_action_mode("t1", true, false),
             PrimaryActionMode::Send
         );
+    }
+
+    #[test]
+    fn composer_state_defaults_to_read_only() {
+        assert!(matches!(ComposerState::default().access, Access::ReadOnly));
     }
 }

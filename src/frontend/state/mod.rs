@@ -138,7 +138,12 @@ pub(crate) fn resolve_rename_commit(next: &str, original: &str) -> RenameCommit 
 
 /// Stable display key for a project folder (slash- and case-normalized on Windows).
 pub(crate) fn project_key(path: &Path) -> String {
-    let normalized = path.to_string_lossy().replace('\\', "/");
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let normalized = raw
+        .strip_prefix("//?/UNC/")
+        .map(|rest| format!("//{rest}"))
+        .or_else(|| raw.strip_prefix("//?/").map(str::to_owned))
+        .unwrap_or(raw);
     let is_windows_subpath = normalized.len() > 3 && normalized.as_bytes().get(1) == Some(&b':');
     let is_posix_subpath = normalized.len() > 1 && normalized.starts_with('/');
     let trimmed = if is_windows_subpath || is_posix_subpath {
@@ -1107,6 +1112,7 @@ impl AppState {
                 false
             }
             Event::Notice(msg) => {
+                self.loading_threads = false;
                 self.notice = Some(msg);
                 false
             }
@@ -1436,5 +1442,13 @@ mod tests {
             .map(|t| t.id.as_str())
             .collect();
         assert_eq!(manual_ids, vec!["t3", "t1", "t2"]);
+    }
+
+    #[test]
+    fn project_key_strips_windows_verbatim_prefix() {
+        let plain = project_key(Path::new(r"C:\Users\dev\OpenCodex"));
+        let verbatim = project_key(Path::new(r"\\?\C:\Users\dev\OpenCodex"));
+        assert_eq!(plain, verbatim);
+        assert!(!verbatim.starts_with("//?/"));
     }
 }

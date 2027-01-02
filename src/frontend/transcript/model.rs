@@ -419,6 +419,23 @@ impl TranscriptViewState {
     }
 }
 
+/// Counts unified diff additions and deletions without allocating line vectors.
+pub(crate) fn count_diff_stats(raw: &str) -> (usize, usize) {
+    let mut additions = 0usize;
+    let mut deletions = 0usize;
+    for line in raw.lines().take(500) {
+        if line.starts_with("+++") || line.starts_with("---") || line.starts_with("@@") {
+            continue;
+        }
+        if line.starts_with('+') {
+            additions += 1;
+        } else if line.starts_with('-') {
+            deletions += 1;
+        }
+    }
+    (additions, deletions)
+}
+
 /// Extracts plain text across an inclusive range of transcript items (safe for
 /// virtualized lists because it operates directly on the backing slice).
 pub(crate) fn extract_selected_items_text(
@@ -597,5 +614,12 @@ mod tests {
             view.recent_item_ids.last().map(String::as_str),
             Some("item-3")
         );
+    }
+
+    #[test]
+    fn count_diff_stats_matches_parse_unified_diff() {
+        let sample = "--- a/x.rs\n+++ b/x.rs\n@@ -1,3 +1,4 @@\n ctx\n-old\n+new1\n+new2\n";
+        let (_, stats) = parse_unified_diff(sample);
+        assert_eq!(count_diff_stats(sample), (stats.additions, stats.deletions));
     }
 }

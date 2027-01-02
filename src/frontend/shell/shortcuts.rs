@@ -26,7 +26,10 @@ impl AppShell {
             } else if self.transcript_view.selected_range.is_some() {
                 self.transcript_view.clear_selection();
             } else if self.transcript_view.find.open {
-                self.transcript_view.find.open = false;
+                self.close_thread_find(cx);
+                self.root_focus.focus(window, cx);
+                cx.stop_propagation();
+                return;
             } else if self.thread_menu_target.is_some()
                 || self.label_menu_target.is_some()
                 || self.project_menu_target.is_some()
@@ -53,8 +56,22 @@ impl AppShell {
             } else {
                 return;
             }
+            self.root_focus.focus(window, cx);
             cx.notify();
             cx.stop_propagation();
+            return;
+        }
+
+        // Gate all non-Escape shortcuts while a modal dialog or diagram viewer is open.
+        if self.confirm_dialog.is_some() {
+            if key == "enter" && !mods.control && !mods.alt && !mods.shift {
+                self.accept_confirm_dialog(cx);
+                self.root_focus.focus(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.shortcuts_open || self.transcript_view.modal_mermaid.is_some() {
             return;
         }
 

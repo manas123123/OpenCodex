@@ -91,6 +91,8 @@ impl AppShell {
                 self.ensure_live_terminal_tab(&id, window, cx);
                 self.terminal_focus.focus(window, cx);
             }
+        } else {
+            self.root_focus.focus(window, cx);
         }
         self.sync_panel_mounts(cx);
         cx.notify();
@@ -126,24 +128,45 @@ impl AppShell {
                 let tab_id_owned = tab_id.to_owned();
                 let entity = cx.weak_entity();
                 let reader_task = window.spawn(cx, async move |cx| {
-                    while let Ok(ev) = rx.recv().await {
+                    while let Ok(first) = rx.recv().await {
+                        let mut chunks = Vec::with_capacity(4);
+                        chunks.push(first);
+                        let mut bytes_total = match &chunks[0] {
+                            PtyEvent::Output(b) => b.len(),
+                            PtyEvent::Exited => 0,
+                        };
+                        while chunks.len() < 32
+                            && bytes_total < 64 * 1024
+                            && let Ok(more) = rx.try_recv()
+                        {
+                            if let PtyEvent::Output(b) = &more {
+                                bytes_total += b.len();
+                            }
+                            chunks.push(more);
+                        }
                         let keep_going = cx.update(|_, cx| {
                             entity.update(cx, |this, cx| {
                                 if let Some(tab) =
                                     this.terminal.tabs.iter_mut().find(|t| t.id == tab_id_owned)
                                     && let Some(live) = &mut tab.live
                                 {
-                                    match ev {
-                                        PtyEvent::Output(bytes) => {
-                                            live.emulator.process(&bytes);
-                                            let (row, col) = live.emulator.cursor_position();
-                                            for reply in terminal_query_replies(&bytes, row, col) {
-                                                let _ = live.pty.write_bytes(&reply);
+                                    for ev in chunks {
+                                        match ev {
+                                            PtyEvent::Output(bytes) => {
+                                                live.emulator.process(&bytes);
+                                                let (row, col) = live.emulator.cursor_position();
+                                                for reply in
+                                                    terminal_query_replies(&bytes, row, col)
+                                                {
+                                                    let _ = live.pty.write_bytes(&reply);
+                                                }
                                             }
+                                            PtyEvent::Exited => live.emulator.exited = true,
                                         }
-                                        PtyEvent::Exited => live.emulator.exited = true,
                                     }
-                                    cx.notify();
+                                    if this.terminal.open && this.window_visible {
+                                        cx.notify();
+                                    }
                                 }
                             })
                         });

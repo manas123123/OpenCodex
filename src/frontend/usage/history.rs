@@ -112,12 +112,24 @@ pub(crate) struct UsageAggregate {
     pub record_count: usize,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct UsageHistory {
     pub records: Vec<UsageRecord>,
     pub watermarks: HashMap<String, TokenWatermark>,
+    #[serde(skip)]
+    revision: u64,
+    #[serde(skip)]
+    cached_agg: std::cell::RefCell<Option<(UsageTimeRange, u64, i64, UsageAggregate)>>,
 }
+
+impl PartialEq for UsageHistory {
+    fn eq(&self, other: &Self) -> bool {
+        self.records == other.records && self.watermarks == other.watermarks
+    }
+}
+
+impl Eq for UsageHistory {}
 
 impl UsageHistory {
     pub(crate) fn load() -> Self {
@@ -240,10 +252,26 @@ impl UsageHistory {
             total: d_total.max(d_in.saturating_add(d_out)),
         });
         self.prune(timestamp_epoch_s);
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
     pub(crate) fn aggregate(&self, range: UsageTimeRange, now_epoch_s: i64) -> UsageAggregate {
+        // Return memoized result when range, ledger revision, and minute bucket match.
+        let now_bucket = now_epoch_s / 60;
+        if let Some((r, rev, ts_bucket, ref agg)) = *self.cached_agg.borrow()
+            && r == range
+            && rev == self.revision
+            && ts_bucket == now_bucket
+        {
+            return agg.clone();
+        }
+        let agg = self.compute_aggregate(range, now_epoch_s);
+        *self.cached_agg.borrow_mut() = Some((range, self.revision, now_bucket, agg.clone()));
+        agg
+    }
+
+    fn compute_aggregate(&self, range: UsageTimeRange, now_epoch_s: i64) -> UsageAggregate {
         let window_s = range.window_seconds();
         let start = now_epoch_s.saturating_sub(window_s);
         let bucket_n = range.bucket_count();

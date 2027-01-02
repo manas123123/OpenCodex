@@ -199,8 +199,9 @@ pub(crate) fn work_entry_row(
                 )
             }
             WorkEntryKind::FileChange { path, op, diff } => {
-                let (_, stats) = parse_unified_diff(diff);
-                let stat_el = Some(diff_stat_label(stats.additions, stats.deletions, p));
+                let (additions, deletions) =
+                    crate::frontend::transcript::model::count_diff_stats(diff);
+                let stat_el = Some(diff_stat_label(additions, deletions, p));
                 (
                     Icon::FileDiff,
                     if entry.status == EntryStatus::Declined {

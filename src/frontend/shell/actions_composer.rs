@@ -33,6 +33,7 @@ impl AppShell {
         let slots = self.active_transcript().map_or(0, slot_count_for);
         self.transcript_nav.cancel_jump();
         self.transcript_list.reset(slots);
+        self.transcript_list.set_follow_mode(gpui::FollowMode::Tail);
         if slots > 0 {
             self.transcript_list.scroll_to_reveal_item(slots - 1);
         }
@@ -42,10 +43,13 @@ impl AppShell {
 
     /// Updates transcript slot count during streaming without forcing the user back
     /// to the bottom if they scrolled upward to read earlier messages.
+    /// Does not rebuild the turn prompt rail when slot count is unchanged (e.g.
+    /// assistant `Event::Delta` text appends), preventing per-token hover resets.
     pub(crate) fn sync_transcript_list_preserving_scroll(&mut self) {
         let slots = self.active_transcript().map_or(0, slot_count_for);
         let prev = self.transcript_list.item_count();
         let was_following = self.transcript_list.is_following_tail();
+        let count_changed = slots != prev;
         if slots > prev {
             self.transcript_list.splice(prev..prev, slots - prev);
             if was_following && slots > 0 {
@@ -56,8 +60,13 @@ impl AppShell {
             if was_following && slots > 0 {
                 self.transcript_list.scroll_to_reveal_item(slots - 1);
             }
+        } else if was_following && slots > 0 {
+            // In-place streaming growth: keep tail item anchored inside viewport.
+            self.transcript_list.scroll_to_reveal_item(slots - 1);
         }
-        self.rebuild_transcript_prompts();
+        if count_changed {
+            self.rebuild_transcript_prompts();
+        }
         self.recompute_thread_find(false);
     }
 
@@ -125,10 +134,16 @@ impl AppShell {
 
     pub(crate) fn close_thread_find(&mut self, cx: &mut Context<Self>) {
         self.transcript_view.find.open = false;
+        self.transcript_view.find.query.clear();
+        self.transcript_view.find.matched_indices.clear();
         cx.notify();
     }
 
     pub(crate) fn recompute_thread_find(&mut self, reveal_active: bool) {
+        if !self.transcript_view.find.open {
+            self.transcript_view.find.matched_indices.clear();
+            return;
+        }
         let Some(id) = self.state.selected_thread.as_deref() else {
             self.transcript_view.find.matched_indices.clear();
             return;
@@ -157,6 +172,11 @@ impl AppShell {
     }
 
     pub(crate) fn is_active_turn_running(&self) -> bool {
+        if let Some(id) = self.state.selected_thread.as_deref()
+            && self.live.active_turns.contains_key(id)
+        {
+            return true;
+        }
         self.active_transcript().is_some_and(|t| {
             t.items.iter().any(|item| {
                 matches!(
@@ -165,6 +185,12 @@ impl AppShell {
                         streaming: true,
                         ..
                     } | TranscriptItem::WorkGroup { running: true, .. }
+                        | TranscriptItem::ActivityCard {
+                            entry: crate::frontend::transcript::model::WorkEntry {
+                                status: crate::frontend::transcript::model::EntryStatus::Running,
+                                ..
+                            }
+                        }
                 )
             })
         })
@@ -229,17 +255,31 @@ impl AppShell {
             cx.notify();
             return;
         }
-        let has_content = {
+        let (prev_has_content, prev_over_limit, has_content, over_limit) = {
             let draft = self.composer.draft_mut(&key);
+            let prev_has = draft.has_content();
+            let prev_over = draft.exceeds_prompt_limit();
             draft.text = text;
-            draft.has_content()
+            (
+                prev_has,
+                prev_over,
+                draft.has_content(),
+                draft.exceeds_prompt_limit(),
+            )
         };
+        let mut notify_shell = prev_has_content != has_content || prev_over_limit != over_limit;
         if let Some(thread_id) = self.state.selected_thread.as_deref()
             && let Some(meta) = self.state.thread_meta.get_mut(thread_id)
+            && meta.has_draft != has_content
         {
             meta.has_draft = has_content;
+            notify_shell = true;
         }
-        cx.notify();
+        // Only re-render the root AppShell when shell-visible state transitions;
+        // ComposerEditor already notifies itself for per-character rendering.
+        if notify_shell {
+            cx.notify();
+        }
     }
 
     pub(crate) fn toggle_composer_popover(
@@ -693,8 +733,11 @@ impl AppShell {
                 }
             }
         }
+        let text_trimmed = draft.text.trim().to_owned();
+        let att_ids: Vec<String> = draft.attachments.iter().map(|a| a.id.clone()).collect();
+        let att_names: Vec<String> = draft.attachments.iter().map(|a| a.name.clone()).collect();
         let prompt = Prompt {
-            text: draft.text.trim().to_owned(),
+            text: text_trimmed.clone(),
             images,
         };
         let settings = ModelSettings {
@@ -708,14 +751,17 @@ impl AppShell {
         if let BackendPort::Live(client) = &self.backend {
             match client.send(thread_id, cwd, prompt, settings, self.composer.access) {
                 Ok(()) => {
-                    for att in &draft.attachments {
-                        self.live.staged_images.remove(&att.id);
-                    }
-                    self.composer.drafts.remove(&key);
+                    // Retain draft and staged images until `Event::TurnAccepted` so a
+                    // server rejection never loses user text or attachments.
+                    self.live.pending_send = Some(super::backend::PendingSendDraft {
+                        draft_key: key,
+                        text: text_trimmed,
+                        attachment_ids: att_ids,
+                        attachment_names: att_names,
+                    });
                     self.composer.inline_notice = None;
                     self.composer.active_popover = None;
                     self.state.notice = None;
-                    self.sync_composer_editor_for_active_thread(cx);
                 }
                 Err(err) => {
                     self.composer.inline_notice = Some(err);

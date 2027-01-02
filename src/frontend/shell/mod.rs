@@ -83,6 +83,7 @@ pub(crate) struct AppShell {
     pub(crate) terminal_input: Entity<SingleLineInput>,
     pub(crate) terminal_focus: FocusHandle,
     pub(crate) extensions_search_input: Entity<SingleLineInput>,
+    pub(crate) root_focus: FocusHandle,
     pub(crate) composer_editor: Entity<ComposerEditor>,
     pub(crate) composer: ComposerState,
     pub(crate) right_panel: RightPanelState,
@@ -139,13 +140,22 @@ impl AppShell {
         let gen_id = 0u64;
         window
             .spawn(cx, async move |cx| {
-                while let Ok(event) = events.recv().await {
+                while let Ok(first) = events.recv().await {
+                    let mut batch = Vec::with_capacity(8);
+                    batch.push(first);
+                    while batch.len() < 64
+                        && let Ok(more) = events.try_recv()
+                    {
+                        batch.push(more);
+                    }
                     let keep_going = cx.update(|_, cx| {
                         this.update(cx, |this, cx| {
                             if this.live.connection_gen != gen_id {
                                 return false;
                             }
-                            this.on_event(event, cx);
+                            for event in batch {
+                                this.on_event(event, cx);
+                            }
                             true
                         })
                     });
@@ -190,13 +200,22 @@ impl AppShell {
         let this = cx.weak_entity();
         window
             .spawn(cx, async move |cx| {
-                while let Ok(event) = events.recv().await {
+                while let Ok(first) = events.recv().await {
+                    let mut batch = Vec::with_capacity(8);
+                    batch.push(first);
+                    while batch.len() < 64
+                        && let Ok(more) = events.try_recv()
+                    {
+                        batch.push(more);
+                    }
                     let keep_going = cx.update(|_, cx| {
                         this.update(cx, |this, cx| {
                             if this.live.connection_gen != gen_id {
                                 return false;
                             }
-                            this.on_event(event, cx);
+                            for event in batch {
+                                this.on_event(event, cx);
+                            }
                             true
                         })
                     });
@@ -487,6 +506,7 @@ impl AppShell {
             .and_then(|id| state.transcripts.get(id))
             .map_or(0, slot_count_for);
         let transcript_list = ListState::new(initial_slots, ListAlignment::Bottom, px(360.0));
+        transcript_list.set_follow_mode(gpui::FollowMode::Tail);
 
         let window_visible = window.is_visible();
         let vis_entity = cx.weak_entity();
@@ -501,6 +521,8 @@ impl AppShell {
         });
 
         let terminal_focus = cx.focus_handle();
+        let root_focus = cx.focus_handle();
+        root_focus.focus(window, cx);
         let sidebar_mounted = state.prefs.navigation;
         let mut shell = Self {
             state,
@@ -515,6 +537,7 @@ impl AppShell {
             review_arg_input,
             terminal_input,
             terminal_focus,
+            root_focus,
             extensions_search_input,
             composer_editor,
             composer,
@@ -647,11 +670,53 @@ impl AppShell {
         div()
             .relative()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .w_full()
             .flex()
             .flex_col()
             .bg(rgba(p.background))
+            .when_some(self.state.notice.clone(), |col, msg| {
+                col.child(
+                    div()
+                        .id("app-notice-banner")
+                        .w_full()
+                        .flex_shrink_0()
+                        .px(rem(14.0))
+                        .py(rem(8.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(rem(10.0))
+                        .border_b_1()
+                        .border_color(rgba(p.error_border))
+                        .bg(rgba(p.error_surface))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(crate::frontend::theme::TypeScale::XS)
+                                .text_color(rgba(p.error_foreground))
+                                .child(msg),
+                        )
+                        .child(
+                            button(
+                                "app-notice-dismiss",
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconXs,
+                                None,
+                                Some(Icon::X),
+                                false,
+                            )
+                            .aria_label("Dismiss notice")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.notice = None;
+                                cx.notify();
+                            })),
+                        ),
+                )
+            })
             .child(animated_body)
             .when(self.terminal.open, |col| {
                 col.child(
@@ -708,6 +773,7 @@ impl Render for AppShell {
 
         div()
             .id("app-shell-root")
+            .track_focus(&self.root_focus)
             .relative()
             .size_full()
             .flex()
@@ -718,7 +784,8 @@ impl Render for AppShell {
             .font_family(FONT_SANS)
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                let x = f32::from(event.position.x);
+                let scale = (f32::from(this.state.prefs.ui_scale_percent) / 100.0).max(0.5);
+                let x = f32::from(event.position.x) / scale;
                 if this.resizing_sidebar {
                     if should_collapse_sidebar_drag(x) {
                         this.state.prefs.navigation = false;
@@ -733,15 +800,15 @@ impl Render for AppShell {
                         }
                     }
                 } else if this.resizing_right_panel {
-                    let total_w = f32::from(window.bounds().size.width);
+                    let total_w = f32::from(window.bounds().size.width) / scale;
                     let next = clamp_right_panel_width(total_w - x);
                     if next != this.right_panel.width {
                         this.right_panel.width = next;
                         cx.notify();
                     }
                 } else if this.resizing_terminal {
-                    let y = f32::from(event.position.y);
-                    let total_h = f32::from(window.bounds().size.height);
+                    let y = f32::from(event.position.y) / scale;
+                    let total_h = f32::from(window.bounds().size.height) / scale;
                     let next = clamp_terminal_height(total_h - y, total_h);
                     if next != this.terminal.height {
                         this.terminal.height = next;
@@ -916,7 +983,7 @@ impl Render for AppShell {
                     .id("right-panel-overlay-sheet")
                     .occlude()
                     .absolute()
-                    .top_0()
+                    .top(rem(52.0))
                     .bottom_0()
                     .right_0()
                     .child(panels::right_panel(self, cx, &p));
@@ -946,6 +1013,7 @@ impl Render for AppShell {
                 root.child(
                     div()
                         .id("popover-dismiss-layer")
+                        .occlude()
                         .absolute()
                         .inset_0()
                         .on_mouse_down(

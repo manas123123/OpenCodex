@@ -13,14 +13,12 @@ use gpui::{ElementId, Rems, Stateful, div, prelude::*, rgba, svg};
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::{skeleton_transformation, spinner_transformation, status_pulse_transformation},
+    motion::{spinner_transformation, status_pulse_transformation},
     theme::{Palette, Radius, rem, with_alpha},
 };
 
 const STATUS_DOT_SVG: &[u8] =
     b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='8' fill='black'/></svg>";
-const SKELETON_SVG: &[u8] =
-    b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' preserveAspectRatio='none'><rect width='16' height='16' fill='black'/></svg>";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[allow(dead_code)]
@@ -82,10 +80,11 @@ pub(crate) fn skeleton(
     shape: SkeletonShape,
     width: Rems,
     height: Rems,
-    reduced_motion: bool,
+    _reduced_motion: bool,
 ) -> impl IntoElement {
     let fill = with_alpha(palette.muted_foreground, 0x26); // 15% muted-foreground
-    let base = div()
+    // Native div avoids allocating un-evicted dedicated D3D11 textures per skeleton size.
+    div()
         .w(width)
         .h(height)
         .flex_shrink_0()
@@ -94,20 +93,9 @@ pub(crate) fn skeleton(
             SkeletonShape::Block => d.rounded(Radius::SM),
             SkeletonShape::Card => d.rounded(Radius::LG),
             SkeletonShape::Pill => d.rounded(Radius::FULL),
-        });
-
-    if reduced_motion {
-        base.bg(rgba(fill)).into_any_element()
-    } else {
-        base.child(
-            svg()
-                .data(SKELETON_SVG)
-                .size_full()
-                .text_color(rgba(fill))
-                .with_timed_transformation(skeleton_transformation()),
-        )
+        })
+        .bg(rgba(fill))
         .into_any_element()
-    }
 }
 
 /// Small semantic dot with optional scene-level pulse (e.g. active turn indicator).

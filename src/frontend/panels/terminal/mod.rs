@@ -711,8 +711,8 @@ pub(crate) fn terminal_drawer(
                         return;
                     }
 
-                    // Ctrl+Shift+V pastes clipboard text (honoring bracketed paste mode).
-                    if mods.control && mods.shift && !mods.alt && key.eq_ignore_ascii_case("v") {
+                    // Ctrl+V or Ctrl+Shift+V pastes clipboard text (honoring bracketed paste mode).
+                    if mods.control && !mods.alt && key.eq_ignore_ascii_case("v") {
                         if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text())
                             && let Some(tab) = this.terminal.active_tab_mut()
                             && let Some(live) = &mut tab.live

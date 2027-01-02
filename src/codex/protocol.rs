@@ -71,6 +71,7 @@ pub(super) enum Pending {
         thread: Option<ThreadSummary>,
         early: Vec<Event>,
         early_bytes: usize,
+        images: Vec<super::ImageAttachment>,
     },
 }
 
@@ -503,9 +504,11 @@ pub(super) fn handle_wire(
             settings,
             thread,
             early,
+            images,
             ..
         } => {
             let turn_id = field(&result["turn"], "id").ok_or("Turn start missing ID")?;
+            pending.retain_turn_images(thread_id.clone(), turn_id.to_owned(), images);
             emit(
                 events,
                 Event::TurnAccepted {
@@ -573,6 +576,7 @@ fn start_turn(
             thread,
             early: Vec::new(),
             early_bytes: 0,
+            images: prompt.images,
         },
     )
 }
@@ -1036,6 +1040,7 @@ mod tests {
                 settings: ModelSettings::default(),
                 early: vec![],
                 early_bytes: 0,
+                images: vec![],
             },
         ];
         for kind in requests {

@@ -114,9 +114,14 @@ unsafe extern "system" fn window_message(
 }
 
 fn show(hwnd: HWND) {
-    // The UI thread owns this live HWND.
+    // The UI thread owns this live HWND. Preserve maximized state when restoring from tray.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_RESTORE);
+        let cmd = if IsIconic(hwnd).as_bool() {
+            SW_RESTORE
+        } else {
+            SW_SHOW
+        };
+        let _ = ShowWindow(hwnd, cmd);
         let _ = SetForegroundWindow(hwnd);
     }
 }

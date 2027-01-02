@@ -78,14 +78,15 @@ pub(crate) fn timeline_view(
     })
     .size_full();
 
-    // Show floating ScrollToEndButton when user scrolled away from the latest item.
+    // Show floating ScrollToEndButton only when user is meaningfully scrolled up from tail.
     let total_rows = shell.transcript_list.item_count();
-    let scroll_top = shell.transcript_list.logical_scroll_top();
-    let scrollable = shell.transcript_list.max_offset_for_scrollbar().y > px(1.0);
+    let max_off = shell.transcript_list.max_offset_for_scrollbar().y;
+    let cur_off = -shell.transcript_list.scroll_px_offset_for_scrollbar().y;
+    let scrollable = max_off > px(1.0);
     let scrolled_up = scrollable
         && !shell.transcript_list.is_following_tail()
-        && total_rows > 2
-        && scroll_top.item_ix + 1 < total_rows;
+        && total_rows > 1
+        && (max_off - cur_off) > px(24.0);
     let has_streaming = transcript.items.iter().any(|item| {
         matches!(
             item,

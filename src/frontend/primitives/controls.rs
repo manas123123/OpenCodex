@@ -5,7 +5,7 @@
 //! - `apps/web/src/components/ui/checkbox.tsx` (`16px`, `4px` radius, focus ring)
 
 use gpui::{
-    AnimationExt, AnyElement, CursorStyle, Div, ElementId, Stateful, div, prelude::*, px, rgba,
+    AnimationExt, AnyElement, CursorStyle, Div, ElementId, Stateful, div, prelude::*, rgba,
 };
 
 use crate::frontend::{
@@ -84,7 +84,7 @@ pub(crate) fn switch(
         .items_center()
         .h(rem(track_h))
         .w(rem(track_w))
-        .p(px(2.0))
+        .p(rem(2.0))
         .rounded(Radius::FULL)
         .when(disabled, |d| d.opacity(0.64).cursor(CursorStyle::Arrow))
         .when(!disabled, |d| {

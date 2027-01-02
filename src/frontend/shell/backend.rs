@@ -48,6 +48,16 @@ impl BackendPort {
     }
 }
 
+/// Tracks an in-flight `turn/start` request so the draft and images stay editable
+/// on rejection and the user message is recorded cleanly on acceptance.
+#[derive(Clone, Debug)]
+pub(in crate::frontend::shell) struct PendingSendDraft {
+    pub draft_key: String,
+    pub text: String,
+    pub attachment_ids: Vec<String>,
+    pub attachment_names: Vec<String>,
+}
+
 /// Live-session coordination state tracked alongside `BackendPort::Live`.
 #[derive(Default)]
 pub(in crate::frontend::shell) struct LiveSessionState {
@@ -61,6 +71,8 @@ pub(in crate::frontend::shell) struct LiveSessionState {
     pub library_actions: HashMap<String, LibraryAction>,
     pub token_order: Vec<String>,
     pub staged_images: HashMap<String, ImageAttachment>,
+    pub pending_send: Option<PendingSendDraft>,
+    pub user_msg_seq: u64,
 }
 
 /// Maps App Server `HistoryTurn` records into frontend `TranscriptItem` rows.
@@ -340,7 +352,7 @@ pub(super) fn codex_mcp_from_entries(entries: Vec<LibraryEntry>) -> Vec<McpServe
             name: e.name,
             auth_status: e.status,
             description: e.description,
-            tools: Vec::new(),
+            tools: e.tools,
         })
         .collect()
 }
@@ -587,7 +599,11 @@ impl AppShell {
                     Library::Account => {
                         if let Some(first) = entries.into_iter().next() {
                             self.usage.account_label = Some(first.name);
-                            self.usage.plan_label = Some(first.status);
+                            self.usage.plan_label = if first.description.trim().is_empty() {
+                                None
+                            } else {
+                                Some(first.description)
+                            };
                         }
                     }
                 }
@@ -733,6 +749,30 @@ impl AppShell {
                     self.state.threads.insert(0, summary);
                     self.state.navigate_to(Some(thread_id.clone()));
                 }
+                if let Some(pending) = self.live.pending_send.take() {
+                    self.live.user_msg_seq = self.live.user_msg_seq.wrapping_add(1);
+                    let msg_id = format!("{thread_id}:user:{}", self.live.user_msg_seq);
+                    let transcript = self.state.transcripts.entry(thread_id.clone()).or_default();
+                    transcript.items.push(
+                        crate::frontend::transcript::model::TranscriptItem::UserMessage {
+                            id: msg_id,
+                            text: pending.text,
+                            timestamp: None,
+                            attachments: pending.attachment_names,
+                        },
+                    );
+                    for att_id in &pending.attachment_ids {
+                        self.live.staged_images.remove(att_id);
+                    }
+                    self.composer.drafts.remove(&pending.draft_key);
+                    if let Some(meta) = self.state.thread_meta.get_mut(&thread_id) {
+                        meta.has_draft = false;
+                    }
+                    if self.state.selected_thread.as_deref() == Some(thread_id.as_str()) {
+                        self.transcript_list.set_follow_mode(gpui::FollowMode::Tail);
+                        self.sync_transcript_list_preserving_scroll();
+                    }
+                }
                 self.live.active_turns.insert(thread_id.clone(), turn_id);
                 self.state
                     .thread_meta
@@ -751,6 +791,7 @@ impl AppShell {
                 cx.notify();
             }
             Event::SendRejected(msg) => {
+                self.live.pending_send = None;
                 self.composer.inline_notice = Some(msg);
                 cx.notify();
             }
@@ -1116,6 +1157,7 @@ mod tests {
             name: "review".into(),
             description: "Code review helper".into(),
             status: "Enabled".into(),
+            tools: Vec::new(),
             action: Some(LibraryAction::Skill {
                 path: "/tmp/review".into(),
                 enable: false,
@@ -1130,6 +1172,7 @@ mod tests {
             name: "git-helper".into(),
             description: "Git integration".into(),
             status: "Installed".into(),
+            tools: Vec::new(),
             action: None,
         }]);
         assert_eq!(plugins.len(), 1);
@@ -1141,10 +1184,12 @@ mod tests {
             name: "docs".into(),
             description: "Local docs server".into(),
             status: "Authenticated".into(),
+            tools: vec!["search".into()],
             action: None,
         }]);
         assert_eq!(mcp.len(), 1);
         assert_eq!(mcp[0].auth_status, "Authenticated");
+        assert_eq!(mcp[0].tools, vec!["search"]);
     }
 
     #[test]
