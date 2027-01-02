@@ -160,6 +160,7 @@ pub(crate) fn status_pulse_transformation() -> TimedTransformation {
 }
 
 /// Zero-re-render scene-level skeleton pulse (`2.4s`, alternating alpha `1.0 ↔ 0.55`, 10 FPS).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn skeleton_transformation() -> TimedTransformation {
     TimedTransformation::new(Durations::SKELETON)
         .from(Transformation::alpha(1.0))

@@ -52,7 +52,13 @@ pub(super) fn highlight_code_text(code: &str, language: &str, p: &Palette) -> St
     let keyword_color: gpui::Hsla = rgba(p.info_foreground).into();
     let number_color: gpui::Hsla = rgba(p.warning_foreground).into();
 
-    let keywords: &[&str] = match language.to_ascii_lowercase().as_str() {
+    let lang_lower = language.to_ascii_lowercase();
+    let is_rust = matches!(lang_lower.as_str(), "rust" | "rs");
+    let is_hash_comment_lang = matches!(
+        lang_lower.as_str(),
+        "sh" | "bash" | "shell" | "toml" | "py" | "python" | "powershell" | "ps1"
+    );
+    let keywords: &[&str] = match lang_lower.as_str() {
         "rust" | "rs" => &[
             "fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "match", "if", "else",
             "for", "while", "return", "use", "mod", "const", "async", "await", "where", "self",
@@ -89,11 +95,7 @@ pub(super) fn highlight_code_text(code: &str, language: &str, p: &Palette) -> St
     let mut i = 0;
     while i < bytes.len() {
         // Line comments (`//` or `#` for shell/toml/python).
-        let is_hash_comment = bytes[i] == b'#'
-            && matches!(
-                language.to_ascii_lowercase().as_str(),
-                "sh" | "bash" | "shell" | "toml" | "py" | "python" | "powershell" | "ps1"
-            );
+        let is_hash_comment = bytes[i] == b'#' && is_hash_comment_lang;
         if (bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/')) || is_hash_comment {
             let start = i;
             while i < bytes.len() && bytes[i] != b'\n' {
@@ -107,6 +109,29 @@ pub(super) fn highlight_code_text(code: &str, language: &str, p: &Palette) -> St
                 },
             ));
             continue;
+        }
+        // Rust lifetimes (`'a`, `'static`) vs char literals (`'x'`, `'\n'`).
+        if is_rust && bytes[i] == b'\'' {
+            let next1 = bytes.get(i + 1).copied();
+            let next2 = bytes.get(i + 2).copied();
+            if let Some(c1) = next1
+                && (c1.is_ascii_alphabetic() || c1 == b'_')
+                && next2 != Some(b'\'')
+            {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                highlights.push((
+                    start..i,
+                    HighlightStyle {
+                        color: Some(keyword_color),
+                        ..Default::default()
+                    },
+                ));
+                continue;
+            }
         }
         // Quoted strings.
         if bytes[i] == b'"' || bytes[i] == b'\'' {

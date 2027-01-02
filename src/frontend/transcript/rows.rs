@@ -9,7 +9,7 @@ use gpui::{Context, Div, SharedString, div, prelude::*, px, rgba};
 
 use crate::frontend::{
     icons::{Icon, icon},
-    motion::{animated_swap, step_in},
+    motion::step_in,
     primitives::{
         BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, badge, icon_button, status_dot,
     },
@@ -86,8 +86,7 @@ pub(crate) fn user_message_row(
                             .child(ts.to_owned()),
                     )
                 })
-                .child(animated_swap(
-                    SharedString::from(format!("copy-user-ic:{id}:{copied}")),
+                .child(
                     icon_button(
                         SharedString::from(format!("copy-user:{id}")),
                         p,
@@ -100,8 +99,7 @@ pub(crate) fn user_message_row(
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.copy_text_with_feedback(copy_id.clone(), copy_text.clone(), cx);
                     })),
-                    shell.state.prefs.reduced_motion,
-                )),
+                ),
         )
 }
 
@@ -173,14 +171,12 @@ pub(crate) fn assistant_message_row(
             ))
         })
         .when(!streaming, |col| {
-            col.child(step_in(
-                SharedString::from(format!("asst-done-in:{id}")),
+            col.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(rem(8.0))
-                    .child(animated_swap(
-                        SharedString::from(format!("copy-asst-ic:{id}:{copied}")),
+                    .child(
                         icon_button(
                             SharedString::from(format!("copy-asst:{id}")),
                             p,
@@ -193,8 +189,7 @@ pub(crate) fn assistant_message_row(
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.copy_text_with_feedback(copy_id.clone(), copy_text.clone(), cx);
                         })),
-                        rm,
-                    ))
+                    )
                     .when(interrupted, |row| {
                         row.child(
                             div()
@@ -217,9 +212,7 @@ pub(crate) fn assistant_message_row(
                                 .child(ts.to_owned()),
                         )
                     }),
-                3.0,
-                rm,
-            ))
+            )
         })
 }
 

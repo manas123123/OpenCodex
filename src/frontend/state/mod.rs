@@ -1107,6 +1107,7 @@ impl AppState {
                 false
             }
             Event::Notice(msg) => {
+                self.loading_threads = false;
                 self.notice = Some(msg);
                 false
             }

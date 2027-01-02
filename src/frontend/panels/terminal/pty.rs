@@ -131,24 +131,28 @@ impl Drop for PtySession {
     }
 }
 
-/// Discovers selectable shell executables for the Settings selector.
-pub(crate) fn available_shells() -> Vec<(&'static str, &'static str)> {
-    let mut out = vec![("", "Auto")];
-    #[cfg(windows)]
-    {
-        if find_on_path("pwsh.exe") {
-            out.push(("pwsh.exe", "PowerShell 7"));
+/// Discovers selectable shell executables for the Settings selector (cached once per process).
+pub(crate) fn available_shells() -> &'static [(&'static str, &'static str)] {
+    static SHELLS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
+        std::sync::OnceLock::new();
+    SHELLS.get_or_init(|| {
+        let mut out = vec![("", "Auto")];
+        #[cfg(windows)]
+        {
+            if find_on_path("pwsh.exe") {
+                out.push(("pwsh.exe", "PowerShell 7"));
+            }
+            if find_on_path("powershell.exe") {
+                out.push(("powershell.exe", "Windows PowerShell"));
+            }
+            out.push(("cmd.exe", "CMD"));
         }
-        if find_on_path("powershell.exe") {
-            out.push(("powershell.exe", "Windows PowerShell"));
+        #[cfg(not(windows))]
+        {
+            out.push(("/bin/sh", "sh"));
         }
-        out.push(("cmd.exe", "CMD"));
-    }
-    #[cfg(not(windows))]
-    {
-        out.push(("/bin/sh", "sh"));
-    }
-    out
+        out
+    })
 }
 
 fn resolve_default_shell() -> String {

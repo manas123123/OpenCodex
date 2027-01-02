@@ -1501,10 +1501,23 @@ fn thread_row(
 
     let status_indicator = match meta.status {
         ThreadStatus::Working => Some(
-            spinner(("row-spin", id.1), SpinnerSize::Xs, p.info, reduced_motion).into_any_element(),
+            spinner(
+                SharedString::from(format!("row-spin:{}:{}", id.0, id.1)),
+                SpinnerSize::Xs,
+                p.info,
+                reduced_motion,
+            )
+            .into_any_element(),
         ),
         ThreadStatus::Attention => Some(
-            status_dot(("row-attn", id.1), p.warning, 6.0, true, reduced_motion).into_any_element(),
+            status_dot(
+                SharedString::from(format!("row-attn:{}:{}", id.0, id.1)),
+                p.warning,
+                6.0,
+                true,
+                reduced_motion,
+            )
+            .into_any_element(),
         ),
         ThreadStatus::Failed => Some(
             div()
@@ -1694,7 +1707,7 @@ fn thread_row(
                     .child(step_in(
                         more_anim_id,
                         icon_button(
-                            (id.0, id.1 * 10 + 9),
+                            SharedString::from(format!("row-more:{}:{}", id.0, id.1)),
                             p,
                             ButtonVariant::GhostMuted,
                             ButtonSize::IconXs,

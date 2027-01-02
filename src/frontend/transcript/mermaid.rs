@@ -155,9 +155,35 @@ fn cached_image(source: Arc<str>, is_dark: bool) -> gpui::Img {
     })
 }
 
-/// Validates Mermaid syntax strictly (useful for tests and graceful fallback).
+/// Validates Mermaid syntax strictly (cached so render frames never re-parse unchanged diagrams).
 pub(crate) fn is_valid_mermaid(source: &str) -> bool {
-    source.len() <= MAX_SOURCE_BYTES && mermaid_rs_renderer::parse_mermaid_strict(source).is_ok()
+    use std::{
+        cell::RefCell,
+        collections::HashMap,
+        hash::{Hash, Hasher},
+    };
+    if source.len() > MAX_SOURCE_BYTES {
+        return false;
+    }
+    thread_local! {
+        static CACHE: RefCell<HashMap<u64, bool>> = RefCell::new(HashMap::new());
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.len().hash(&mut hasher);
+    source.hash(&mut hasher);
+    let key = hasher.finish();
+    if let Some(cached) = CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return cached;
+    }
+    let valid = mermaid_rs_renderer::parse_mermaid_strict(source).is_ok();
+    CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() >= 128 {
+            map.clear();
+        }
+        map.insert(key, valid);
+    });
+    valid
 }
 
 /// Renders a Mermaid fence inside T3 Code's `MarkdownCodeBlockFrame` with

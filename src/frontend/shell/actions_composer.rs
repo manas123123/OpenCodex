@@ -43,10 +43,13 @@ impl AppShell {
 
     /// Updates transcript slot count during streaming without forcing the user back
     /// to the bottom if they scrolled upward to read earlier messages.
+    /// Does not rebuild the turn prompt rail when slot count is unchanged (e.g.
+    /// assistant `Event::Delta` text appends), preventing per-token hover resets.
     pub(crate) fn sync_transcript_list_preserving_scroll(&mut self) {
         let slots = self.active_transcript().map_or(0, slot_count_for);
         let prev = self.transcript_list.item_count();
         let was_following = self.transcript_list.is_following_tail();
+        let count_changed = slots != prev;
         if slots > prev {
             self.transcript_list.splice(prev..prev, slots - prev);
             if was_following && slots > 0 {
@@ -61,7 +64,9 @@ impl AppShell {
             // In-place streaming growth: keep tail item anchored inside viewport.
             self.transcript_list.scroll_to_reveal_item(slots - 1);
         }
-        self.rebuild_transcript_prompts();
+        if count_changed {
+            self.rebuild_transcript_prompts();
+        }
         self.recompute_thread_find(false);
     }
 
@@ -129,10 +134,16 @@ impl AppShell {
 
     pub(crate) fn close_thread_find(&mut self, cx: &mut Context<Self>) {
         self.transcript_view.find.open = false;
+        self.transcript_view.find.query.clear();
+        self.transcript_view.find.matched_indices.clear();
         cx.notify();
     }
 
     pub(crate) fn recompute_thread_find(&mut self, reveal_active: bool) {
+        if !self.transcript_view.find.open {
+            self.transcript_view.find.matched_indices.clear();
+            return;
+        }
         let Some(id) = self.state.selected_thread.as_deref() else {
             self.transcript_view.find.matched_indices.clear();
             return;
@@ -233,17 +244,31 @@ impl AppShell {
             cx.notify();
             return;
         }
-        let has_content = {
+        let (prev_has_content, prev_over_limit, has_content, over_limit) = {
             let draft = self.composer.draft_mut(&key);
+            let prev_has = draft.has_content();
+            let prev_over = draft.exceeds_prompt_limit();
             draft.text = text;
-            draft.has_content()
+            (
+                prev_has,
+                prev_over,
+                draft.has_content(),
+                draft.exceeds_prompt_limit(),
+            )
         };
+        let mut notify_shell = prev_has_content != has_content || prev_over_limit != over_limit;
         if let Some(thread_id) = self.state.selected_thread.as_deref()
             && let Some(meta) = self.state.thread_meta.get_mut(thread_id)
+            && meta.has_draft != has_content
         {
             meta.has_draft = has_content;
+            notify_shell = true;
         }
-        cx.notify();
+        // Only re-render the root AppShell when shell-visible state transitions;
+        // ComposerEditor already notifies itself for per-character rendering.
+        if notify_shell {
+            cx.notify();
+        }
     }
 
     pub(crate) fn toggle_composer_popover(

@@ -97,14 +97,14 @@ pub(crate) fn collect_thread_changes(transcript: &ThreadTranscript) -> Vec<Threa
     let mut out = Vec::new();
     let mut push_entry = |id: &str, kind: &WorkEntryKind| {
         if let WorkEntryKind::FileChange { path, op, diff } = kind {
-            let (_, stats) = parse_unified_diff(diff);
+            let (additions, deletions) = crate::frontend::transcript::model::count_diff_stats(diff);
             out.push(ThreadChangeSummary {
                 id: id.to_owned(),
                 path: path.clone(),
                 op: *op,
                 diff: diff.clone(),
-                additions: stats.additions,
-                deletions: stats.deletions,
+                additions,
+                deletions,
             });
         }
     };

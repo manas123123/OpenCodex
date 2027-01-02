@@ -140,13 +140,22 @@ impl AppShell {
         let gen_id = 0u64;
         window
             .spawn(cx, async move |cx| {
-                while let Ok(event) = events.recv().await {
+                while let Ok(first) = events.recv().await {
+                    let mut batch = Vec::with_capacity(8);
+                    batch.push(first);
+                    while batch.len() < 64
+                        && let Ok(more) = events.try_recv()
+                    {
+                        batch.push(more);
+                    }
                     let keep_going = cx.update(|_, cx| {
                         this.update(cx, |this, cx| {
                             if this.live.connection_gen != gen_id {
                                 return false;
                             }
-                            this.on_event(event, cx);
+                            for event in batch {
+                                this.on_event(event, cx);
+                            }
                             true
                         })
                     });
@@ -191,13 +200,22 @@ impl AppShell {
         let this = cx.weak_entity();
         window
             .spawn(cx, async move |cx| {
-                while let Ok(event) = events.recv().await {
+                while let Ok(first) = events.recv().await {
+                    let mut batch = Vec::with_capacity(8);
+                    batch.push(first);
+                    while batch.len() < 64
+                        && let Ok(more) = events.try_recv()
+                    {
+                        batch.push(more);
+                    }
                     let keep_going = cx.update(|_, cx| {
                         this.update(cx, |this, cx| {
                             if this.live.connection_gen != gen_id {
                                 return false;
                             }
-                            this.on_event(event, cx);
+                            for event in batch {
+                                this.on_event(event, cx);
+                            }
                             true
                         })
                     });
