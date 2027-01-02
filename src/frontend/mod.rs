@@ -12,6 +12,7 @@ pub(crate) mod extensions;
 pub(crate) mod gallery;
 pub(crate) mod icons;
 pub(crate) mod motion;
+pub(crate) mod onboarding;
 pub(crate) mod overlays;
 pub(crate) mod panels;
 pub(crate) mod preview;

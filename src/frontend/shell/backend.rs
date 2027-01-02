@@ -460,9 +460,105 @@ pub(super) fn upsert_agent_message(
 }
 
 impl AppShell {
+    pub(crate) fn start_onboarding_login(
+        &mut self,
+        method: crate::frontend::onboarding::AuthMethod,
+        api_key: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding.preview_only {
+            self.onboarding.begin_login(method);
+            if matches!(method, crate::frontend::onboarding::AuthMethod::DeviceCode) {
+                self.onboarding.step =
+                    crate::frontend::onboarding::OnboardingStep::AuthInProgress {
+                        method,
+                        login_id: Some("prev-login".into()),
+                        auth_url: None,
+                        verification_url: Some("https://auth.openai.com/codex/device".into()),
+                        user_code: Some("ABCD-1234".into()),
+                    };
+            } else if matches!(method, crate::frontend::onboarding::AuthMethod::ChatGpt) {
+                self.onboarding.step =
+                    crate::frontend::onboarding::OnboardingStep::AuthInProgress {
+                        method,
+                        login_id: Some("prev-login".into()),
+                        auth_url: Some("https://auth.openai.com/authorize".into()),
+                        verification_url: None,
+                        user_code: None,
+                    };
+            } else {
+                self.onboarding.step = crate::frontend::onboarding::OnboardingStep::Setup {
+                    account_label: "API key".into(),
+                    plan_label: None,
+                    email: None,
+                };
+            }
+            cx.notify();
+            return;
+        }
+        let wire_method = match method {
+            crate::frontend::onboarding::AuthMethod::ChatGpt => crate::codex::LoginMethod::ChatGpt,
+            crate::frontend::onboarding::AuthMethod::DeviceCode => {
+                crate::codex::LoginMethod::DeviceCode
+            }
+            crate::frontend::onboarding::AuthMethod::ApiKey => {
+                crate::codex::LoginMethod::ApiKey(api_key.unwrap_or_default())
+            }
+        };
+        self.onboarding.begin_login(method);
+        if let BackendPort::Live(client) = &self.backend
+            && let Err(err) = client.start_login(wire_method)
+        {
+            self.onboarding.on_login_start_failed(err);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_onboarding_login(
+        &mut self,
+        login_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(id), BackendPort::Live(client)) = (login_id, &self.backend) {
+            let _ = client.cancel_login(id);
+        }
+        self.onboarding.on_login_canceled();
+        cx.notify();
+    }
+
+    pub(crate) fn finish_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.onboarding.complete_setup();
+        if !self.onboarding.preview_only {
+            self.state.prefs.onboarding_completed = true;
+            self.save_prefs(cx);
+        } else {
+            self.preview_scenario = Some(crate::frontend::preview::PreviewScenario::Workspace);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
+        match &self.backend {
+            BackendPort::Live(client) => {
+                if let Err(err) = client.logout() {
+                    self.state.notice = Some(format!("Could not sign out: {err}"));
+                    cx.notify();
+                }
+            }
+            BackendPort::Preview => {
+                self.onboarding =
+                    crate::frontend::onboarding::OnboardingState::new_onboarding_preview(
+                        crate::frontend::onboarding::OnboardingStep::AuthRequired,
+                    );
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn on_event(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Connected => {
+                self.onboarding.on_connected();
                 self.state.apply_event(Event::Connected);
                 if let BackendPort::Live(client) = &self.backend {
                     let cwd = self
@@ -470,12 +566,77 @@ impl AppShell {
                         .active_project_path()
                         .map(ToOwned::to_owned)
                         .unwrap_or_default();
+                    let _ = client.read_account();
                     let _ = client.models();
                     let _ = client.usage();
                     let _ = client.read_workspace(self.state.active_project.clone());
                     let _ = client.library(Library::Account, cwd);
                 }
                 self.sync_composer_editor_for_active_thread(cx);
+                cx.notify();
+            }
+            Event::AccountStatus(Ok(status)) => {
+                if let Some(account) = &status.account {
+                    self.usage.account_label = Some(account.display_label().to_owned());
+                    self.usage.plan_label = account.plan_type.clone();
+                } else {
+                    self.usage.account_label = None;
+                    self.usage.plan_label = None;
+                }
+                let completed = self.state.prefs.onboarding_completed;
+                self.onboarding.on_account_status(&status, completed);
+                self.sync_composer_editor_for_active_thread(cx);
+                cx.notify();
+            }
+            Event::AccountStatus(Err(err)) => {
+                self.onboarding.on_account_read_failed(err);
+                cx.notify();
+            }
+            Event::LoginStarted(Ok(info)) => {
+                let open_target = info
+                    .auth_url
+                    .clone()
+                    .or_else(|| info.verification_url.clone());
+                let completed = self.state.prefs.onboarding_completed;
+                let immediate = info.immediate;
+                self.onboarding.on_login_started(info, completed);
+                if immediate {
+                    if let BackendPort::Live(client) = &self.backend {
+                        let _ = client.read_account();
+                        let _ = client.usage();
+                        let _ = client.models();
+                    }
+                } else if let Some(url) = open_target {
+                    crate::frontend::onboarding::open_url_in_browser(&url);
+                }
+                cx.notify();
+            }
+            Event::LoginStarted(Err(err)) => {
+                self.onboarding.on_login_start_failed(err);
+                cx.notify();
+            }
+            Event::LoginCompleted {
+                login_id: _,
+                success,
+                error,
+            } => {
+                self.onboarding.on_login_completed(success, error);
+                if success && let BackendPort::Live(client) = &self.backend {
+                    let _ = client.read_account();
+                    let _ = client.list();
+                    let _ = client.usage();
+                    let _ = client.models();
+                }
+                cx.notify();
+            }
+            Event::LoggedOut(Ok(())) => {
+                self.usage.account_label = None;
+                self.usage.plan_label = None;
+                self.onboarding.on_logged_out();
+                cx.notify();
+            }
+            Event::LoggedOut(Err(err)) => {
+                self.state.notice = Some(format!("Could not sign out: {err}"));
                 cx.notify();
             }
             Event::CommandOutput { generation, output } => {
@@ -987,6 +1148,7 @@ impl AppShell {
                     }
                 }
                 self.usage.last_refreshed = "Disconnected — usage stale".into();
+                self.onboarding.on_disconnected(reason.clone());
                 self.state.apply_event(Event::Disconnected(reason));
                 if had_approvals {
                     self.state.notice =

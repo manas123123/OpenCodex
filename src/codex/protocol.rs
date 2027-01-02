@@ -33,6 +33,10 @@ pub(super) enum Pending {
     WorkspaceSettings(Option<std::path::PathBuf>),
     RateLimits,
     AccountTokens,
+    AccountRead,
+    LoginStart,
+    LoginCancel,
+    Logout,
     PrepareReview {
         thread_id: String,
         target: ReviewTarget,
@@ -104,6 +108,19 @@ pub(super) fn handle_wire(
                 emit(
                     events,
                     Event::RateLimits(Ok(super::usage::rate_limits(params))),
+                );
+            }
+            "account/login/completed" => {
+                let success = params["success"].as_bool().unwrap_or(false);
+                let login_id = field(params, "loginId").map(str::to_owned);
+                let error = field(params, "error").map(display_text);
+                emit(
+                    events,
+                    Event::LoginCompleted {
+                        login_id,
+                        success,
+                        error,
+                    },
                 );
             }
             "thread/tokenUsage/updated" => {
@@ -310,6 +327,13 @@ pub(super) fn handle_wire(
             events,
             Event::AccountTokens(Ok(result["summary"]["lifetimeTokens"].as_u64())),
         ),
+        Pending::AccountRead => emit(
+            events,
+            Event::AccountStatus(Ok(parse_account_status(result))),
+        ),
+        Pending::LoginStart => emit(events, Event::LoginStarted(parse_login_start(result))),
+        Pending::LoginCancel => {}
+        Pending::Logout => emit(events, Event::LoggedOut(Ok(()))),
         Pending::Initialize => {
             for name in ["codexHome", "platformFamily", "platformOs", "userAgent"] {
                 if field(result, name).is_none() {
@@ -695,6 +719,10 @@ fn request_failed(
         }
         Pending::RateLimits => Event::RateLimits(Err(display_text(message))),
         Pending::AccountTokens => Event::AccountTokens(Err(display_text(message))),
+        Pending::AccountRead => Event::AccountStatus(Err(display_text(message))),
+        Pending::LoginStart => Event::LoginStarted(Err(display_text(message))),
+        Pending::LoginCancel => return Ok(()),
+        Pending::Logout => Event::LoggedOut(Err(display_text(message))),
         Pending::Interrupt { thread_id, turn_id }
         | Pending::CheckInterruptedTurn { thread_id, turn_id } => Event::InterruptFailed {
             thread_id,
@@ -778,6 +806,76 @@ fn parse_thread(value: &Value) -> Result<ThreadSummary, String> {
         .filter(|path| !path.is_empty())
         .map(Into::into);
     Ok(ThreadSummary { id, title, cwd })
+}
+
+fn parse_account_status(result: &Value) -> super::AccountStatus {
+    let requires_openai_auth = result["requiresOpenaiAuth"].as_bool().unwrap_or(true);
+    let account = result.get("account").and_then(|acc| {
+        let kind = field(acc, "type")?.to_owned();
+        Some(super::AccountInfo {
+            kind,
+            email: field(acc, "email")
+                .filter(|s| !s.is_empty())
+                .map(display_text),
+            plan_type: field(acc, "planType")
+                .filter(|s| !s.is_empty() && *s != "unknown")
+                .map(display_text),
+            workspace_name: field(acc, "workspaceName")
+                .filter(|s| !s.is_empty())
+                .map(display_text),
+        })
+    });
+    super::AccountStatus {
+        account,
+        requires_openai_auth,
+    }
+}
+
+fn parse_login_start(result: &Value) -> Result<super::LoginStartInfo, String> {
+    match field(result, "type") {
+        Some("apiKey") => Ok(super::LoginStartInfo {
+            login_id: None,
+            auth_url: None,
+            verification_url: None,
+            user_code: None,
+            immediate: true,
+        }),
+        Some("chatgpt") => {
+            let login_id = field(result, "loginId")
+                .ok_or("Login response missing loginId")?
+                .to_owned();
+            let auth_url = field(result, "authUrl")
+                .ok_or("Login response missing authUrl")?
+                .to_owned();
+            Ok(super::LoginStartInfo {
+                login_id: Some(login_id),
+                auth_url: Some(auth_url),
+                verification_url: None,
+                user_code: None,
+                immediate: false,
+            })
+        }
+        Some("chatgptDeviceCode") => {
+            let login_id = field(result, "loginId")
+                .ok_or("Device code response missing loginId")?
+                .to_owned();
+            let verification_url = field(result, "verificationUrl")
+                .ok_or("Device code response missing verificationUrl")?
+                .to_owned();
+            let user_code = field(result, "userCode")
+                .ok_or("Device code response missing userCode")?
+                .to_owned();
+            Ok(super::LoginStartInfo {
+                login_id: Some(login_id),
+                auth_url: None,
+                verification_url: Some(verification_url),
+                user_code: Some(user_code),
+                immediate: false,
+            })
+        }
+        Some(other) => Err(format!("Unsupported login response type: {other}")),
+        None => Err("Login response missing type".into()),
+    }
 }
 
 fn parse_message(item: &Value) -> Option<Message> {

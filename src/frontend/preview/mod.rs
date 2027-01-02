@@ -36,15 +36,17 @@ pub(crate) enum PreviewScenario {
     Approvals,
     Disconnected,
     Empty,
+    Onboarding,
 }
 
 impl PreviewScenario {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Workspace,
         Self::Showcase,
         Self::Approvals,
         Self::Disconnected,
         Self::Empty,
+        Self::Onboarding,
     ];
 
     pub(crate) const fn label(self) -> &'static str {
@@ -54,6 +56,7 @@ impl PreviewScenario {
             Self::Approvals => "Pending approval",
             Self::Disconnected => "Disconnected",
             Self::Empty => "Empty workspace",
+            Self::Onboarding => "Onboarding & Auth",
         }
     }
 }
@@ -75,7 +78,7 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
     let p_sandbox = PathBuf::from("C:/dev/scratch-notes");
 
     match scenario {
-        PreviewScenario::Empty => {
+        PreviewScenario::Empty | PreviewScenario::Onboarding => {
             prefs.projects.push(p_opencodex.clone());
             prefs.project = Some(p_opencodex.clone());
             let mut state = AppState::new(prefs, Some(p_opencodex));
@@ -218,7 +221,7 @@ pub(crate) fn build_scenario_state(scenario: PreviewScenario, base_prefs: Prefer
 pub(crate) fn populate_composer_fixtures(scenario: PreviewScenario, composer: &mut ComposerState) {
     *composer = ComposerState::default();
     match scenario {
-        PreviewScenario::Empty | PreviewScenario::Disconnected => {}
+        PreviewScenario::Empty | PreviewScenario::Disconnected | PreviewScenario::Onboarding => {}
         PreviewScenario::Workspace | PreviewScenario::Showcase | PreviewScenario::Approvals => {
             // Active multi-step plan tucked above the composer on prev-pin-1.
             composer.active_plans.insert(
@@ -410,7 +413,7 @@ pub(crate) fn populate_extensions_fixtures(
     *extensions = ExtensionsState::default();
     if matches!(
         scenario,
-        PreviewScenario::Empty | PreviewScenario::Disconnected
+        PreviewScenario::Empty | PreviewScenario::Disconnected | PreviewScenario::Onboarding
     ) {
         return;
     }
@@ -493,7 +496,7 @@ pub(crate) fn populate_extensions_fixtures(
 pub(crate) fn populate_usage_fixtures(scenario: PreviewScenario, usage: &mut UsageState) {
     *usage = UsageState::default();
     match scenario {
-        PreviewScenario::Empty | PreviewScenario::Disconnected => {}
+        PreviewScenario::Empty | PreviewScenario::Disconnected | PreviewScenario::Onboarding => {}
         PreviewScenario::Workspace | PreviewScenario::Showcase | PreviewScenario::Approvals => {
             usage.account_label = Some("ChatGPT".into());
             usage.plan_label = Some("Pro".into());
@@ -683,7 +686,7 @@ mod tests {
         );
         assert!(composer.thread_errors.contains_key("prev-rt-2"));
 
-        assert_eq!(PreviewScenario::ALL.len(), 5);
+        assert_eq!(PreviewScenario::ALL.len(), 6);
         // Default Workspace scenario starts settled (zero infinite idle spinners/streams).
         let workspace = build_scenario_state(PreviewScenario::Workspace, Preferences::default());
         assert_ne!(workspace.meta("prev-pin-1").status, ThreadStatus::Working);

@@ -61,6 +61,48 @@ pub(crate) struct ModelSettings {
     pub effort: Option<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct AccountInfo {
+    pub kind: String,
+    pub email: Option<String>,
+    pub plan_type: Option<String>,
+    pub workspace_name: Option<String>,
+}
+
+impl AccountInfo {
+    pub(crate) fn display_label(&self) -> &'static str {
+        match self.kind.as_str() {
+            "apiKey" => "API key",
+            "chatgpt" => "ChatGPT",
+            "amazonBedrock" => "Amazon Bedrock",
+            "gcp" => "Google Cloud",
+            _ => "Codex account",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct AccountStatus {
+    pub account: Option<AccountInfo>,
+    pub requires_openai_auth: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum LoginMethod {
+    ChatGpt,
+    DeviceCode,
+    ApiKey(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct LoginStartInfo {
+    pub login_id: Option<String>,
+    pub auth_url: Option<String>,
+    pub verification_url: Option<String>,
+    pub user_code: Option<String>,
+    pub immediate: bool,
+}
+
 pub(crate) struct Model {
     pub id: String,
     pub name: String,
@@ -202,6 +244,14 @@ pub(crate) enum Event {
     },
     Notice(String),
     Disconnected(String),
+    AccountStatus(Result<AccountStatus, String>),
+    LoginStarted(Result<LoginStartInfo, String>),
+    LoginCompleted {
+        login_id: Option<String>,
+        success: bool,
+        error: Option<String>,
+    },
+    LoggedOut(Result<(), String>),
 }
 
 #[cfg(test)]

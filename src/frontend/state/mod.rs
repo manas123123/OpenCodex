@@ -1150,6 +1150,10 @@ impl AppState {
                     Event::TurnFinished { .. } => "TurnFinished",
                     Event::InterruptAccepted { .. } => "InterruptAccepted",
                     Event::InterruptFailed { .. } => "InterruptFailed",
+                    Event::AccountStatus(_) => "AccountStatus",
+                    Event::LoginStarted(_) => "LoginStarted",
+                    Event::LoginCompleted { .. } => "LoginCompleted",
+                    Event::LoggedOut(_) => "LoggedOut",
                     Event::Connected
                     | Event::Threads(_)
                     | Event::ThreadRenamed { .. }
