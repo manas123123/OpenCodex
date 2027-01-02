@@ -59,6 +59,7 @@ use crate::{
 };
 
 use backend::{BackendPort, LiveSessionState, settle_streaming_on_disconnect};
+pub(crate) use header::caption_buttons;
 pub(crate) use menus::ThreadMenuAnchor;
 use text_input::{SingleLineInput, TextInputEvent};
 
@@ -81,6 +82,8 @@ pub(crate) struct AppShell {
     pub(crate) find_input: Entity<SingleLineInput>,
     pub(crate) review_arg_input: Entity<SingleLineInput>,
     pub(crate) terminal_input: Entity<SingleLineInput>,
+    pub(crate) api_key_input: Entity<SingleLineInput>,
+    pub(crate) onboarding: crate::frontend::onboarding::OnboardingState,
     pub(crate) terminal_focus: FocusHandle,
     pub(crate) extensions_search_input: Entity<SingleLineInput>,
     pub(crate) root_focus: FocusHandle,
@@ -289,6 +292,18 @@ impl AppShell {
                 cx,
             )
         });
+        let api_key_input = cx.new(|cx| {
+            SingleLineInput::new("onboarding-api-key-input", p, "sk-...", "", window, cx)
+        });
+        let onboarding = if preview_scenario == Some(PreviewScenario::Onboarding) {
+            crate::frontend::onboarding::OnboardingState::new_onboarding_preview(
+                crate::frontend::onboarding::OnboardingStep::AuthRequired,
+            )
+        } else if preview_scenario.is_some() {
+            crate::frontend::onboarding::OnboardingState::new_ready_preview()
+        } else {
+            crate::frontend::onboarding::OnboardingState::new_live()
+        };
         let extensions_search_input = cx.new(|cx| {
             SingleLineInput::new(
                 "extensions-search-input",
@@ -536,6 +551,8 @@ impl AppShell {
             find_input,
             review_arg_input,
             terminal_input,
+            api_key_input,
+            onboarding,
             terminal_focus,
             root_focus,
             extensions_search_input,
@@ -761,6 +778,22 @@ pub(super) fn slot_count_for(transcript: &ThreadTranscript) -> usize {
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *self.theme.palette();
+        if self.onboarding.is_blocking() {
+            return div()
+                .id("app-shell-root")
+                .track_focus(&self.root_focus)
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .bg(rgba(p.background))
+                .text_color(rgba(p.foreground))
+                .font_family(FONT_SANS)
+                .child(crate::frontend::onboarding::onboarding_view(
+                    self, window, cx, &p,
+                ))
+                .children(overlays::toast_stack(self, &p, cx))
+                .into_any_element();
+        }
         let wide = f32::from(window.bounds().size.width) >= SIDEBAR_OVERLAY_BREAKPOINT;
         let show_docked = wide && self.state.prefs.navigation;
         let show_overlay = !wide && self.mobile_sidebar_open;
@@ -1035,5 +1068,6 @@ impl Render for AppShell {
             .children(overlays::confirm_dialog(self, &p, cx))
             .children(overlays::shortcuts_dialog(self, &p, cx))
             .children(mermaid_modal(self, &p, cx))
+            .into_any_element()
     }
 }

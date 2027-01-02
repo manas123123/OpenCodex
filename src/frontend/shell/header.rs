@@ -299,7 +299,7 @@ pub(super) fn chat_header(
         .child(caption_buttons(window, p))
 }
 
-fn caption_buttons(window: &Window, p: &Palette) -> Div {
+pub(crate) fn caption_buttons(window: &Window, p: &Palette) -> Div {
     #[cfg(windows)]
     let hovered = crate::titlebar::hovered(window);
     #[cfg(not(windows))]

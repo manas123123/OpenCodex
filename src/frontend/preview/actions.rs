@@ -569,6 +569,13 @@ pub(crate) fn switch_scenario(
         shell.right_panel.open = false;
         shell.terminal.open = false;
     }
+    if scenario == PreviewScenario::Onboarding {
+        shell.onboarding = crate::frontend::onboarding::OnboardingState::new_onboarding_preview(
+            crate::frontend::onboarding::OnboardingStep::AuthRequired,
+        );
+    } else {
+        shell.onboarding = crate::frontend::onboarding::OnboardingState::new_ready_preview();
+    }
     shell.sync_panel_mounts(cx);
     shell.close_popovers();
     shell.search_input.update(cx, |i, cx| i.clear(cx));

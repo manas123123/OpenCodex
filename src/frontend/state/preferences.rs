@@ -121,6 +121,8 @@ pub(crate) struct Preferences {
     pub theme: ThemePreference,
     pub navigation: bool,
     pub reduced_motion: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
     #[serde(default = "default_true")]
     pub enter_sends: bool,
     pub terminal_height: u16,
@@ -151,6 +153,7 @@ impl Default for Preferences {
             theme: ThemePreference::Dark,
             navigation: true,
             reduced_motion: false,
+            onboarding_completed: false,
             enter_sends: true,
             terminal_height: 0,
             terminal_shell: String::new(),
@@ -246,6 +249,20 @@ mod tests {
         assert_eq!(clamp_sidebar_width(280.4), 280);
         assert!(should_collapse_sidebar_drag(150.0));
         assert!(!should_collapse_sidebar_drag(220.0));
+    }
+
+    #[test]
+    fn onboarding_completed_defaults_false_and_round_trips() {
+        let legacy: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.onboarding_completed);
+
+        let completed = Preferences {
+            onboarding_completed: true,
+            ..Preferences::default()
+        };
+        let encoded = serde_json::to_string(&completed).unwrap();
+        let decoded: Preferences = serde_json::from_str(&encoded).unwrap();
+        assert!(decoded.onboarding_completed);
     }
 
     #[test]

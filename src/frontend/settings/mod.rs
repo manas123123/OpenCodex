@@ -692,6 +692,27 @@ fn about_section(shell: &AppShell, cx: &mut Context<AppShell>, p: &Palette) -> D
                 ),
                 setting_row(
                     p,
+                    "Codex account",
+                    shell
+                        .usage
+                        .account_label
+                        .as_deref()
+                        .unwrap_or("Manage sign-in through the official Codex CLI."),
+                    button(
+                        "about-sign-out",
+                        p,
+                        ButtonVariant::Outline,
+                        ButtonSize::Xs,
+                        Some("Sign out"),
+                        None,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sign_out(cx);
+                    })),
+                ),
+                setting_row(
+                    p,
                     "Codex CLI protocol target",
                     "Structured JSON-RPC stdio app-server integration.",
                     div()

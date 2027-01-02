@@ -40,6 +40,10 @@ pub(super) enum Command {
         generation: u64,
     },
     Usage,
+    ReadAccount,
+    StartLogin(super::LoginMethod),
+    CancelLogin(String),
+    Logout,
     ApprovalAnswer {
         key: u64,
         answer: ApprovalAnswer,
@@ -183,6 +187,22 @@ impl Client {
 
     pub fn usage(&self) -> Result<(), String> {
         self.enqueue(Command::Usage)
+    }
+
+    pub fn read_account(&self) -> Result<(), String> {
+        self.enqueue(Command::ReadAccount)
+    }
+
+    pub fn start_login(&self, method: super::LoginMethod) -> Result<(), String> {
+        self.enqueue(Command::StartLogin(method))
+    }
+
+    pub fn cancel_login(&self, login_id: String) -> Result<(), String> {
+        self.enqueue(Command::CancelLogin(login_id))
+    }
+
+    pub fn logout(&self) -> Result<(), String> {
+        self.enqueue(Command::Logout)
     }
 
     pub fn answer_approval(&self, key: u64, answer: ApprovalAnswer) -> Result<(), String> {
@@ -406,6 +426,31 @@ fn run(input: Receiver<Input>, sender: SyncSender<Input>, events: EventSender<Ev
                 ).and_then(|()| pending.send(
                     &mut stdin, "account/usage/read", Value::Null, Pending::AccountTokens,
                 )),
+                Input::Command(Command::ReadAccount) => pending.send(
+                    &mut stdin,
+                    "account/read",
+                    json!({"refreshToken": false}),
+                    Pending::AccountRead,
+                ),
+                Input::Command(Command::StartLogin(method)) => {
+                    let params = match method {
+                        super::LoginMethod::ChatGpt => json!({"type": "chatgpt"}),
+                        super::LoginMethod::DeviceCode => json!({"type": "chatgptDeviceCode"}),
+                        super::LoginMethod::ApiKey(api_key) => {
+                            json!({"type": "apiKey", "apiKey": api_key})
+                        }
+                    };
+                    pending.send(&mut stdin, "account/login/start", params, Pending::LoginStart)
+                }
+                Input::Command(Command::CancelLogin(login_id)) => pending.send(
+                    &mut stdin,
+                    "account/login/cancel",
+                    json!({"loginId": login_id}),
+                    Pending::LoginCancel,
+                ),
+                Input::Command(Command::Logout) => {
+                    pending.send(&mut stdin, "account/logout", json!({}), Pending::Logout)
+                }
                 Input::Command(Command::ApprovalAnswer { key, answer }) => pending.answer_approval(&mut stdin, &events, key, answer),
                 Input::Command(Command::Review { thread_id, target }) => pending.send(
                     &mut stdin, "thread/resume",
