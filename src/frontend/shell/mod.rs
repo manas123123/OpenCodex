@@ -83,6 +83,7 @@ pub(crate) struct AppShell {
     pub(crate) terminal_input: Entity<SingleLineInput>,
     pub(crate) terminal_focus: FocusHandle,
     pub(crate) extensions_search_input: Entity<SingleLineInput>,
+    pub(crate) root_focus: FocusHandle,
     pub(crate) composer_editor: Entity<ComposerEditor>,
     pub(crate) composer: ComposerState,
     pub(crate) right_panel: RightPanelState,
@@ -487,6 +488,7 @@ impl AppShell {
             .and_then(|id| state.transcripts.get(id))
             .map_or(0, slot_count_for);
         let transcript_list = ListState::new(initial_slots, ListAlignment::Bottom, px(360.0));
+        transcript_list.set_follow_mode(gpui::FollowMode::Tail);
 
         let window_visible = window.is_visible();
         let vis_entity = cx.weak_entity();
@@ -501,6 +503,8 @@ impl AppShell {
         });
 
         let terminal_focus = cx.focus_handle();
+        let root_focus = cx.focus_handle();
+        root_focus.focus(window, cx);
         let sidebar_mounted = state.prefs.navigation;
         let mut shell = Self {
             state,
@@ -515,6 +519,7 @@ impl AppShell {
             review_arg_input,
             terminal_input,
             terminal_focus,
+            root_focus,
             extensions_search_input,
             composer_editor,
             composer,
@@ -647,11 +652,53 @@ impl AppShell {
         div()
             .relative()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .w_full()
             .flex()
             .flex_col()
             .bg(rgba(p.background))
+            .when_some(self.state.notice.clone(), |col, msg| {
+                col.child(
+                    div()
+                        .id("app-notice-banner")
+                        .w_full()
+                        .flex_shrink_0()
+                        .px(rem(14.0))
+                        .py(rem(8.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(rem(10.0))
+                        .border_b_1()
+                        .border_color(rgba(p.error_border))
+                        .bg(rgba(p.error_surface))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(crate::frontend::theme::TypeScale::XS)
+                                .text_color(rgba(p.error_foreground))
+                                .child(msg),
+                        )
+                        .child(
+                            button(
+                                "app-notice-dismiss",
+                                p,
+                                ButtonVariant::GhostMuted,
+                                ButtonSize::IconXs,
+                                None,
+                                Some(Icon::X),
+                                false,
+                            )
+                            .aria_label("Dismiss notice")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.notice = None;
+                                cx.notify();
+                            })),
+                        ),
+                )
+            })
             .child(animated_body)
             .when(self.terminal.open, |col| {
                 col.child(
@@ -708,6 +755,7 @@ impl Render for AppShell {
 
         div()
             .id("app-shell-root")
+            .track_focus(&self.root_focus)
             .relative()
             .size_full()
             .flex()

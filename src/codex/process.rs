@@ -265,11 +265,11 @@ fn run(input: Receiver<Input>, sender: SyncSender<Input>, events: EventSender<Ev
             return;
         }
     };
-    if version != SUPPORTED_VERSION {
+    if !super::is_supported_codex_version(&version) {
         emit(
             &events,
             Event::Disconnected(format!(
-                "Unsupported Codex version: {version}; expected {SUPPORTED_VERSION} (schema {})",
+                "Unsupported Codex version: {version}; expected {SUPPORTED_VERSION}+ (< 1.0.0, baseline schema {})",
                 &SCHEMA_SHA256[..12]
             )),
         );

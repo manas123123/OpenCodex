@@ -27,6 +27,8 @@ pub(in crate::codex) struct Requests {
     pending: HashMap<u64, (Instant, Pending)>,
     next_approval: u64,
     approvals: Vec<PendingApproval>,
+    /// Keeps temporary `localImage` snapshots alive on disk until `turn/completed`.
+    active_turn_images: HashMap<(String, String), Vec<crate::codex::ImageAttachment>>,
 }
 
 impl Default for Requests {
@@ -36,6 +38,7 @@ impl Default for Requests {
             pending: HashMap::new(),
             next_approval: 1,
             approvals: Vec::new(),
+            active_turn_images: HashMap::new(),
         }
     }
 }
@@ -119,7 +122,20 @@ impl Requests {
         }
     }
 
+    pub(super) fn retain_turn_images(
+        &mut self,
+        thread_id: String,
+        turn_id: String,
+        images: Vec<crate::codex::ImageAttachment>,
+    ) {
+        if !images.is_empty() {
+            self.active_turn_images.insert((thread_id, turn_id), images);
+        }
+    }
+
     pub(super) fn resolve_turn(&mut self, events: &Sender<Event>, thread: &str, turn: &str) {
+        self.active_turn_images
+            .remove(&(thread.to_owned(), turn.to_owned()));
         self.approvals.retain(|active| {
             let done = active.thread == thread && active.turn.as_deref() == Some(turn);
             if done {

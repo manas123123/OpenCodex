@@ -618,7 +618,7 @@ impl Default for ComposerState {
             catalog,
             selected_model,
             selected_effort,
-            access: Access::Workspace,
+            access: Access::ReadOnly,
             enter_sends: true,
             drafts: HashMap::new(),
             review: ReviewSetupState::default(),

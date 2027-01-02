@@ -91,6 +91,8 @@ impl AppShell {
                 self.ensure_live_terminal_tab(&id, window, cx);
                 self.terminal_focus.focus(window, cx);
             }
+        } else {
+            self.root_focus.focus(window, cx);
         }
         self.sync_panel_mounts(cx);
         cx.notify();

@@ -17,10 +17,30 @@ pub(crate) use process::Client;
 pub(crate) use usage::{RateLimit, TokenUsage};
 
 const SUPPORTED_VERSION: &str = "codex-cli 0.172.0";
-// SHA-256 of the generated default v2 schema from the supported executable.
+const MIN_SUPPORTED_VERSION: (u64, u64, u64) = (0, 172, 0);
+// SHA-256 of the generated default v2 schema from the baseline supported executable.
 const SCHEMA_SHA256: &str = "0ACEE8C04A62C5F78C81D89AFAE41384833043A1908DEE07EFB22E4DE69DF46C";
 const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PROMPT_BYTES: usize = 16 * 1024;
+
+/// Parses `"codex-cli X.Y.Z"` (ignoring optional prerelease suffixes like `-alpha.5.1`).
+pub(crate) fn parse_codex_version(version: &str) -> Option<(u64, u64, u64)> {
+    let raw = version.trim().strip_prefix("codex-cli")?.trim();
+    let core = raw.split(['-', '+', ' ']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+/// Accepts `0.172.0 <= ver < 1.0.0` (verified schema-compatible through `0.180.0`).
+pub(crate) fn is_supported_codex_version(version: &str) -> bool {
+    parse_codex_version(version).is_some_and(|v| v >= MIN_SUPPORTED_VERSION && v.0 == 0)
+}
 
 #[derive(Default)]
 pub(crate) struct Prompt {

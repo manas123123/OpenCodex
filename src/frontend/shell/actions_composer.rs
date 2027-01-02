@@ -33,6 +33,7 @@ impl AppShell {
         let slots = self.active_transcript().map_or(0, slot_count_for);
         self.transcript_nav.cancel_jump();
         self.transcript_list.reset(slots);
+        self.transcript_list.set_follow_mode(gpui::FollowMode::Tail);
         if slots > 0 {
             self.transcript_list.scroll_to_reveal_item(slots - 1);
         }
@@ -56,6 +57,9 @@ impl AppShell {
             if was_following && slots > 0 {
                 self.transcript_list.scroll_to_reveal_item(slots - 1);
             }
+        } else if was_following && slots > 0 {
+            // In-place streaming growth: keep tail item anchored inside viewport.
+            self.transcript_list.scroll_to_reveal_item(slots - 1);
         }
         self.rebuild_transcript_prompts();
         self.recompute_thread_find(false);
@@ -693,8 +697,11 @@ impl AppShell {
                 }
             }
         }
+        let text_trimmed = draft.text.trim().to_owned();
+        let att_ids: Vec<String> = draft.attachments.iter().map(|a| a.id.clone()).collect();
+        let att_names: Vec<String> = draft.attachments.iter().map(|a| a.name.clone()).collect();
         let prompt = Prompt {
-            text: draft.text.trim().to_owned(),
+            text: text_trimmed.clone(),
             images,
         };
         let settings = ModelSettings {
@@ -708,14 +715,17 @@ impl AppShell {
         if let BackendPort::Live(client) = &self.backend {
             match client.send(thread_id, cwd, prompt, settings, self.composer.access) {
                 Ok(()) => {
-                    for att in &draft.attachments {
-                        self.live.staged_images.remove(&att.id);
-                    }
-                    self.composer.drafts.remove(&key);
+                    // Retain draft and staged images until `Event::TurnAccepted` so a
+                    // server rejection never loses user text or attachments.
+                    self.live.pending_send = Some(super::backend::PendingSendDraft {
+                        draft_key: key,
+                        text: text_trimmed,
+                        attachment_ids: att_ids,
+                        attachment_names: att_names,
+                    });
                     self.composer.inline_notice = None;
                     self.composer.active_popover = None;
                     self.state.notice = None;
-                    self.sync_composer_editor_for_active_thread(cx);
                 }
                 Err(err) => {
                     self.composer.inline_notice = Some(err);

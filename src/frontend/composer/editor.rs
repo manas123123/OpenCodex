@@ -105,6 +105,7 @@ impl ComposerEditor {
         self.value = next;
         self.cursor = self.value.len();
         self.anchor = self.cursor;
+        self.marked_range = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
         cx.notify();
@@ -141,6 +142,7 @@ impl ComposerEditor {
         self.value = prev.value;
         self.anchor = prev.anchor.min(self.value.len());
         self.cursor = prev.cursor.min(self.value.len());
+        self.marked_range = None;
         cx.emit(ComposerEditorEvent::Changed);
         cx.notify();
     }
@@ -153,6 +155,7 @@ impl ComposerEditor {
         self.value = next.value;
         self.anchor = next.anchor.min(self.value.len());
         self.cursor = next.cursor.min(self.value.len());
+        self.marked_range = None;
         cx.emit(ComposerEditorEvent::Changed);
         cx.notify();
     }
@@ -163,6 +166,13 @@ impl ComposerEditor {
         } else {
             (self.cursor, self.anchor)
         }
+    }
+
+    fn sanitize_range(&self, r: Range<usize>) -> Range<usize> {
+        let len = self.value.len();
+        let start = self.value.floor_char_boundary(r.start.min(len));
+        let end = self.value.floor_char_boundary(r.end.min(len)).max(start);
+        start..end
     }
 
     fn has_selection(&self) -> bool {
@@ -287,6 +297,7 @@ impl ComposerEditor {
         }
         self.push_undo();
         self.delete_selection();
+        self.marked_range = None;
         self.value.insert_str(self.cursor, &clean);
         self.cursor += clean.len();
         self.anchor = self.cursor;
@@ -496,6 +507,7 @@ impl ComposerEditor {
                 cx.stop_propagation();
             }
             "backspace" => {
+                self.marked_range = None;
                 if self.has_selection() {
                     self.push_undo();
                     self.delete_selection();
@@ -515,6 +527,7 @@ impl ComposerEditor {
                 cx.stop_propagation();
             }
             "delete" => {
+                self.marked_range = None;
                 if self.has_selection() {
                     self.push_undo();
                     self.delete_selection();
@@ -839,6 +852,7 @@ impl EntityInputHandler for ComposerEditor {
                 let (s, e) = self.selection_range();
                 s..e
             });
+        let target = self.sanitize_range(target);
         let normalized = new_text.replace("\r\n", "\n").replace('\r', "\n");
         self.push_undo();
         self.value.replace_range(target.clone(), &normalized);
@@ -868,6 +882,7 @@ impl EntityInputHandler for ComposerEditor {
                 let (s, e) = self.selection_range();
                 s..e
             });
+        let target = self.sanitize_range(target);
         let normalized = new_text.replace("\r\n", "\n").replace('\r', "\n");
         self.value.replace_range(target.clone(), &normalized);
         if normalized.is_empty() {
