@@ -8,12 +8,13 @@
 //! - Dynamic placeholder & disabled state
 //! - Bounded scrollable multi-line viewport (`max_h = 192px`, matching T3 Code composer editor)
 
-use std::{ops::Range, path::PathBuf};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use gpui::{
     Bounds, ClipboardEntry, ClipboardItem, Context, ElementInputHandler, EntityInputHandler,
     FocusHandle, Focusable, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, UTF16Selection, Window, canvas, div, prelude::*, px, rgba,
+    Point, Render, SharedString, TextAlign, TextRun, UTF16Selection, Window, WrappedLine, canvas,
+    div, fill, prelude::*, px, rgba, size,
 };
 
 use crate::frontend::theme::{Palette, TypeScale, rem, with_alpha};
@@ -41,6 +42,80 @@ struct EditorSnapshot {
     cursor: usize,
 }
 
+struct ShapedTextLayout {
+    lines: Vec<WrappedLine>,
+    line_ranges: Vec<Range<usize>>,
+    line_y_offsets: Vec<Pixels>,
+    line_height: Pixels,
+    bounds: Bounds<Pixels>,
+}
+
+impl ShapedTextLayout {
+    fn line_count_of(line: &WrappedLine) -> usize {
+        line.wrap_boundaries().len() + 1
+    }
+
+    fn total_height(&self) -> Pixels {
+        let visual_lines: usize = self.lines.iter().map(Self::line_count_of).sum();
+        self.line_height * visual_lines.max(1) as f32
+    }
+
+    fn position_for_byte(&self, byte: usize) -> Option<Point<Pixels>> {
+        for ((line, range), &y_off) in self
+            .lines
+            .iter()
+            .zip(self.line_ranges.iter())
+            .zip(self.line_y_offsets.iter())
+        {
+            if byte >= range.start && byte <= range.end {
+                let local = byte - range.start;
+                let pt = line
+                    .position_for_index(local, self.line_height)
+                    .unwrap_or_else(|| Point::new(px(0.0), px(0.0)));
+                return Some(Point::new(
+                    self.bounds.origin.x + pt.x,
+                    self.bounds.origin.y + y_off + pt.y,
+                ));
+            }
+        }
+        None
+    }
+
+    fn byte_for_point(&self, pos: Point<Pixels>) -> usize {
+        let Some((last_line, last_range)) = self.lines.last().zip(self.line_ranges.last()) else {
+            return 0;
+        };
+        let rel_y = pos.y - self.bounds.origin.y;
+        let rel_x = (pos.x - self.bounds.origin.x).max(px(0.0));
+        if rel_y < px(0.0) {
+            return 0;
+        }
+        for ((line, range), &y_off) in self
+            .lines
+            .iter()
+            .zip(self.line_ranges.iter())
+            .zip(self.line_y_offsets.iter())
+        {
+            let h = self.line_height * Self::line_count_of(line) as f32;
+            if rel_y < y_off + h {
+                let local_pt = Point::new(rel_x, (rel_y - y_off).max(px(0.0)));
+                let local_idx = line
+                    .closest_index_for_position(local_pt, self.line_height)
+                    .unwrap_or_else(|idx| idx);
+                return (range.start + local_idx).min(range.end);
+            }
+        }
+        let local_pt = Point::new(
+            rel_x,
+            self.line_height * (Self::line_count_of(last_line).saturating_sub(1)) as f32,
+        );
+        let local_idx = last_line
+            .closest_index_for_position(local_pt, self.line_height)
+            .unwrap_or_else(|idx| idx);
+        (last_range.start + local_idx).min(last_range.end)
+    }
+}
+
 pub(crate) struct ComposerEditor {
     focus: FocusHandle,
     value: String,
@@ -48,6 +123,8 @@ pub(crate) struct ComposerEditor {
     cursor: usize,
     dragging_selection: bool,
     last_bounds: Option<Bounds<Pixels>>,
+    last_wrapped: Option<Arc<ShapedTextLayout>>,
+    last_content_height: Pixels,
     marked_range: Option<Range<usize>>,
     placeholder: String,
     disabled: bool,
@@ -72,6 +149,8 @@ impl ComposerEditor {
             cursor: 0,
             dragging_selection: false,
             last_bounds: None,
+            last_wrapped: None,
+            last_content_height: px(21.0),
             marked_range: None,
             placeholder: "Ask anything...".into(),
             disabled: false,
@@ -263,6 +342,18 @@ impl ComposerEditor {
     }
 
     fn move_vertical(&self, delta: isize) -> usize {
+        if let Some(layout) = &self.last_wrapped
+            && let Some(cur_pt) = layout.position_for_byte(self.cursor)
+        {
+            let target_y = cur_pt.y + layout.line_height * (delta as f32 + 0.5);
+            if target_y < layout.bounds.origin.y {
+                return 0;
+            }
+            if target_y > layout.bounds.origin.y + layout.total_height() {
+                return self.value.len();
+            }
+            return layout.byte_for_point(Point::new(cur_pt.x, target_y));
+        }
         let cur_start = self.line_start(self.cursor);
         let col_chars = self.value[cur_start..self.cursor].chars().count();
         if delta < 0 {
@@ -314,6 +405,9 @@ impl ComposerEditor {
     ) -> usize {
         if self.value.is_empty() {
             return 0;
+        }
+        if let Some(layout) = &self.last_wrapped {
+            return layout.byte_for_point(pos);
         }
         let rel_y = (f32::from(pos.y) - f32::from(bounds.origin.y)).max(0.0);
         let rel_x = (f32::from(pos.x) - f32::from(bounds.origin.x)).max(0.0);
@@ -629,8 +723,20 @@ impl Render for ComposerEditor {
         let (sel_start, sel_end) = self.selection_range();
         let has_sel = sel_start != sel_end;
         let sel_bg = with_alpha(p.primary, if p.is_dark { 0x55 } else { 0x38 });
+        let rem_px = f32::from(window.rem_size());
+        let line_height = px(21.0 * (rem_px / 16.0));
+        let font_size = TypeScale::SM.to_pixels(window.rem_size());
+        let content_height = self.last_content_height.max(px(42.0 * (rem_px / 16.0)));
 
-        let mut container = div()
+        let value = self.value.clone();
+        let placeholder = self.placeholder.clone();
+        let cursor = self.cursor;
+        let text_style = window.text_style();
+        let focus_for_canvas = self.focus.clone();
+        let entity_for_input = cx.entity().clone();
+        let entity_for_state = cx.entity().clone();
+
+        div()
             .id("composer-prompt-editor")
             .relative()
             .track_focus(&self.focus)
@@ -638,43 +744,230 @@ impl Render for ComposerEditor {
             .min_h(rem(42.0))
             .max_h(rem(192.0))
             .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
             .text_size(TypeScale::SM)
             .line_height(rem(21.0))
             .when(!self.disabled, |d| d.cursor(gpui::CursorStyle::IBeam))
             .when(self.disabled, |d| d.opacity(0.6))
-            .child({
-                let focus = self.focus.clone();
-                let entity = cx.entity().clone();
-                let entity_bounds = cx.entity().clone();
+            .child(
                 canvas(
                     move |bounds, window, cx| {
-                        entity_bounds.update(cx, |this, _| {
-                            this.last_bounds = Some(bounds);
-                        });
-                        if !focus.is_focused(window) {
-                            return;
+                        let wrap_width = bounds.size.width.max(px(1.0));
+                        let mut lines: Vec<WrappedLine> = Vec::new();
+                        let mut line_ranges: Vec<Range<usize>> = Vec::new();
+                        let mut line_y_offsets: Vec<Pixels> = Vec::new();
+                        let mut y_acc = px(0.0);
+
+                        let is_empty = value.is_empty();
+                        let color = if is_empty {
+                            rgba(p.placeholder)
+                        } else {
+                            rgba(p.foreground)
+                        };
+                        let source_text = if is_empty {
+                            placeholder.as_str()
+                        } else {
+                            value.as_str()
+                        };
+
+                        let mut byte_offset = 0usize;
+                        for raw_line in source_text.split('\n') {
+                            let start = byte_offset;
+                            let end = start + raw_line.len();
+                            byte_offset = end + 1;
+
+                            let shaped = if raw_line.is_empty() {
+                                window
+                                    .text_system()
+                                    .shape_text(
+                                        SharedString::from(" "),
+                                        font_size,
+                                        &[TextRun {
+                                            len: 1,
+                                            font: text_style.font(),
+                                            color: color.into(),
+                                            background_color: None,
+                                            underline: None,
+                                            strikethrough: None,
+                                        }],
+                                        Some(wrap_width),
+                                        None,
+                                    )
+                                    .ok()
+                                    .and_then(|mut v| v.pop())
+                            } else {
+                                window
+                                    .text_system()
+                                    .shape_text(
+                                        SharedString::from(raw_line.to_owned()),
+                                        font_size,
+                                        &[TextRun {
+                                            len: raw_line.len(),
+                                            font: text_style.font(),
+                                            color: color.into(),
+                                            background_color: None,
+                                            underline: None,
+                                            strikethrough: None,
+                                        }],
+                                        Some(wrap_width),
+                                        None,
+                                    )
+                                    .ok()
+                                    .and_then(|mut v| v.pop())
+                            };
+
+                            if let Some(wrapped) = shaped {
+                                let visual_count = ShapedTextLayout::line_count_of(&wrapped);
+                                lines.push(wrapped);
+                                line_ranges.push(start..end);
+                                line_y_offsets.push(y_acc);
+                                y_acc += line_height * visual_count as f32;
+                            } else {
+                                y_acc += line_height;
+                            }
                         }
-                        window.handle_input(
-                            &focus,
-                            ElementInputHandler::new(bounds, entity.clone()),
-                            cx,
-                        );
+
+                        let layout = Arc::new(ShapedTextLayout {
+                            lines,
+                            line_ranges,
+                            line_y_offsets,
+                            line_height,
+                            bounds,
+                        });
+                        let measured_h = layout.total_height();
+                        entity_for_state.update(cx, |this, _| {
+                            this.last_bounds = Some(bounds);
+                            this.last_content_height = measured_h;
+                            this.last_wrapped = if is_empty {
+                                None
+                            } else {
+                                Some(Arc::clone(&layout))
+                            };
+                        });
+                        if focus_for_canvas.is_focused(window) {
+                            window.handle_input(
+                                &focus_for_canvas,
+                                ElementInputHandler::new(bounds, entity_for_input.clone()),
+                                cx,
+                            );
+                        }
+                        (layout, is_empty)
                     },
-                    |_, _, _, _| {},
+                    move |bounds, (layout, is_empty), window, cx| {
+                        // Paint selection quads across all overlapping wrapped sub-lines.
+                        if !is_empty && has_sel {
+                            for ((line, range), &y_off) in layout
+                                .lines
+                                .iter()
+                                .zip(layout.line_ranges.iter())
+                                .zip(layout.line_y_offsets.iter())
+                            {
+                                if sel_end <= range.start || sel_start >= range.end {
+                                    continue;
+                                }
+                                let local_s = sel_start.clamp(range.start, range.end) - range.start;
+                                let local_e = sel_end.clamp(range.start, range.end) - range.start;
+                                let p_s = line
+                                    .position_for_index(local_s, line_height)
+                                    .unwrap_or_else(|| Point::new(px(0.0), px(0.0)));
+                                let p_e = line
+                                    .position_for_index(local_e, line_height)
+                                    .unwrap_or_else(|| Point::new(bounds.size.width, p_s.y));
+
+                                if (f32::from(p_s.y) - f32::from(p_e.y)).abs() < 1.0 {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            Point::new(
+                                                bounds.origin.x + p_s.x,
+                                                bounds.origin.y + y_off + p_s.y,
+                                            ),
+                                            size((p_e.x - p_s.x).max(px(2.0)), line_height),
+                                        ),
+                                        rgba(sel_bg),
+                                    ));
+                                } else {
+                                    // First visual row: start -> right edge
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            Point::new(
+                                                bounds.origin.x + p_s.x,
+                                                bounds.origin.y + y_off + p_s.y,
+                                            ),
+                                            size(
+                                                (bounds.size.width - p_s.x).max(px(2.0)),
+                                                line_height,
+                                            ),
+                                        ),
+                                        rgba(sel_bg),
+                                    ));
+                                    // Middle visual rows: full width
+                                    let mut mid_y = p_s.y + line_height;
+                                    while mid_y + px(1.0) < p_e.y {
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                Point::new(
+                                                    bounds.origin.x,
+                                                    bounds.origin.y + y_off + mid_y,
+                                                ),
+                                                size(bounds.size.width, line_height),
+                                            ),
+                                            rgba(sel_bg),
+                                        ));
+                                        mid_y += line_height;
+                                    }
+                                    // Last visual row: left edge -> end
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            Point::new(
+                                                bounds.origin.x,
+                                                bounds.origin.y + y_off + p_e.y,
+                                            ),
+                                            size(p_e.x.max(px(2.0)), line_height),
+                                        ),
+                                        rgba(sel_bg),
+                                    ));
+                                }
+                            }
+                        }
+
+                        // Paint each wrapped paragraph cleanly with no flex splitting.
+                        for (line, &y_off) in layout.lines.iter().zip(layout.line_y_offsets.iter())
+                        {
+                            let origin = Point::new(bounds.origin.x, bounds.origin.y + y_off);
+                            let _ =
+                                line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+                        }
+
+                        // Paint crisp caret quad.
+                        if focused && !has_sel {
+                            let caret_pt = if is_empty {
+                                Point::new(bounds.origin.x, bounds.origin.y)
+                            } else {
+                                layout
+                                    .position_for_byte(cursor)
+                                    .unwrap_or_else(|| Point::new(bounds.origin.x, bounds.origin.y))
+                            };
+                            let caret_h = line_height * 0.82;
+                            let caret_y = caret_pt.y + (line_height - caret_h) * 0.5;
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    Point::new(caret_pt.x, caret_y),
+                                    size(px(1.5), caret_h),
+                                ),
+                                rgba(p.primary),
+                            ));
+                        }
+                    },
                 )
-                .absolute()
-                .inset_0()
-            })
+                .w_full()
+                .h(content_height),
+            )
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     if !this.disabled {
                         this.focus.focus(window, cx);
                         let rem_px = f32::from(window.rem_size());
-                        let line_h = 23.0 * (rem_px / 16.0);
+                        let line_h = 21.0 * (rem_px / 16.0);
                         let char_w = 7.4 * (rem_px / 16.0);
                         let next = this
                             .last_bounds
@@ -695,7 +988,7 @@ impl Render for ComposerEditor {
                     && let Some(bounds) = this.last_bounds
                 {
                     let rem_px = f32::from(window.rem_size());
-                    let line_h = 23.0 * (rem_px / 16.0);
+                    let line_h = 21.0 * (rem_px / 16.0);
                     let char_w = 7.4 * (rem_px / 16.0);
                     let next = this.hit_test_offset(event.position, bounds, line_h, char_w);
                     if next != this.cursor {
@@ -710,89 +1003,7 @@ impl Render for ComposerEditor {
                     this.dragging_selection = false;
                 }),
             )
-            .on_key_down(cx.listener(Self::handle_key_down));
-
-        if self.value.is_empty() {
-            container = container.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .when(focused, |row| {
-                        row.child(div().w(px(1.5)).h(rem(17.0)).bg(rgba(p.primary)))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(rgba(p.placeholder))
-                            .child(self.placeholder.clone()),
-                    ),
-            );
-            return container;
-        }
-
-        // Render line-by-line preserving empty lines, selection range, and live caret.
-        let mut offset = 0usize;
-        for (line_idx, raw_line) in self.value.split('\n').enumerate() {
-            let line_start = offset;
-            let line_end = line_start + raw_line.len();
-            offset = line_end + 1;
-
-            let mut row = div()
-                .id(("composer-line", line_idx))
-                .w_full()
-                .min_h(rem(21.0))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .text_color(rgba(p.foreground));
-
-            let line_has_sel = has_sel && sel_end > line_start && sel_start < line_end;
-            let line_has_caret =
-                focused && !has_sel && self.cursor >= line_start && self.cursor <= line_end;
-
-            if line_has_sel {
-                let s = sel_start.clamp(line_start, line_end) - line_start;
-                let e = sel_end.clamp(line_start, line_end) - line_start;
-                let before = &raw_line[..s];
-                let selected = &raw_line[s..e];
-                let after = &raw_line[e..];
-                if !before.is_empty() {
-                    row = row.child(before.to_owned());
-                }
-                if !selected.is_empty() {
-                    row = row.child(
-                        div()
-                            .bg(rgba(sel_bg))
-                            .rounded(px(2.0))
-                            .child(selected.to_owned()),
-                    );
-                }
-                if !after.is_empty() {
-                    row = row.child(after.to_owned());
-                }
-            } else if line_has_caret {
-                let c = self.cursor - line_start;
-                let before = &raw_line[..c];
-                let after = &raw_line[c..];
-                if !before.is_empty() {
-                    row = row.child(before.to_owned());
-                }
-                row = row.child(div().w(px(1.5)).h(rem(17.0)).bg(rgba(p.primary)));
-                if !after.is_empty() {
-                    row = row.child(after.to_owned());
-                }
-            } else if raw_line.is_empty() {
-                row = row.child(" ");
-            } else {
-                row = row.child(raw_line.to_owned());
-            }
-
-            container = container.child(row);
-        }
-
-        container
+            .on_key_down(cx.listener(Self::handle_key_down))
     }
 }
 
@@ -912,11 +1123,16 @@ impl EntityInputHandler for ComposerEditor {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let byte = self.utf16_to_utf8(range_utf16.start).min(self.value.len());
+        if let Some(layout) = &self.last_wrapped
+            && let Some(pt) = layout.position_for_byte(byte)
+        {
+            return Some(Bounds::new(pt, size(px(2.0), layout.line_height)));
+        }
         let before = &self.value[..byte];
         let line_idx = before.matches('\n').count() as f32;
         let col_chars = before.rsplit('\n').next().unwrap_or("").chars().count() as f32;
         let scale = f32::from(window.rem_size()) / 16.0;
-        let line_h = 23.0 * scale;
+        let line_h = 21.0 * scale;
         let char_w = 7.4 * scale;
         Some(Bounds::new(
             Point::new(
